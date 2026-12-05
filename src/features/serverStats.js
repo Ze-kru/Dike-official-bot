@@ -1,6 +1,6 @@
 'use strict';
 
-const { ChannelType } = require('discord.js');
+const { ChannelType, PermissionFlagsBits } = require('discord.js');
 const DB = require('../../db');
 const {
   fmt, getStyleEmoji, getEmbedColor, parseHexColor, spacedTitle, spacedSubtitle, loopDivider,
@@ -31,14 +31,13 @@ function buildStaffTeamLines(guild, membersCollection, cfg) {
   } else {
     const explicitIds = new Set([cfg?.mod_admin_role_id, cfg?.staff_role_id, cfg?.mod_role_id].filter(Boolean));
     candidateRoles = [...guild.roles.cache.values()]
-      .filter(r =>
-        r.id !== guild.id
-        && !r.managed
-        && (
-          explicitIds.has(r.id)
-          || /\b(?:founder|co[- ]?founder|admin(?:istrator)?|staff|mod(?:erator)?)\b/i.test(r.name)
-        )
-      )
+      .filter(r => {
+        if (r.id === guild.id || r.managed) return false;
+        if (explicitIds.has(r.id)) return true;
+        if (r.permissions?.has(PermissionFlagsBits.Administrator)) return true;
+        const cleanName = r.name.normalize('NFKD').replace(/[^\x20-\x7E]/g, ' ');
+        return /\b(?:founder|co[- ]?founder|owner|admin(?:istrator)?|staff|mod(?:erator)?)\b/i.test(cleanName);
+      })
       .sort((a, b) => b.position - a.position);
   }
 
@@ -77,7 +76,7 @@ async function buildServerStatsComponents(guild, extra = {}) {
     members = await guild.members.fetch().catch(() => guild.members.cache);
   }
   const totalMembers = members.size || guild.memberCount || 0;
-  const botCount = [...members.values()].filter(m => m.user?.bot).size;
+  const botCount = [...members.values()].filter(m => m.user?.bot).length;
   const playerCount = Math.max(0, totalMembers - botCount);
 
   const channels = guild.channels.cache;

@@ -1,6 +1,6 @@
 'use strict';
 
-const { AttachmentBuilder, AuditLogEvent } = require('discord.js');
+const { AttachmentBuilder, AuditLogEvent, OverwriteType, PermissionsBitField } = require('discord.js');
 const DB = require('../../db');
 const {
   COLOR_SUCCESS, COLOR_WARNING, COLOR_DANGER, COLOR_INFO, COMPONENTS_V2_FLAG,
@@ -570,6 +570,88 @@ async function logChannelDelete(channel) {
   }));
 }
 
+function formatOverwriteChanges(oldCh, newCh) {
+  const oldCache = oldCh.permissionOverwrites?.cache;
+  const newCache = newCh.permissionOverwrites?.cache;
+  if (!oldCache && !newCache) return [];
+
+  const allIds = new Set([...(oldCache?.keys() || []), ...(newCache?.keys() || [])]);
+  const lines = [];
+
+  for (const id of allIds) {
+    const o = oldCache?.get(id);
+    const n = newCache?.get(id);
+
+    const owType = (n?.type ?? o?.type);
+    const label = id === newCh.guild.id
+      ? '`@everyone`'
+      : owType === OverwriteType.Member
+        ? `<@${id}>`
+        : `<@&${id}>`;
+
+    const oldAllow = o?.allow || new PermissionsBitField(0n);
+    const oldDeny  = o?.deny  || new PermissionsBitField(0n);
+    const newAllow = n?.allow || new PermissionsBitField(0n);
+    const newDeny  = n?.deny  || new PermissionsBitField(0n);
+
+    if (oldAllow.bitfield === newAllow.bitfield && oldDeny.bitfield === newDeny.bitfield) {
+      continue;
+    }
+
+    const touchedPerms = new Set([
+      ...oldAllow.toArray(),
+      ...oldDeny.toArray(),
+      ...newAllow.toArray(),
+      ...newDeny.toArray(),
+    ]);
+
+    const permDiffs = [];
+    for (const perm of touchedPerms) {
+      const before = oldAllow.has(perm) ? 'Allow' : oldDeny.has(perm) ? 'Deny' : 'Default';
+      const after  = newAllow.has(perm) ? 'Allow' : newDeny.has(perm) ? 'Deny' : 'Default';
+      if (before !== after) {
+        permDiffs.push(`\`${perm}\` (${before} → ${after})`);
+      }
+    }
+
+    if (permDiffs.length) {
+      const shown = permDiffs.slice(0, 6).join(', ') + (permDiffs.length > 6 ? ` *+${permDiffs.length - 6} more*` : '');
+      lines.push(`• ${label} ⋮ ${shown}`);
+    } else if (!o && n) {
+      lines.push(`• ${label} ⋮ Overwrite added`);
+    } else if (o && !n) {
+      lines.push(`• ${label} ⋮ Overwrite removed`);
+    }
+  }
+
+  return lines;
+}
+
+async function fetchChannelAuditInfo(guild, channelId, maxAgeMs = 8000) {
+  const types = [
+    AuditLogEvent.ChannelOverwriteUpdate,
+    AuditLogEvent.ChannelOverwriteCreate,
+    AuditLogEvent.ChannelOverwriteDelete,
+    AuditLogEvent.ChannelUpdate,
+  ];
+  const now = Date.now();
+  let best = null;
+
+  for (const type of types) {
+    const logs = await guild.fetchAuditLogs({ type, limit: 4 }).catch(() => null);
+    if (!logs?.entries?.size) continue;
+    const hit = logs.entries.find(e => (now - e.createdTimestamp) <= maxAgeMs && e.target?.id === channelId);
+    if (hit && (!best || hit.createdTimestamp > best.createdTimestamp)) {
+      best = hit;
+    }
+  }
+
+  return {
+    executor: best?.executor || null,
+    reason: best?.reason || null,
+  };
+}
+
 async function logChannelUpdate(oldCh, newCh) {
   if (!newCh?.guild) return;
   const cfg = DB.getConfig(newCh.guild.id);
@@ -579,17 +661,25 @@ async function logChannelUpdate(oldCh, newCh) {
   if (oldCh.name !== newCh.name) changes.push(`**Name** ⋮ \`${oldCh.name}\` → \`${newCh.name}\``);
   if ((oldCh.topic || '') !== (newCh.topic || '')) changes.push('**Topic** ⋮ Updated');
   if (oldCh.rateLimitPerUser !== newCh.rateLimitPerUser) changes.push(`**Slowmode** ⋮ ${oldCh.rateLimitPerUser || 0}s → ${newCh.rateLimitPerUser || 0}s`);
-  const oldPerms = JSON.stringify(oldCh.permissionOverwrites?.cache?.map(p => [p.id, p.allow.bitfield.toString(), p.deny.bitfield.toString()]).sort());
-  const newPerms = JSON.stringify(newCh.permissionOverwrites?.cache?.map(p => [p.id, p.allow.bitfield.toString(), p.deny.bitfield.toString()]).sort());
-  if (oldPerms !== newPerms) changes.push('**Permissions** ⋮ Channel overwrites updated');
+  const overwriteLines = formatOverwriteChanges(oldCh, newCh);
+  if (overwriteLines.length) {
+    changes.push(`**Permission Overwrites**\n${overwriteLines.join('\n')}`);
+  }
   if (!changes.length) return;
 
-  const executor = await fetchAuditExecutor(newCh.guild, AuditLogEvent.ChannelUpdate, newCh.id, 8000);
+  const { executor, reason } = await fetchChannelAuditInfo(newCh.guild, newCh.id, 8000);
   if (await isActorOrTargetLogIgnored(newCh.guild, cfg, [executor])) return;
+
+  const bodyLines = [
+    `**Channel** ⋮ <#${newCh.id}> (\`${newCh.id}\`)`,
+    ...changes,
+    executor ? `**Updated by** ⋮ <@${executor.id}>` : null,
+    reason ? `**Audit Reason** ⋮ *${reason}*` : null,
+  ].filter(Boolean);
 
   await sendLogCard(newCh.guild, 'logs_server_channel_id', v2ModPanel({
     title: `${getEmoji(cfg, 'modInfo')}  Channel Updated`,
-    body: `**Channel** ⋮ <#${newCh.id}> (\`${newCh.id}\`)\n${changes.join('\n')}${executor ? `\n**Updated by** ⋮ <@${executor.id}>` : ''}`,
+    body: bodyLines.join('\n'),
     footer: actorFooter(executor),
     accentColor: COLOR_INFO,
   }));
