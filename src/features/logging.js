@@ -136,32 +136,38 @@ function formatActionLabel(action) {
 }
 
 function buildActionCasePanel(cfg, c) {
-  const { color, emoji } = actionColorAndEmoji(cfg, c.action);
+  const { color } = actionColorAndEmoji(cfg, c.action);
   const label = formatActionLabel(c.action);
   const who = c.target_tag || c.target_id;
   const isChannelAction = c.action === 'lock' || c.action === 'unlock' || c.action === 'purge';
+  const reasonText = c.reason || 'No reason provided.';
 
   const lines = isChannelAction
     ? [
         `**Channel** ⋮ <#${c.target_id}>`,
         `**Moderator** ⋮ <@${c.mod_id}>`,
-        `**Reason** ⋮ ${c.reason || 'No reason provided.'}`,
+        '',
+        `**Reason**`,
+        `> *${reasonText}*`,
       ]
     : [
-        `**User** ⋮ <@${c.target_id}> (\`${c.target_id}\`)`,
+        `**User** ⋮ <@${c.target_id}>  *(\`${who}\` · \`${c.target_id}\`)*`,
         `**Moderator** ⋮ <@${c.mod_id}>`,
-        ...(c.duration_ms ? [`**Length** ⋮ ${fmtDuration(c.duration_ms)}${c.expires_at ? ` (ends <t:${Math.floor(c.expires_at / 1000)}:R>)` : ''}`] : []),
-        `**Reason** ⋮ ${c.reason || 'No reason provided.'}`,
-        ...(['warn', 'mute', 'ban'].includes(c.action)
-          ? [`**Appealable** ⋮ ${c.appealable ? 'Yes' : 'No'}`]
+        ...(c.duration_ms ? [`**Duration** ⋮ **${fmtDuration(c.duration_ms)}**${c.expires_at ? `  *(ends <t:${Math.floor(c.expires_at / 1000)}:R>)*` : ''}`] : []),
+        ...(['warn', 'mute', 'ban', 'kick'].includes(c.action)
+          ? [`**Appealable** ⋮ *${c.appealable ? 'Yes' : 'No'}*`]
           : []),
+        '',
+        `**Reason**`,
+        `> *${reasonText}*`,
       ];
 
   const isImg = c.proof_url && /^https?:\/\/.+\.(?:png|jpe?g|gif|webp)(?:\?.*)?$/i.test(c.proof_url);
-  if (c.proof_url && !isImg) lines.push(`**Proof** ⋮ ${c.proof_url}`);
+  if (c.proof_url && !isImg) lines.push('', `**Proof** ⋮ ${c.proof_url}`);
 
   return v2ModPanel({
-    title: `${emoji}  Case #${c.case_num}  |  ${label}  |  ${who}`,
+    title: `Case #${c.case_num}  ·  ${label}`,
+    subtitle: isChannelAction ? `Target: #${who}` : `Target: ${who}`,
     body: lines.join('\n'),
     imageUrl: isImg ? c.proof_url : null,
     footer: `ID: ${c.target_id} · Logged <t:${Math.floor((c.created_at || Date.now()) / 1000)}:f>`,
@@ -202,7 +208,23 @@ function truncateText(text, max = 1000) {
 
 // ── Message Logs ────────────────────────────────────────────────
 async function logMessageDelete(message) {
-  if (!message?.guild || message.author?.bot) return;
+  if (!message?.guild || message.author?.bot || message.webhookId) return;
+
+  const hasContent = Boolean(String(message.content || '').trim());
+  const attachList = [...(message.attachments?.values() || [])].map(a => a.url);
+  const stickerList = [...(message.stickers?.values() || [])].map(s => s.name).filter(Boolean);
+  const hasEmbeds = Boolean(message.embeds?.length);
+
+  // Skip empty uncached partial deletes (Discord sends no author/content for uncached
+  // messages — which mostly happens when bot/spam messages auto-delete after cache eviction).
+  if (!message.author && !hasContent && !attachList.length && !stickerList.length && !hasEmbeds) {
+    return;
+  }
+  // Skip bot-like embed-only uncached deletions with no human author/text
+  if (!message.author && !hasContent && !attachList.length && hasEmbeds) {
+    return;
+  }
+
   const cfg = DB.getConfig(message.guild.id);
   if (!cfg?.logs_messages_channel_id) return;
   if (await isActorOrTargetLogIgnored(message.guild, cfg, [message.member || message.author])) return;
@@ -214,10 +236,16 @@ async function logMessageDelete(message) {
     5000,
     (e) => e.extra?.channel?.id === message.channel.id
   );
+  if (executor?.bot) return;
   if (executor && await isActorOrTargetLogIgnored(message.guild, cfg, [executor])) return;
 
-  const content = message.content ? truncateText(message.content, 1200) : '*No text content*';
-  const attachList = [...(message.attachments?.values() || [])].map(a => a.url);
+  let content = hasContent ? truncateText(message.content, 1200) : null;
+  if (!content) {
+    if (stickerList.length) content = `*Sticker: ${stickerList.join(', ')}*`;
+    else if (attachList.length) content = '*Attachment only (no text)*';
+    else content = '*No text content*';
+  }
+
   const metaLines = [
     `**Channel** ⋮ <#${message.channel.id}>`,
     `**Message ID** ⋮ \`${message.id}\``,
@@ -241,30 +269,39 @@ async function logMessageDelete(message) {
 }
 
 async function logMessageUpdate(oldMessage, newMessage) {
-  if (!newMessage?.guild || newMessage.author?.bot) return;
-  const cfg = DB.getConfig(newMessage.guild.id);
-  if (!cfg?.logs_messages_channel_id) return;
-  if (await isActorOrTargetLogIgnored(newMessage.guild, cfg, [newMessage.member || newMessage.author])) return;
+  if (!newMessage?.guild) return;
+  const fullNew = newMessage.partial ? await newMessage.fetch().catch(() => null) : newMessage;
+  if (!fullNew || fullNew.author?.bot || fullNew.webhookId) return;
+  if (oldMessage?.author?.bot) return;
 
-  const before = oldMessage?.content ?? '';
-  const after = newMessage?.content ?? '';
-  if (before === after) return;
+  const cfg = DB.getConfig(fullNew.guild.id);
+  if (!cfg?.logs_messages_channel_id) return;
+  if (await isActorOrTargetLogIgnored(fullNew.guild, cfg, [fullNew.member || fullNew.author])) return;
+
+  const beforeRaw = oldMessage?.content;
+  const afterRaw = fullNew.content ?? '';
+  if (oldMessage?.partial && beforeRaw == null) {
+    if (!afterRaw) return;
+  } else if ((beforeRaw ?? '') === afterRaw) {
+    return;
+  }
 
   const metaLines = [
-    `**Channel** ⋮ <#${newMessage.channel.id}>`,
-    `**Author** ⋮ <@${newMessage.author.id}> (\`${newMessage.author.tag || newMessage.author.id}\`)`,
-    `**Message** ⋮ [Jump to message](${newMessage.url}) (\`${newMessage.id}\`)`,
+    `**Channel** ⋮ <#${fullNew.channel.id}>`,
+    `**Author** ⋮ <@${fullNew.author.id}> (\`${fullNew.author.tag || fullNew.author.id}\`)`,
+    `**Message** ⋮ [Jump to message](${fullNew.url}) (\`${fullNew.id}\`)`,
   ];
 
+  const beforeText = beforeRaw != null ? truncateText(beforeRaw, 750) : '*Uncached original content*';
   const diffBlock =
-    `**Before** ⋮\n${truncateText(before, 750)}\n` +
-    `**After** ⋮\n${truncateText(after, 750)}`;
+    `**Before** ⋮\n${beforeText}\n` +
+    `**After** ⋮\n${truncateText(afterRaw, 750)}`;
 
-  await sendLogCard(newMessage.guild, 'logs_messages_channel_id', v2ModPanel({
+  await sendLogCard(fullNew.guild, 'logs_messages_channel_id', v2ModPanel({
     title: `${getEmoji(cfg, 'modInfo')}  Message Edited`,
     body: metaLines.join('\n'),
     sections: [diffBlock],
-    footer: actorFooter(newMessage.author, `ID: ${newMessage.author.id}`),
+    footer: actorFooter(fullNew.author, `ID: ${fullNew.author.id}`),
     accentColor: COLOR_WARNING,
   }));
 }
@@ -287,6 +324,8 @@ async function logMessageDeleteBulk(messages, channel) {
   const sorted = [...messages.values()].sort((a, b) => (a.createdTimestamp || 0) - (b.createdTimestamp || 0));
   const kept = [];
   for (const m of sorted) {
+    if (m.author?.bot || m.webhookId) continue;
+    if (!m.author && !m.content && !m.attachments?.size && !m.stickers?.size) continue;
     if (m.author && await isActorOrTargetLogIgnored(channel.guild, cfg, [m.member || m.author])) continue;
     kept.push(m);
   }

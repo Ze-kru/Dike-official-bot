@@ -1,7 +1,7 @@
 'use strict';
 require('dotenv').config();
 
-const { Client, GatewayIntentBits, Partials, ActivityType } = require('discord.js');
+const { Client, GatewayIntentBits, Partials, ActivityType, Options } = require('discord.js');
 const DB = require('./db');
 const { BOT_NAME, PREFIX, OWO_BOT_ID } = require('./src/constants');
 const {
@@ -61,6 +61,10 @@ const client = new Client({
     Partials.GuildMember,
     Partials.User,
   ],
+  makeCache: Options.cacheWithLimits({
+    ...Options.DefaultMakeCacheSettings,
+    MessageManager: 1000,
+  }),
 });
 
 client.once('ready', async () => {

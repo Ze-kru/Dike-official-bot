@@ -605,7 +605,7 @@ async function handleModSlash(client, interaction) {
       ? warns.map(w => `**#${w.case_num}** · <t:${Math.floor(w.created_at / 1000)}:d> · by <@${w.mod_id}>\n› ${w.reason}`).join('\n\n')
       : 'No active warnings.';
     await replyV2(interaction, v2ModPanel({
-      title: `${getEmoji(cfg, 'modWarn')}  Active Warnings — ${user.tag}`,
+      title: `Active Warnings  ·  ${user.tag}`,
       body,
       footer: `${warns.length} active warning(s)`,
       accentColor: warns.length ? COLOR_WARNING : COLOR_SUCCESS,

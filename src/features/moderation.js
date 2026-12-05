@@ -128,18 +128,20 @@ async function sendPunishmentDm(guild, caseEntry) {
 
   const actionNames = { ban: 'Banned', mute: 'Muted', warn: 'Warned', kick: 'Kicked', softban: 'Softbanned' };
   const label = actionNames[caseEntry.action] || caseEntry.action;
-  const emoji = getEmoji(cfg, caseEntry.action === 'warn' ? 'modWarn' : caseEntry.action === 'mute' ? 'modMute' : caseEntry.action === 'kick' ? 'modKick' : 'modBan');
+  const reasonText = caseEntry.reason || 'No reason provided.';
 
   const lines = [
-    `**Server** ⋮ ${guild.name}`,
-    `**Case** ⋮ \`#${caseEntry.case_num}\``,
-    `**Action** ⋮ ${label}`,
-    caseEntry.duration_ms ? `**Duration** ⋮ ${fmtDuration(caseEntry.duration_ms)}${caseEntry.expires_at ? ` (ends <t:${Math.floor(caseEntry.expires_at / 1000)}:R>)` : ''}` : null,
-    `**Reason** ⋮ ${caseEntry.reason || 'No reason provided.'}`,
-  ].filter(Boolean);
+    `**Action** ⋮ **${label}**`,
+    caseEntry.duration_ms
+      ? `**Duration** ⋮ **${fmtDuration(caseEntry.duration_ms)}**${caseEntry.expires_at ? `  *(ends <t:${Math.floor(caseEntry.expires_at / 1000)}:R>)*` : ''}`
+      : null,
+    '',
+    `**Reason**`,
+    `> *${reasonText}*`,
+  ].filter(v => v !== null);
 
   if (caseEntry.proof_url && !isImageUrl(caseEntry.proof_url)) {
-    lines.push(`**Proof** ⋮ ${caseEntry.proof_url}`);
+    lines.push('', `**Proof** ⋮ ${caseEntry.proof_url}`);
   }
 
   const innerRows = [];
@@ -154,10 +156,13 @@ async function sendPunishmentDm(guild, caseEntry) {
   }
 
   const sent = await sendV2(user, v2ModPanel({
-    title: `${emoji}  Notice — You Were ${label}`,
+    title: `Moderation Notice  ·  You Were ${label}`,
+    subtitle: `Server: ${guild.name}  ·  Case #${caseEntry.case_num}`,
     body: lines.join('\n'),
     imageUrl: isImageUrl(caseEntry.proof_url) ? caseEntry.proof_url : null,
-    footer: innerRows.length ? 'Use the Appeal button below if you believe this was a mistake.' : `${guild.name} Moderation`,
+    footer: innerRows.length
+      ? 'If you believe this action was a mistake, submit an appeal below.'
+      : `${guild.name} Moderation`,
     innerRows,
     accentColor: caseEntry.action === 'warn' || caseEntry.action === 'mute' ? COLOR_WARNING : COLOR_DANGER,
   })).catch(() => null);
@@ -214,19 +219,19 @@ async function executeBan(guild, modMember, {
 
   await logActionCase(guild, entry);
 
-  const emoji = getEmoji(cfg, 'modBan');
   return {
     ok: true,
     caseEntry: entry,
     dmSent,
     panel: v2ModPanel({
-      title: `${emoji}  Case #${entry.case_num} · ${soft ? 'Softbanned' : 'Banned'}`,
+      title: `Case #${entry.case_num}  ·  Member ${soft ? 'Softbanned' : 'Banned'}`,
+      subtitle: `Moderator: ${modMember.user.tag}`,
       body:
-        `**User** ⋮ <@${targetUser.id}> (\`${targetUser.tag || targetUser.id}\`)\n` +
-        (entry.duration_ms ? `**Duration** ⋮ ${fmtDuration(entry.duration_ms)}\n` : '') +
-        (deleteSeconds > 0 ? `**Purged** ⋮ Last ${fmtDuration(deleteSeconds * 1000)}\n` : '') +
-        `**Reason** ⋮ ${entry.reason}\n` +
-        (!soft ? `**Appealable** ⋮ ${entry.appealable ? 'Yes' : 'No'} · **DM** ⋮ ${dmSent ? 'Sent' : 'Closed/Failed'}` : `**DM** ⋮ ${dmSent ? 'Sent' : 'Closed/Failed'}`),
+        `**Target** ⋮ <@${targetUser.id}>  *(\`${targetUser.tag || targetUser.id}\`)*\n` +
+        `**Duration** ⋮ ${entry.duration_ms ? `**${fmtDuration(entry.duration_ms)}**  *(expires <t:${Math.floor(entry.expires_at / 1000)}:R>)*` : '**Permanent**'}\n` +
+        (deleteSeconds > 0 ? `**Purged** ⋮ *Last ${fmtDuration(deleteSeconds * 1000)}*\n` : '') +
+        `\n**Reason**\n> *${entry.reason}*`,
+      footer: `${!soft ? `Appealable: ${entry.appealable ? 'Yes' : 'No'}  ·  ` : ''}DM Receipt: ${dmSent ? 'Sent' : 'Closed / Failed'}`,
       accentColor: COLOR_DANGER,
     }),
   };
@@ -257,8 +262,11 @@ async function executeUnban(guild, modMember, { userId, reason = 'No reason prov
     ok: true,
     caseEntry: entry,
     panel: v2ModPanel({
-      title: `${getEmoji(cfg, 'checkBlk')}  Case #${entry.case_num} · Unbanned`,
-      body: `**User** ⋮ <@${userId}> (\`${banInfo.user?.tag || userId}\`)\n**Reason** ⋮ ${entry.reason}`,
+      title: `Case #${entry.case_num}  ·  Member Unbanned`,
+      subtitle: `Moderator: ${modMember.user.tag}`,
+      body:
+        `**Target** ⋮ <@${userId}>  *(\`${banInfo.user?.tag || userId}\`)*\n\n` +
+        `**Reason**\n> *${entry.reason}*`,
       accentColor: COLOR_SUCCESS,
     }),
   };
@@ -293,8 +301,12 @@ async function executeKick(guild, modMember, { targetMember, reason = 'No reason
     ok: true,
     caseEntry: entry,
     panel: v2ModPanel({
-      title: `${getEmoji(cfg, 'modKick')}  Case #${entry.case_num} · Kicked`,
-      body: `**User** ⋮ <@${targetMember.id}> (\`${targetMember.user.tag}\`)\n**Reason** ⋮ ${entry.reason}\n**DM** ⋮ ${dmSent ? 'Sent' : 'Closed/Failed'}`,
+      title: `Case #${entry.case_num}  ·  Member Kicked`,
+      subtitle: `Moderator: ${modMember.user.tag}`,
+      body:
+        `**Target** ⋮ <@${targetMember.id}>  *(\`${targetMember.user.tag}\`)*\n\n` +
+        `**Reason**\n> *${entry.reason}*`,
+      footer: `Appealable: ${entry.appealable ? 'Yes' : 'No'}  ·  DM Receipt: ${dmSent ? 'Sent' : 'Closed / Failed'}`,
       accentColor: COLOR_DANGER,
     }),
   };
@@ -360,12 +372,13 @@ async function executeMute(guild, modMember, {
     ok: true,
     caseEntry: entry,
     panel: v2ModPanel({
-      title: `${getEmoji(cfg, 'modMute')}  Case #${entry.case_num} · Muted`,
+      title: `Case #${entry.case_num}  ·  Member Muted`,
+      subtitle: `Moderator: ${modMember.user.tag}`,
       body:
-        `**User** ⋮ <@${targetMember.id}> (\`${targetMember.user.tag}\`)\n` +
-        `**Duration** ⋮ ${fmtDuration(durationMs)} (ends <t:${Math.floor(expiresAt / 1000)}:R>)\n` +
-        `**Reason** ⋮ ${entry.reason}\n` +
-        `**Appealable** ⋮ ${entry.appealable ? 'Yes' : 'No'} · **DM** ⋮ ${dmSent ? 'Sent' : 'Closed/Failed'}`,
+        `**Target** ⋮ <@${targetMember.id}>  *(\`${targetMember.user.tag}\`)*\n` +
+        `**Duration** ⋮ **${fmtDuration(durationMs)}**  *(expires <t:${Math.floor(expiresAt / 1000)}:R>)*\n\n` +
+        `**Reason**\n> *${entry.reason}*`,
+      footer: `Appealable: ${entry.appealable ? 'Yes' : 'No'}  ·  DM Receipt: ${dmSent ? 'Sent' : 'Closed / Failed'}`,
       accentColor: COLOR_WARNING,
     }),
   };
@@ -405,8 +418,11 @@ async function executeUnmute(guild, modMember, { targetMember, reason = 'No reas
     ok: true,
     caseEntry: entry,
     panel: v2ModPanel({
-      title: `${getEmoji(cfg, 'checkBlk')}  Case #${entry.case_num} · Unmuted`,
-      body: `**User** ⋮ <@${targetMember.id}> (\`${targetMember.user.tag}\`)\n**Reason** ⋮ ${entry.reason}`,
+      title: `Case #${entry.case_num}  ·  Member Unmuted`,
+      subtitle: `Moderator: ${modMember.user.tag}`,
+      body:
+        `**Target** ⋮ <@${targetMember.id}>  *(\`${targetMember.user.tag}\`)*\n\n` +
+        `**Reason**\n> *${entry.reason}*`,
       accentColor: COLOR_SUCCESS,
     }),
   };
@@ -439,12 +455,13 @@ async function executeWarn(guild, modMember, { targetMember, reason, proofUrl = 
     ok: true,
     caseEntry: entry,
     panel: v2ModPanel({
-      title: `${getEmoji(cfg, 'modWarn')}  Case #${entry.case_num} · Warned`,
+      title: `Case #${entry.case_num}  ·  Member Warned`,
+      subtitle: `Moderator: ${modMember.user.tag}`,
       body:
-        `**User** ⋮ <@${targetMember.id}> (\`${targetMember.user.tag}\`)\n` +
-        `**Total Active Warns** ⋮ \`${activeWarns}\`\n` +
-        `**Reason** ⋮ ${entry.reason}\n` +
-        `**Appealable** ⋮ ${entry.appealable ? 'Yes' : 'No'} · **DM** ⋮ ${dmSent ? 'Sent' : 'Closed/Failed'}`,
+        `**Target** ⋮ <@${targetMember.id}>  *(\`${targetMember.user.tag}\`)*\n` +
+        `**Active Warnings** ⋮ **${activeWarns}**\n\n` +
+        `**Reason**\n> *${entry.reason}*`,
+      footer: `Appealable: ${entry.appealable ? 'Yes' : 'No'}  ·  DM Receipt: ${dmSent ? 'Sent' : 'Closed / Failed'}`,
       accentColor: COLOR_WARNING,
     }),
   };
