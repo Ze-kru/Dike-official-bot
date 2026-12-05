@@ -2183,9 +2183,9 @@ async function handleSlashInteraction(client, interaction) {
     if (sub === 'post') {
       const ch = interaction.options.getChannel('channel', true);
       await interaction.deferReply({ ephemeral: true });
-      const msg = await postOrRefreshServerStats(interaction.guild, ch.id, { forceNewPost: true });
+      const msg = await postOrRefreshServerStats(interaction.guild, ch.id, { forceNewPost: true, forceFetch: true });
       if (!msg) return replyV2(interaction, v2Notice('❌ Failed to post Server Stats embed (check bot permissions).'), { ephemeral: true });
-      return replyV2(interaction, v2Notice(`✅ Posted live Server Stats embed in <#${ch.id}> ([Jump](${msg.url})). It will auto-update every 10 minutes.`), { ephemeral: true });
+      return replyV2(interaction, v2Notice(`✅ Posted live Server Stats embed in <#${ch.id}> ([Jump](${msg.url})). It will auto-update every 1 minute.`), { ephemeral: true });
     }
     if (sub === 'color') {
       const raw = interaction.options.getString('hex', true);
@@ -2206,7 +2206,7 @@ async function handleSlashInteraction(client, interaction) {
         return replyV2(interaction, v2Notice('❌ Post the Server Stats embed first with `/server-stats post`.'), { ephemeral: true });
       }
       await interaction.deferReply({ ephemeral: true });
-      const msg = await postOrRefreshServerStats(interaction.guild);
+      const msg = await postOrRefreshServerStats(interaction.guild, null, { forceFetch: true });
       if (!msg) return replyV2(interaction, v2Notice('❌ Failed to refresh Server Stats embed.'), { ephemeral: true });
       return replyV2(interaction, v2Notice(`✅ Server Stats refreshed in <#${msg.channel.id}> ([Jump](${msg.url})).`), { ephemeral: true });
     }

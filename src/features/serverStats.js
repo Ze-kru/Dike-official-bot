@@ -10,8 +10,11 @@ const {
   v2Container, v2Text, v2Separator, v2Payload, sendV2,
 } = require('../v2');
 
-const REFRESH_INTERVAL_MS = 10 * 60 * 1000; // 10 minutes
+const REFRESH_INTERVAL_MS = 60 * 1000; // 1 minute
+const HEAVY_FETCH_TTL_MS = 5 * 60 * 1000; // 5 minutes for full member/ban sync
 let statsTimer = null;
+const membersFetchedAt = new Map();
+const bansCache = new Map(); // guildId -> { count, fetchedAt }
 
 function buildStaffTeamLines(guild, membersCollection, cfg) {
   const members = [...membersCollection.values()].filter(m => m && !m.user?.bot);
@@ -65,9 +68,15 @@ function buildStaffTeamLines(guild, membersCollection, cfg) {
 async function buildServerStatsComponents(guild, extra = {}) {
   const cfg = DB.getConfig(guild.id);
   const sp = getStyleEmoji(cfg, 'sparkle', 'softFlare');
+  const now = Date.now();
+  const forceFetch = Boolean(extra.forceFetch);
 
-  const members = await guild.members.fetch().catch(() => guild.members.cache);
-  const totalMembers = members.size;
+  let members = guild.members.cache;
+  if (forceFetch || members.size < (guild.memberCount || 0) * 0.9 || (now - (membersFetchedAt.get(guild.id) || 0) > HEAVY_FETCH_TTL_MS)) {
+    membersFetchedAt.set(guild.id, now);
+    members = await guild.members.fetch().catch(() => guild.members.cache);
+  }
+  const totalMembers = members.size || guild.memberCount || 0;
   const botCount = [...members.values()].filter(m => m.user?.bot).size;
   const playerCount = Math.max(0, totalMembers - botCount);
 
@@ -87,9 +96,21 @@ async function buildServerStatsComponents(guild, extra = {}) {
   const rolesCount = guild.roles.cache.filter(r => r.id !== guild.id).size;
   const boosts = guild.premiumSubscriptionCount || 0;
   const tier = guild.premiumTier || 0;
-  const bannedCount = extra.bannedCount !== undefined
-    ? extra.bannedCount
-    : await guild.bans.fetch().then(b => b.size).catch(() => null);
+  let bannedCount = extra.bannedCount;
+  if (bannedCount === undefined) {
+    const cachedBan = bansCache.get(guild.id);
+    if (!forceFetch && cachedBan && (now - cachedBan.fetchedAt <= HEAVY_FETCH_TTL_MS)) {
+      bannedCount = cachedBan.count;
+    } else {
+      const fetchedBans = await guild.bans.fetch().then(b => b.size).catch(() => null);
+      if (fetchedBans !== null) {
+        bansCache.set(guild.id, { count: fetchedBans, fetchedAt: now });
+        bannedCount = fetchedBans;
+      } else {
+        bannedCount = cachedBan?.count ?? null;
+      }
+    }
+  }
 
   const tKey = todayKey();
   const yKey = getStatRangeKeys('yesterday')[0];
@@ -132,7 +153,7 @@ async function buildServerStatsComponents(guild, extra = {}) {
   return [v2Container(inner, accentColor)];
 }
 
-async function postOrRefreshServerStats(guild, targetChannelId = null, { forceNewPost = false } = {}) {
+async function postOrRefreshServerStats(guild, targetChannelId = null, { forceNewPost = false, forceFetch = false } = {}) {
   const cfg = DB.getConfig(guild.id);
   const channelId = targetChannelId || cfg?.server_stats_channel_id;
   if (!channelId) return null;
@@ -141,15 +162,12 @@ async function postOrRefreshServerStats(guild, targetChannelId = null, { forceNe
     || await guild.channels.fetch(channelId).catch(() => null);
   if (!ch?.isTextBased?.()) return null;
 
-  const components = await buildServerStatsComponents(guild);
+  const components = await buildServerStatsComponents(guild, { forceFetch: forceFetch || forceNewPost });
   const payload = v2Payload(components, { allowedMentions: { parse: [] } });
 
   if (!forceNewPost && cfg?.server_stats_message_id && cfg?.server_stats_channel_id === ch.id) {
-    const existing = await ch.messages.fetch(cfg.server_stats_message_id).catch(() => null);
-    if (existing) {
-      const edited = await existing.edit(payload).catch(() => null);
-      if (edited) return edited;
-    }
+    const edited = await ch.messages.edit(cfg.server_stats_message_id, payload).catch(() => null);
+    if (edited) return edited;
   }
 
   const sent = await sendV2(ch, components, { allowedMentions: { parse: [] } });
