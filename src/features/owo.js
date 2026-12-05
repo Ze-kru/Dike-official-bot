@@ -1,0 +1,890 @@
+'use strict';
+
+const { ComponentType } = require('discord.js');
+const DB = require('../../db');
+const { COLOR_WEEKLY, COLOR_MUTED, COLOR_SUCCESS } = require('../constants');
+const {
+  nf, fmtDuration, longSetTimeout, getEmoji, getStyleEmoji, isSoftStyle, getBanner, getEmbedColor,
+  spacedTitle, spacedSubtitle, loopDivider, stripMarkdownEmphasis, reactWithCustomEmoji,
+  getPTDateParts, dayKey, todayKey, weekKey, listDayKeys, getStatRangeKeys,
+  getCurrentPTMonday, getNextOwoResetAt, isMondayInPT,
+} = require('../utils');
+const {
+  ActionRowBuilder, ButtonBuilder, ButtonStyle,
+  v2Panel, v2Section, v2Thumbnail, v2Text, v2Separator, v2Media, v2Container, v2Payload, sendV2,
+} = require('../v2');
+const { runHuntPayoutAnnouncements } = require('./huntAnnounce');
+const { postOrRefreshServerStats } = require('./serverStats');
+
+const OWO_COOLDOWN_MS         = 10_000;
+const HUNT_STAT_COOLDOWN_MS   = 15_000;
+const BATTLE_STAT_COOLDOWN_MS = 15_000;
+const MILESTONES              = [50, 100, 500];
+
+const HUNT_CMD_REGEX   = /^(?:owo|w)\s*(?:hunt|catch|h)\b/i;
+const BATTLE_CMD_REGEX = /^(?:owo|w)\s*(?:battle|fight|b)\b/i;
+const OWO_VERIFY_REGEX = /are you a real human\?|complete (?:your|this|the) captcha|please complete this within \d+\s+minutes|please verify (?:that you are|you(?:'| a)re) human|owobot\.com\/captcha|you have been banned for\b/i;
+
+function extractOwOText(message) {
+  const parts = [];
+  if (message.content) parts.push(message.content);
+  for (const emb of (message.embeds || [])) {
+    if (emb.title) parts.push(emb.title);
+    if (emb.description) parts.push(emb.description);
+    for (const f of (emb.fields || [])) {
+      if (f.name) parts.push(f.name);
+      if (f.value) parts.push(f.value);
+    }
+  }
+  const walk = (comps) => {
+    if (!Array.isArray(comps)) return;
+    for (const c of comps) {
+      if (!c) continue;
+      if (typeof c.content === 'string') parts.push(c.content);
+      if (typeof c.label === 'string') parts.push(c.label);
+      if (c.accessory) walk([c.accessory]);
+      if (Array.isArray(c.components)) walk(c.components);
+    }
+  };
+  if (Array.isArray(message.components)) {
+    walk(message.components.map(c => (typeof c.toJSON === 'function' ? c.toJSON() : c)));
+  }
+  return parts.join('\n');
+}
+
+async function handleOwOVerificationMessage(message, cfg) {
+  if (!message?.guild) return false;
+  const text = stripMarkdownEmphasis(extractOwOText(message));
+  if (!text || !OWO_VERIFY_REGEX.test(text)) return false;
+  return reactWithCustomEmoji(message, cfg, 'modNoPerms', '⚠️');
+}
+
+const owoCooldowns        = new Map();
+const huntStatCooldowns   = new Map();
+const battleStatCooldowns = new Map();
+const owoWeeklyTimers     = new Map();
+
+let owoResetTimer = null;
+
+function countStatCommand(cooldownMap, cooldownMs, guildId, userId, metric) {
+  const key  = `${guildId}:${userId}`;
+  const last = cooldownMap.get(key) || 0;
+  if (Date.now() - last < cooldownMs) return;
+  cooldownMap.set(key, Date.now());
+  DB.addStatEvent(guildId, userId, todayKey(), metric);
+}
+
+function milestoneMessage(milestone, displayName, cfg) {
+  const icon = getEmoji(cfg, 'milestone');
+  if (milestone === 50)  return `${icon} | ${displayName}, you just reached **50** daily OwOs!`;
+  if (milestone === 100) return `${icon} | ${displayName}, you just reached **100** daily OwOs! keep grinding.`;
+  if (milestone === 500) return `${icon} | ${displayName}, you just reached **500** daily OwOs! You are now one of the top grinders in server, keep up the grind to stay on top and earn **top grinder role**.`;
+  return null;
+}
+
+async function handleOwoSay(message, cfg) {
+  const guildId = message.guild.id;
+  const userId  = message.author.id;
+
+  if (DB.isCategoryIgnored(guildId, 'owotracking', message.channel.id)) return;
+
+  const key  = `${guildId}:${userId}`;
+  const last = owoCooldowns.get(key) || 0;
+  if (Date.now() - last < OWO_COOLDOWN_MS) return;
+
+  owoCooldowns.set(key, Date.now());
+
+  const tKey  = todayKey();
+  const wKey  = weekKey();
+  const entry = DB.incrementOwo(guildId, userId, message.author.username, tKey);
+  DB.incrementOwoWeekly(guildId, userId, message.author.username, wKey);
+  DB.addStatEvent(guildId, userId, tKey, 'owo');
+
+  let member = message.member;
+  for (const milestone of MILESTONES) {
+    const flag = milestone === 50 ? 'has50' : milestone === 100 ? 'has100' : 'has500';
+    if (entry.count >= milestone && !entry[flag]) {
+      DB.markOwoMilestone(guildId, userId, milestone);
+      const text = milestoneMessage(milestone, `**${message.author.username}**`, cfg);
+      if (text) await message.reply({ content: text }).catch(() => {});
+
+      const roleField = milestone === 50 ? 'daily50_role_id' : milestone === 100 ? 'daily100_role_id' : 'daily500_role_id';
+      const roleId = cfg?.[roleField];
+      if (roleId) {
+        const role = message.guild.roles.cache.get(roleId)
+          || await message.guild.roles.fetch(roleId).catch(() => null);
+        if (!member) member = await message.guild.members.fetch(userId).catch(() => null);
+        if (role && member && !member.roles.cache.has(role.id)) {
+          await member.roles.add(role).catch(err => console.error(`[Owo] Failed awarding ${roleField} to ${userId}:`, err.message));
+        }
+      }
+    }
+  }
+}
+
+async function runOwoResetForGuild(guild, resetAt = Date.now()) {
+  const cfg        = DB.getConfig(guild.id);
+  const currentDay = todayKey(resetAt);
+
+  const allRows    = DB.getOwoLeaderboard(guild.id);
+  const rows       = allRows.filter(r => !r.last_counted_day || r.last_counted_day < currentDay);
+  const qualifiers = rows.filter(r => r.count >= 500).slice(0, 3);
+  const newTopgIds = new Set(qualifiers.map(q => q.user_id));
+
+  if (cfg?.daily50_role_id || cfg?.daily100_role_id || cfg?.daily500_role_id || cfg?.topg_role_id) {
+    await guild.members.fetch().catch(err => console.error(`[Owo] members.fetch failed:`, err.message));
+  }
+
+  for (const [label, roleId] of [
+    ['daily50',  cfg?.daily50_role_id],
+    ['daily100', cfg?.daily100_role_id],
+    ['daily500', cfg?.daily500_role_id],
+  ]) {
+    if (!roleId) continue;
+    const role = guild.roles.cache.get(roleId) || await guild.roles.fetch(roleId).catch(() => null);
+    if (!role) continue;
+    for (const member of [...role.members.values()]) {
+      await member.roles.remove(role, 'Daily OwO reset').catch(err =>
+        console.error(`[Owo] Failed lifting ${label} from ${member.id}:`, err.message)
+      );
+    }
+  }
+
+  if (cfg?.topg_role_id) {
+    const role = guild.roles.cache.get(cfg.topg_role_id) || await guild.roles.fetch(cfg.topg_role_id).catch(() => null);
+    if (role) {
+      for (const member of [...role.members.values()]) {
+        if (!newTopgIds.has(member.id)) {
+          await member.roles.remove(role, 'Daily top grinder update').catch(() => {});
+        }
+      }
+      for (const q of qualifiers) {
+        if (role.members.has(q.user_id)) continue;
+        const member = await guild.members.fetch(q.user_id).catch(() => null);
+        if (member) await member.roles.add(role, 'Daily top grinder').catch(() => {});
+      }
+    }
+  }
+
+  if (rows.length && cfg?.owolb_channel_id) {
+    const ch = guild.channels.cache.get(cfg.owolb_channel_id)
+      || await guild.channels.fetch(cfg.owolb_channel_id).catch(() => null);
+    if (ch) {
+      const top10     = rows.slice(0, 10);
+      const rankIcons = [getEmoji(cfg, 'crown'), getEmoji(cfg, 'sparkle'), getEmoji(cfg, 'starOut')];
+      const lines     = top10.map((r, i) => {
+        const icon = i < 3 ? rankIcons[i] : `\`${String(i + 1).padStart(2, '0')}.\``;
+        return `${icon}   <@${r.user_id}>   ⋮   **${nf(r.count)}** OwO${r.count !== 1 ? 's' : ''}`;
+      });
+      await sendV2(ch, v2Panel({
+        title: spacedTitle(cfg, "Yesterday's Top Grinders", 'crown'),
+        subtitle: spacedSubtitle(cfg, 'Daily Milestone Recap'),
+        bannerUrl: getBanner(cfg, 'leaderboard'),
+        dividerUrl: getBanner(cfg, 'divider'),
+        body: lines.join('\n'),
+        footer: `Reset <t:${Math.floor(resetAt / 1000)}:f>`,
+        accentColor: getEmbedColor(cfg),
+      }), { allowedMentions: { parse: [] } });
+    }
+  }
+
+  DB.clearOwoCounts(guild.id);
+  DB.setConfigField(guild.id, 'owo_last_reset_day', currentDay);
+  if (cfg?.server_stats_channel_id) {
+    await postOrRefreshServerStats(guild, cfg.server_stats_channel_id).catch(() => {});
+  }
+  console.log(`[Owo] Daily reset complete — guild ${guild.id}: ${rows.length} cleared, ${qualifiers.length} topg`);
+}
+
+async function executeOwoWeeklyExpiry(client, entry) {
+  try {
+    const guild = client.guilds.cache.get(entry.guild_id);
+    if (!guild) { DB.deleteOwoWeeklyPending(entry.id); return; }
+    const cfg = DB.getConfig(entry.guild_id);
+
+    const member = await guild.members.fetch(entry.user_id).catch(() => null);
+    const role   = cfg?.owoweekly_role_id
+      ? (guild.roles.cache.get(cfg.owoweekly_role_id) || await guild.roles.fetch(cfg.owoweekly_role_id).catch(() => null))
+      : null;
+    if (member && role && member.roles.cache.has(role.id)) {
+      await member.roles.remove(role, 'Weekly 500+ OwO role duration expired, unpaid').catch(() => {});
+    }
+
+    if (cfg?.owoweekly_log_channel_id) {
+      const ch = guild.channels.cache.get(cfg.owoweekly_log_channel_id)
+        || await guild.channels.fetch(cfg.owoweekly_log_channel_id).catch(() => null);
+      if (ch) {
+        await sendV2(ch, v2Panel({
+          title: '⏱️  Weekly 500+ Role Expired',
+          body: `**Player** ⋮ <@${entry.user_id}>\n**Reason** ⋮ Duration elapsed without \`/weekly-paid\``,
+          footer: `Expired <t:${Math.floor(Date.now() / 1000)}:f>`,
+          accentColor: COLOR_MUTED,
+        }), { allowedMentions: { parse: [] } });
+      }
+    }
+
+    DB.markOwoWeeklyHandled(entry.guild_id, entry.user_id, weekKey(entry.granted_at || Date.now()), 'expired');
+    DB.deleteOwoWeeklyPending(entry.id);
+    owoWeeklyTimers.delete(entry.id);
+  } catch (err) {
+    console.error('[OwoWeekly] Expiry error:', err);
+  }
+}
+
+function scheduleOwoWeeklyExpiry(client, entry) {
+  if (owoWeeklyTimers.has(entry.id)) clearTimeout(owoWeeklyTimers.get(entry.id));
+  const delay = Math.max(entry.deadline - Date.now(), 0);
+  const timer = longSetTimeout(() => executeOwoWeeklyExpiry(client, entry), delay);
+  owoWeeklyTimers.set(entry.id, timer);
+}
+
+function cancelOwoWeeklyExpiry(id) {
+  if (owoWeeklyTimers.has(id)) {
+    clearTimeout(owoWeeklyTimers.get(id));
+    owoWeeklyTimers.delete(id);
+  }
+}
+
+async function runWeeklyOwoResetForGuild(client, guild, resetAt = Date.now()) {
+  const cfg         = DB.getConfig(guild.id);
+  const currentWeek = weekKey(resetAt);
+  const allRows     = DB.getOwoWeeklyLeaderboard(guild.id);
+  const rows        = allRows.filter(r => !r.last_week_key || r.last_week_key < currentWeek);
+  const qualifiers  = rows.filter(r => r.count >= 500);
+
+  if (cfg?.owoweekly_role_id && qualifiers.length) {
+    await guild.members.fetch().catch(err => console.error(`[OwoWeekly] members.fetch failed:`, err.message));
+    const role = guild.roles.cache.get(cfg.owoweekly_role_id)
+      || await guild.roles.fetch(cfg.owoweekly_role_id).catch(() => null);
+    if (role) {
+      const durationMs = DB.getOwoWeeklyDuration(guild.id);
+      for (const q of qualifiers) {
+        if (DB.getOwoWeeklyPendingForPlayer(guild.id, q.user_id)) continue;
+        const member = await guild.members.fetch(q.user_id).catch(() => null);
+        if (!member) continue;
+        await member.roles.add(role, 'Weekly 500+ OwOs').catch(() => {});
+        const deadline = Date.now() + durationMs;
+        const id = DB.addOwoWeeklyPending({
+          guildId: guild.id, userId: q.user_id, userName: q.user_name, deadline,
+        });
+        scheduleOwoWeeklyExpiry(client, {
+          id, guild_id: guild.id, user_id: q.user_id, user_name: q.user_name, deadline,
+        });
+      }
+    }
+  }
+
+  if (cfg?.owolb_channel_id) {
+    const ch = guild.channels.cache.get(cfg.owolb_channel_id)
+      || await guild.channels.fetch(cfg.owolb_channel_id).catch(() => null);
+    if (ch) {
+      const rankIcons = [getEmoji(cfg, 'crown'), getEmoji(cfg, 'sparkle'), getEmoji(cfg, 'starOut')];
+      const body = qualifiers.length
+        ? qualifiers.slice(0, 25).map((r, i) => {
+            const icon = i < 3 ? rankIcons[i] : `\`${String(i + 1).padStart(2, '0')}.\``;
+            return `${icon}   <@${r.user_id}>   ⋮   **${nf(r.count)}** OwO${r.count !== 1 ? 's' : ''}`;
+          }).join('\n')
+        : `${getEmoji(cfg, 'sparkle')}   No one reached 500 OwOs this week.`;
+      await sendV2(ch, v2Panel({
+        title: spacedTitle(cfg, 'Weekly Grinders — 500+ OwOs', 'milestone'),
+        subtitle: spacedSubtitle(cfg, 'Weekly Leaderboard'),
+        bannerUrl: getBanner(cfg, 'leaderboard'),
+        dividerUrl: getBanner(cfg, 'divider'),
+        body,
+        footer: `${qualifiers.length} player${qualifiers.length !== 1 ? 's' : ''} qualified this week`,
+        accentColor: COLOR_WEEKLY,
+      }), { allowedMentions: { parse: [] } });
+    }
+  }
+
+  DB.clearOwoWeekly(guild.id);
+  const monParts = getCurrentPTMonday(resetAt);
+  const prevMon = new Date(Date.UTC(monParts.y, monParts.m - 1, monParts.d - 7));
+  const prevWeek = dayKey({ y: prevMon.getUTCFullYear(), m: prevMon.getUTCMonth() + 1, d: prevMon.getUTCDate() });
+  DB.pruneOwoWeeklyHandled(guild.id, [currentWeek, prevWeek]);
+  DB.setConfigField(guild.id, 'owo_last_reset_week', currentWeek);
+}
+
+async function runOwoReset(client, resetAt = Date.now()) {
+  console.log('[Owo] Running daily reset across all guilds...');
+  for (const guild of client.guilds.cache.values()) {
+    await runOwoResetForGuild(guild, resetAt).catch(err => console.error(`[Owo] Reset failed for ${guild.id}:`, err));
+  }
+
+  const cutoff = new Date(resetAt);
+  cutoff.setUTCDate(cutoff.getUTCDate() - 60);
+  const cutoffKey = dayKey(getPTDateParts(cutoff.getTime()));
+  DB.pruneDailyStats(cutoffKey);
+  DB.pruneMessageStats(cutoffKey);
+  DB.pruneWelcomeSent();
+
+  if (isMondayInPT(resetAt)) {
+    for (const guild of client.guilds.cache.values()) {
+      await runWeeklyOwoResetForGuild(client, guild, resetAt).catch(err => console.error(`[OwoWeekly] Reset failed for ${guild.id}:`, err));
+    }
+    await runHuntPayoutAnnouncements(client, resetAt);
+  }
+}
+
+async function catchUpOwoResets(client) {
+  const curDay  = todayKey();
+  const curWeek = weekKey();
+  for (const guild of client.guilds.cache.values()) {
+    const cfg = DB.getConfig(guild.id);
+    if (cfg?.owo_last_reset_day !== curDay) {
+      const hasOldDaily = DB.getOwoLeaderboard(guild.id).some(r => !r.last_counted_day || r.last_counted_day < curDay);
+      const hasDailyRoles = !!(cfg?.daily50_role_id || cfg?.daily100_role_id || cfg?.daily500_role_id || cfg?.topg_role_id);
+      if (hasOldDaily || (cfg?.owo_last_reset_day && hasDailyRoles)) {
+        await runOwoResetForGuild(guild, Date.now()).catch(err => console.error('[Owo] Catch-up error:', err));
+      } else {
+        DB.setConfigField(guild.id, 'owo_last_reset_day', curDay);
+      }
+    }
+    if (cfg?.owo_last_reset_week !== curWeek) {
+      const hasOldWeekly = DB.getOwoWeeklyLeaderboard(guild.id).some(r => !r.last_week_key || r.last_week_key < curWeek);
+      if (hasOldWeekly) {
+        await runWeeklyOwoResetForGuild(client, guild, Date.now()).catch(err => console.error('[OwoWeekly] Catch-up error:', err));
+      } else {
+        DB.setConfigField(guild.id, 'owo_last_reset_week', curWeek);
+      }
+    }
+  }
+}
+
+function scheduleOwoReset(client) {
+  if (owoResetTimer) clearTimeout(owoResetTimer);
+  const nextAt = getNextOwoResetAt();
+  const delay  = Math.max(nextAt - Date.now(), 1000);
+  console.log(`[Owo] Next daily reset: ${new Date(nextAt).toISOString()} (in ${fmtDuration(delay)})`);
+  owoResetTimer = longSetTimeout(async () => {
+    await runOwoReset(client, nextAt);
+    scheduleOwoReset(client);
+  }, delay);
+}
+
+async function restoreOwoWeeklyTimers(client) {
+  const owoWeeklyPending = DB.getAllOwoWeeklyPending();
+  let restored = 0, expired = 0;
+  for (const e of owoWeeklyPending) {
+    if (e.deadline <= Date.now()) { await executeOwoWeeklyExpiry(client, e); expired++; }
+    else { scheduleOwoWeeklyExpiry(client, e); restored++; }
+  }
+  console.log(`🔔 Timers — owoweekly role: ${restored} active, ${expired} expired`);
+}
+
+// ── -s Stats Card (Mobile & PC clean Components V2) ──────────────
+const STATS_PERIOD_LABEL = { today: 'Today', week: 'This Week', month: 'This Month', lastmonth: 'Last Month' };
+
+function buildStatsRow(activeMode, showPrevMonth, disabled = false, cfg = null) {
+  const modes = [['today', 'Today'], ['week', 'Week'], ['month', 'Month']];
+  if (showPrevMonth) modes.push(['lastmonth', 'Prev Month']);
+  const activeStyle = isSoftStyle(cfg) ? ButtonStyle.Primary : ButtonStyle.Danger;
+  return new ActionRowBuilder().addComponents(
+    modes.map(([id, label]) =>
+      new ButtonBuilder().setCustomId(`stats_${id}`).setLabel(label)
+        .setStyle(id === activeMode ? activeStyle : ButtonStyle.Secondary)
+        .setDisabled(disabled)
+    )
+  );
+}
+
+function buildStatsComponents(guildId, targetUser, mode, showPrevMonth, disabled = false) {
+  const cfg    = DB.getConfig(guildId);
+  const keys   = getStatRangeKeys(mode);
+  const totals = DB.getStatsForDays(guildId, targetUser.id, keys);
+  const row    = buildStatsRow(mode, showPrevMonth, disabled, cfg);
+  const period = STATS_PERIOD_LABEL[mode] || 'Today';
+  const sp     = getStyleEmoji(cfg, 'sparkle', 'softFlare');
+
+  return [v2Container([
+    v2Section(
+      [
+        `## ${spacedTitle(cfg, `${targetUser.username}'s Stats`, 'crown')}`,
+        `> ${spacedSubtitle(cfg, period)}`,
+      ],
+      v2Thumbnail(targetUser.displayAvatarURL({ extension: 'png', size: 256 }))
+    ),
+    v2Separator(true, 1),
+    v2Text(
+      `${sp}   **OwO**   ⋮   \`${nf(totals.owo)}\`\n` +
+      `${sp}   **Hunt**   ⋮   \`${nf(totals.hunt)}\`\n` +
+      `${sp}   **Battle**   ⋮   \`${nf(totals.battle)}\`\n\n` +
+      `${loopDivider(cfg)}`
+    ),
+    v2Separator(true, 1),
+    row.toJSON(),
+  ], getEmbedColor(cfg))];
+}
+
+async function sendStatsCard(message, targetUser, initialMode, showPrevMonth) {
+  let mode = initialMode;
+  const sent = await sendV2(message.channel, buildStatsComponents(message.guild.id, targetUser, mode, showPrevMonth));
+  if (!sent) return;
+
+  const collector = sent.createMessageComponentCollector({ componentType: ComponentType.Button, time: 120_000 });
+  collector.on('collect', async (i) => {
+    if (i.user.id !== message.author.id) {
+      return i.reply({ content: "This isn't your stat card — run `-s` yourself to get your own.", ephemeral: true }).catch(() => {});
+    }
+    mode = i.customId.slice('stats_'.length);
+    await i.update(v2Payload(buildStatsComponents(message.guild.id, targetUser, mode, showPrevMonth))).catch(() => {});
+  });
+  collector.on('end', () => {
+    sent.edit(v2Payload(buildStatsComponents(message.guild.id, targetUser, mode, showPrevMonth, true))).catch(() => {});
+  });
+}
+
+// ── -lb Leaderboards (Mobile & PC clean Components V2) ──────────
+const LB_TITLES = { today: 'Daily', yesterday: "Yesterday's", week: 'Weekly', month: 'Monthly', lastmonth: 'Last Month', daterange: 'Custom Range' };
+const lbCache = new Map();
+const lbMembersFetchedAt = new Map();
+
+async function collectLeaderboardRows(guild, mode, customKeys = null) {
+  const ck = mode === 'daterange'
+    ? `${guild.id}:daterange:${(customKeys || []).join(',')}`
+    : `${guild.id}:${mode}`;
+  const cached = lbCache.get(ck);
+  if (cached && Date.now() - cached.at < 30_000) return cached.rows;
+
+  if (Date.now() - (lbMembersFetchedAt.get(guild.id) || 0) > 10 * 60 * 1000) {
+    lbMembersFetchedAt.set(guild.id, Date.now());
+    await guild.members.fetch().catch(() => {});
+  }
+
+  const keys  = customKeys || getStatRangeKeys(mode);
+  const names = new Map();
+  for (const m of guild.members.cache.values()) if (!m.user.bot) names.set(m.id, m.user.username);
+  for (const r of [...DB.getOwoLeaderboard(guild.id), ...DB.getOwoWeeklyLeaderboard(guild.id)]) {
+    if (!names.has(r.user_id)) names.set(r.user_id, r.user_name || r.username || r.user_id);
+  }
+
+  const rows = [];
+  for (const [id, name] of names) {
+    const t = DB.getStatsForDays(guild.id, id, keys);
+    if ((t.owo || 0) + (t.hunt || 0) + (t.battle || 0) > 0) {
+      rows.push({ id, name, owo: t.owo || 0, hunt: t.hunt || 0, battle: t.battle || 0 });
+    }
+  }
+  rows.sort((a, b) => b.owo - a.owo || (b.hunt + b.battle) - (a.hunt + a.battle));
+  lbCache.set(ck, { at: Date.now(), rows });
+  return rows;
+}
+
+function lbDateLabel(mode, customKeys = null) {
+  const keys = customKeys || getStatRangeKeys(mode);
+  const ts = (k) => { const [y, m, d] = k.split('-').map(Number); return Math.floor(Date.UTC(y, m - 1, d, 12) / 1000); };
+  if (keys.length === 1) return `<t:${ts(keys[0])}:D>`;
+  return `<t:${ts(keys[0])}:D> – <t:${ts(keys[keys.length - 1])}:D>`;
+}
+
+function buildLeaderboardComponents(guildId, mode, rows, page, disabled = false, customKeys = null, highlightedUserId = null) {
+  const cfg        = DB.getConfig(guildId);
+  const pageSize   = 8;
+  const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
+  const sum        = (k) => rows.reduce((a, r) => a + r[k], 0);
+  const rankIcons  = [
+    getEmoji(cfg, 'lb1'),
+    getEmoji(cfg, 'lb2'),
+    getEmoji(cfg, 'lb3'),
+  ];
+
+  const slice = rows.slice(page * pageSize, page * pageSize + pageSize);
+  const lines = slice.length
+    ? slice.map((r, i) => {
+        const rank = page * pageSize + i;
+        const icon = rank < 3 ? rankIcons[rank] : `\`${String(rank + 1).padStart(2, '0')}.\``;
+        const namePart = r.id === highlightedUserId ? `➤ ***${r.name}*** *(You)*` : `**${r.name}**`;
+        return `${icon}   ${namePart}\n› \`${nf(r.owo)}\` owo · \`${nf(r.hunt)}\` hunt · \`${nf(r.battle)}\` battle`;
+      }).join('\n\n')
+    : `${getStyleEmoji(cfg, 'sparkle', 'softStarsTrio')}   No activity tracked yet.`;
+
+  const myRank = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId('lb_myrank').setLabel('My Rank').setStyle(ButtonStyle.Secondary).setDisabled(disabled),
+  );
+  const nav = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId('lb_first').setLabel('⏮').setStyle(ButtonStyle.Secondary).setDisabled(disabled || page === 0),
+    new ButtonBuilder().setCustomId('lb_prev').setLabel('◀').setStyle(ButtonStyle.Secondary).setDisabled(disabled || page === 0),
+    new ButtonBuilder().setCustomId('lb_page').setLabel(`${page + 1}/${totalPages}`).setStyle(ButtonStyle.Secondary).setDisabled(true),
+    new ButtonBuilder().setCustomId('lb_next').setLabel('▶').setStyle(ButtonStyle.Secondary).setDisabled(disabled || page >= totalPages - 1),
+    new ButtonBuilder().setCustomId('lb_last').setLabel('⏭').setStyle(ButtonStyle.Secondary).setDisabled(disabled || page >= totalPages - 1),
+  );
+
+  const inner = [];
+  if (getBanner(cfg, 'leaderboard')) {
+    inner.push(v2Media(getBanner(cfg, 'leaderboard')));
+    inner.push(v2Separator(true, 1));
+  }
+  inner.push(
+    v2Text(
+      `## ${spacedTitle(cfg, `${LB_TITLES[mode]} Leaderboard`, 'crown')}\n` +
+      `> **Totals** ⋮ \`${nf(sum('owo'))}\` owo · \`${nf(sum('hunt'))}\` hunt · \`${nf(sum('battle'))}\` battle\n` +
+      `> **Date** ⋮ ${lbDateLabel(mode, customKeys)}`
+    ),
+    myRank.toJSON(),
+    v2Separator(true, 1),
+    v2Text(`### ${getStyleEmoji(cfg, 'swirlL', 'softBowSatin')}   ·   *Rankings*   ${getStyleEmoji(cfg, 'twinkle', 'softStarsTrio')}\n\n${lines}`),
+    getBanner(cfg, 'divider') ? v2Media(getBanner(cfg, 'divider')) : v2Separator(true, 1),
+    v2Text(`-# Updated <t:${Math.floor(Date.now() / 1000)}:t> · ${rows.length} tracked`),
+  );
+
+  return [v2Container(inner, getEmbedColor(cfg)), nav.toJSON()];
+}
+
+async function sendOwoLeaderboard(message, mode = 'today', customKeys = null) {
+  const rows       = await collectLeaderboardRows(message.guild, mode, customKeys);
+  const totalPages = Math.max(1, Math.ceil(rows.length / 8));
+  let page = 0;
+  let highlightedUserId = null;
+
+  const sent = await sendV2(
+    message.channel,
+    buildLeaderboardComponents(message.guild.id, mode, rows, page, false, customKeys, highlightedUserId),
+    { allowedMentions: { parse: [] } }
+  );
+  if (!sent) return;
+
+  const collector = sent.createMessageComponentCollector({ componentType: ComponentType.Button, time: 180_000 });
+  collector.on('collect', async (i) => {
+    if (i.customId === 'lb_myrank') {
+      const idx = rows.findIndex(r => r.id === i.user.id);
+      if (idx === -1) {
+        return i.reply({ content: `You're not on the ${LB_TITLES[mode].toLowerCase()} leaderboard yet.`, ephemeral: true }).catch(() => {});
+      }
+      page = Math.floor(idx / 8);
+      highlightedUserId = i.user.id;
+      await i.update(v2Payload(buildLeaderboardComponents(message.guild.id, mode, rows, page, false, customKeys, highlightedUserId))).catch(() => {});
+      return i.followUp({
+        content: `You're **#${idx + 1}** of ${rows.length} — \`${nf(rows[idx].owo)}\` owo · \`${nf(rows[idx].hunt)}\` hunt · \`${nf(rows[idx].battle)}\` battle`,
+        ephemeral: true,
+      }).catch(() => {});
+    }
+    if (i.user.id !== message.author.id) {
+      return i.reply({ content: "This isn't your leaderboard — run `-lb` to page your own.", ephemeral: true }).catch(() => {});
+    }
+    if (i.customId === 'lb_first') page = 0;
+    else if (i.customId === 'lb_prev') page = Math.max(0, page - 1);
+    else if (i.customId === 'lb_next') page = Math.min(totalPages - 1, page + 1);
+    else if (i.customId === 'lb_last') page = totalPages - 1;
+    await i.update(v2Payload(buildLeaderboardComponents(message.guild.id, mode, rows, page, false, customKeys, highlightedUserId))).catch(() => {});
+  });
+
+  collector.on('end', () => {
+    sent.edit(v2Payload(buildLeaderboardComponents(message.guild.id, mode, rows, page, true, customKeys, highlightedUserId))).catch(() => {});
+  });
+}
+
+function buildOwoHelpComponents(guildId = null) {
+  const cfg = guildId ? DB.getConfig(guildId) : null;
+  const sp  = getStyleEmoji(cfg, 'sparkle', 'softFlare');
+  return v2Panel({
+    title: spacedTitle(cfg, 'How OwO Tracking Works', 'milestone'),
+    subtitle: spacedSubtitle(cfg, 'Daily & Weekly Milestones'),
+    sections: [
+      `${sp}   **Benefits**\n› Track personal counts with \`owo my p\` or \`-s\`.\n› Unlock Daily (50 / 100 / 500 / Top Grinder) and Weekly (500+) roles.`,
+      `${sp}   **How to Count**\n› Send \`owo\` or \`uwu\` on its own (10s cooldown).\n› Attached commands like \`owo h\` or \`owo hb\` count toward Hunt/Battle stats, not \`owo\` milestones.`,
+      `${sp}   **Coverage**\n› Dike tracks every channel automatically unless an admin ignores a channel via \`/ignore\`.\n\n${loopDivider(cfg)}`,
+    ],
+    accentColor: getEmbedColor(cfg),
+  });
+}
+
+// ── On-Demand Daily & Weekly OwO Check Commands ─────────────────
+async function runDailyOwoCheck(guild) {
+  const cfg = DB.getConfig(guild.id);
+  if (!cfg?.daily50_role_id && !cfg?.daily100_role_id && !cfg?.daily500_role_id) {
+    return {
+      ok: false,
+      error: 'No daily OwO roles are configured yet. Set them up with `/setup owo daily50`, `daily100`, and `daily500` first.',
+    };
+  }
+
+  await guild.members.fetch().catch(() => {});
+
+  const tiers = [];
+  for (const [milestone, field, label] of [
+    [50, 'daily50_role_id', 'Daily 50'],
+    [100, 'daily100_role_id', 'Daily 100'],
+    [500, 'daily500_role_id', 'Daily 500'],
+  ]) {
+    const rid = cfg?.[field];
+    const role = rid ? (guild.roles.cache.get(rid) || await guild.roles.fetch(rid).catch(() => null)) : null;
+    tiers.push({ milestone, label, configured: Boolean(rid), role });
+  }
+
+  const tKey = todayKey();
+  const counts = DB.getAllGuildOwoCountsForKeys(guild.id, [tKey]);
+  for (const r of DB.getOwoLeaderboard(guild.id, tKey)) {
+    counts.set(r.user_id, Math.max(counts.get(r.user_id) || 0, r.count || 0));
+  }
+
+  const awarded = [];
+  let checkedQualifiers = 0;
+
+  for (const [userId, count] of counts.entries()) {
+    if (count < 50) continue;
+    checkedQualifiers++;
+    const member = guild.members.cache.get(userId) || await guild.members.fetch(userId).catch(() => null);
+    if (!member || member.user?.bot) continue;
+
+    const givenRoles = [];
+    for (const tier of tiers) {
+      if (count >= tier.milestone && tier.role && !member.roles.cache.has(tier.role.id)) {
+        const added = await member.roles.add(tier.role, `Daily OwO check catch-up (${count} OwOs today)`).then(() => true).catch(() => false);
+        if (added) {
+          givenRoles.push(`<@&${tier.role.id}>`);
+          DB.markOwoMilestone(guild.id, userId, tier.milestone);
+        }
+      }
+    }
+    if (givenRoles.length) {
+      awarded.push({ userId, count, roles: givenRoles });
+    }
+  }
+
+  awarded.sort((a, b) => b.count - a.count);
+  return {
+    ok: true,
+    today: tKey,
+    totalTrackedToday: counts.size,
+    checkedQualifiers,
+    tiers,
+    awarded,
+  };
+}
+
+function buildDailyCheckPanel(guildId, res) {
+  const cfg = DB.getConfig(guildId);
+  const sp = getStyleEmoji(cfg, 'sparkle', 'softFlare');
+  const tierStatus = res.tiers.map(t =>
+    `${sp} **${t.label}** ⋮ ${t.role ? `<@&${t.role.id}>` : (t.configured ? '*Role missing*' : '*Not configured*')}`
+  ).join('\n');
+
+  const awardedText = res.awarded.length
+    ? res.awarded.slice(0, 25).map(a => `• <@${a.userId}> (**${nf(a.count)}** OwOs) → ${a.roles.join(' ')}`).join('\n')
+      + (res.awarded.length > 25 ? `\n*...+${res.awarded.length - 25} more players*` : '')
+    : '*All qualifying players today already have their Daily 50 / 100 / 500 roles.*';
+
+  return v2Panel({
+    title: spacedTitle(cfg, 'Daily OwO Role Check', 'milestone'),
+    subtitle: spacedSubtitle(cfg, `PT Date: ${res.today}`),
+    body:
+      `${tierStatus}\n\n` +
+      `**Players Checked Today** ⋮ \`${res.totalTrackedToday}\` (**${res.checkedQualifiers}** with 50+)\n` +
+      `**Missed Roles Awarded (${res.awarded.length})**\n${awardedText}`,
+    footer: 'Checks daily 50, 100, and 500 OwO thresholds for today',
+    accentColor: COLOR_SUCCESS,
+  });
+}
+
+async function runWeeklyOwoCheck(client, guild) {
+  const cfg = DB.getConfig(guild.id);
+  if (!cfg?.owoweekly_role_id) {
+    return {
+      ok: false,
+      error: 'Weekly 500+ role is not configured yet. Set it up with `/setup owo weeklyrole` first.',
+    };
+  }
+
+  await guild.members.fetch().catch(() => {});
+  const role = guild.roles.cache.get(cfg.owoweekly_role_id)
+    || await guild.roles.fetch(cfg.owoweekly_role_id).catch(() => null);
+  if (!role) {
+    return { ok: false, error: 'Configured Weekly 500+ role no longer exists in this server.' };
+  }
+
+  const now = Date.now();
+  const mon = getCurrentPTMonday(now);
+  const curWeek = weekKey(now);
+  const isAfterWednesday = mon.daysSinceMon >= 3; // Thu(3), Fri(4), Sat(5), Sun(6) PT
+
+  const thisWeekKeys = getStatRangeKeys('week', now);
+  const prevMonDate = new Date(Date.UTC(mon.y, mon.m - 1, mon.d - 7));
+  const prevSunDate = new Date(Date.UTC(mon.y, mon.m - 1, mon.d - 1));
+  const prevMonParts = { y: prevMonDate.getUTCFullYear(), m: prevMonDate.getUTCMonth() + 1, d: prevMonDate.getUTCDate() };
+  const prevSunParts = { y: prevSunDate.getUTCFullYear(), m: prevSunDate.getUTCMonth() + 1, d: prevSunDate.getUTCDate() };
+  const prevWeek = dayKey(prevMonParts);
+  const prevWeekKeys = listDayKeys(prevMonParts, prevSunParts);
+
+  const thisWeekCounts = DB.getAllGuildOwoCountsForKeys(guild.id, thisWeekKeys);
+  for (const r of DB.getOwoWeeklyLeaderboard(guild.id, curWeek)) {
+    thisWeekCounts.set(r.user_id, Math.max(thisWeekCounts.get(r.user_id) || 0, r.count || 0));
+  }
+  const prevWeekCounts = DB.getAllGuildOwoCountsForKeys(guild.id, prevWeekKeys);
+
+  const removed = [];
+  const removedIds = new Set();
+
+  // Pass 1: Lift expired timers AND (after Wednesday) any non-lifted weekly 500+ roles
+  const guildPending = DB.getAllOwoWeeklyPending().filter(e => e.guild_id === guild.id);
+  for (const entry of guildPending) {
+    const grantedMon = entry.granted_at ? getCurrentPTMonday(entry.granted_at) : null;
+    const grantedBeforeThu = grantedMon ? grantedMon.daysSinceMon <= 2 : true;
+    const grantedWeek = entry.granted_at ? weekKey(entry.granted_at) : prevWeek;
+    const staleAfterWed = isAfterWednesday && (grantedWeek !== curWeek || grantedBeforeThu);
+
+    if (entry.deadline <= now || staleAfterWed) {
+      const member = guild.members.cache.get(entry.user_id) || await guild.members.fetch(entry.user_id).catch(() => null);
+      if (member && member.roles.cache.has(role.id)) {
+        const ok = await member.roles.remove(role, staleAfterWed
+          ? 'Weekly check: non-lifted weekly 500+ role after Wednesday'
+          : 'Weekly check: duration expired').then(() => true).catch(() => false);
+        if (ok) {
+          removed.push({ userId: entry.user_id, reason: staleAfterWed ? 'Non-lifted after Wednesday' : 'Duration expired' });
+          removedIds.add(entry.user_id);
+        }
+      }
+      cancelOwoWeeklyExpiry(entry.id);
+      DB.deleteOwoWeeklyPending(entry.id);
+      DB.markOwoWeeklyHandled(guild.id, entry.user_id, grantedWeek, 'expired');
+    }
+  }
+
+  if (isAfterWednesday) {
+    for (const member of [...role.members.values()]) {
+      if (member.user?.bot || removedIds.has(member.id)) continue;
+      const pending = DB.getOwoWeeklyPendingForPlayer(guild.id, member.id);
+      const pendingGrantedAfterWed = pending?.granted_at
+        && weekKey(pending.granted_at) === curWeek
+        && getCurrentPTMonday(pending.granted_at).daysSinceMon >= 3
+        && pending.deadline > now;
+      if (pendingGrantedAfterWed) continue;
+
+      const curCount = thisWeekCounts.get(member.id) || 0;
+      if (curCount < 500) {
+        const ok = await member.roles.remove(role, 'Weekly check: non-lifted weekly 500+ role after Wednesday').then(() => true).catch(() => false);
+        if (ok) {
+          removed.push({ userId: member.id, reason: 'Non-lifted after Wednesday' });
+          removedIds.add(member.id);
+          DB.markOwoWeeklyHandled(guild.id, member.id, prevWeek, 'expired');
+        }
+      }
+    }
+  }
+
+  if (removed.length && cfg?.owoweekly_log_channel_id) {
+    const logCh = guild.channels.cache.get(cfg.owoweekly_log_channel_id)
+      || await guild.channels.fetch(cfg.owoweekly_log_channel_id).catch(() => null);
+    if (logCh) {
+      await sendV2(logCh, v2Panel({
+        title: '⏱️  Weekly 500+ Roles Lifted (`/weekly-check`)',
+        body: removed.slice(0, 25).map(r => `• <@${r.userId}> — ${r.reason}`).join('\n'),
+        footer: `Checked <t:${Math.floor(now / 1000)}:f>`,
+        accentColor: COLOR_MUTED,
+      }), { allowedMentions: { parse: [] } });
+    }
+  }
+
+  // Pass 2: Reward players who reached 500+ OwOs in the week and missed their role
+  const durationMs = DB.getOwoWeeklyDuration(guild.id);
+  const awarded = [];
+  const awardedIds = new Set();
+
+  const tryAward = async (userId, count, wKey, periodLabel) => {
+    if (count < 500 || awardedIds.has(userId)) return;
+    if (DB.isOwoWeeklyHandled(guild.id, userId, wKey)) return;
+    const member = guild.members.cache.get(userId) || await guild.members.fetch(userId).catch(() => null);
+    if (!member || member.user?.bot) return;
+    if (member.roles.cache.has(role.id)) return;
+
+    const ok = await member.roles.add(role, `Weekly OwO check (${count} OwOs — ${periodLabel})`).then(() => true).catch(() => false);
+    if (!ok) return;
+
+    if (!DB.getOwoWeeklyPendingForPlayer(guild.id, userId)) {
+      const deadline = now + durationMs;
+      const id = DB.addOwoWeeklyPending({
+        guildId: guild.id,
+        userId,
+        userName: member.user.username,
+        deadline,
+      });
+      scheduleOwoWeeklyExpiry(client, {
+        id,
+        guild_id: guild.id,
+        user_id: userId,
+        user_name: member.user.username,
+        deadline,
+      });
+    }
+    awardedIds.add(userId);
+    awarded.push({ userId, count, period: periodLabel });
+  };
+
+  // Current week 500+ qualifiers
+  for (const [userId, count] of thisWeekCounts.entries()) {
+    await tryAward(userId, count, curWeek, 'This Week');
+  }
+  // During Mon–Wed ticket window, also catch up missed qualifiers from last week
+  if (!isAfterWednesday) {
+    for (const [userId, count] of prevWeekCounts.entries()) {
+      await tryAward(userId, count, prevWeek, 'Last Week');
+    }
+  }
+
+  awarded.sort((a, b) => b.count - a.count);
+
+  const dayNames = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  return {
+    ok: true,
+    roleId: role.id,
+    ptDayName: dayNames[mon.daysSinceMon] || 'Today',
+    isAfterWednesday,
+    awarded,
+    removed,
+  };
+}
+
+function buildWeeklyCheckPanel(guildId, res) {
+  const cfg = DB.getConfig(guildId);
+  const windowLabel = res.isAfterWednesday
+    ? `${res.ptDayName} (PT) · After Wednesday — post-Wed cross-check active`
+    : `${res.ptDayName} (PT) · Mon–Wed weekly claim window`;
+
+  const awardedText = res.awarded.length
+    ? res.awarded.slice(0, 25).map(a => `• <@${a.userId}> (**${nf(a.count)}** OwOs · ${a.period}) → <@&${res.roleId}>`).join('\n')
+      + (res.awarded.length > 25 ? `\n*...+${res.awarded.length - 25} more players*` : '')
+    : '*No missing Weekly 500+ role awards found.*';
+
+  const removedText = res.isAfterWednesday
+    ? (res.removed.length
+        ? res.removed.slice(0, 25).map(r => `• <@${r.userId}> — ${r.reason}`).join('\n')
+          + (res.removed.length > 25 ? `\n*...+${res.removed.length - 25} more players*` : '')
+        : '*No non-lifted Weekly 500+ roles remaining.*')
+    : (res.removed.length
+        ? res.removed.slice(0, 25).map(r => `• <@${r.userId}> — ${r.reason}`).join('\n')
+        : '*Wednesday has not passed yet — post-Wednesday cleanup runs Thursday–Sunday PT.*');
+
+  return v2Panel({
+    title: spacedTitle(cfg, 'Weekly 500+ Role Check', 'milestone'),
+    subtitle: spacedSubtitle(cfg, windowLabel),
+    body:
+      `**Weekly Role** ⋮ <@&${res.roleId}>\n\n` +
+      `**Awarded (${res.awarded.length})**\n${awardedText}\n\n` +
+      `**Removed / Non-Lifted Check (${res.removed.length})**\n${removedText}`,
+    footer: 'Awards 500+ weekly qualifiers and cleans up non-lifted roles after Wednesday',
+    accentColor: COLOR_WEEKLY,
+  });
+}
+
+module.exports = {
+  HUNT_CMD_REGEX,
+  BATTLE_CMD_REGEX,
+  HUNT_STAT_COOLDOWN_MS,
+  BATTLE_STAT_COOLDOWN_MS,
+  huntStatCooldowns,
+  battleStatCooldowns,
+  countStatCommand,
+  handleOwoSay,
+  scheduleOwoReset,
+  catchUpOwoResets,
+  restoreOwoWeeklyTimers,
+  cancelOwoWeeklyExpiry,
+  scheduleOwoWeeklyExpiry,
+  handleOwOVerificationMessage,
+  sendStatsCard,
+  sendOwoLeaderboard,
+  buildOwoHelpComponents,
+  runDailyOwoCheck,
+  buildDailyCheckPanel,
+  runWeeklyOwoCheck,
+  buildWeeklyCheckPanel,
+};

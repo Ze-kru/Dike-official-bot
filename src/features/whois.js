@@ -1,0 +1,217 @@
+'use strict';
+
+const { ComponentType, PermissionFlagsBits: P } = require('discord.js');
+const DB = require('../../db');
+const { fmt, getEmoji, getEmbedColor, parseEmojiObject, todayKey, getStatRangeKeys } = require('../utils');
+const { getDonationTiers } = require('./donations');
+const { buildEarningsBody } = require('./earnings');
+const { hasServerTag } = require('./vanityTag');
+const {
+  ActionRowBuilder, ButtonBuilder, ButtonStyle,
+  v2ModPanel, v2Payload, replyV2,
+} = require('../v2');
+
+function formatAgeDetailed(ms) {
+  if (!ms || ms < 0) return 'Just now';
+  let secs = Math.floor(ms / 1000);
+  const years = Math.floor(secs / (365 * 86400)); secs %= 365 * 86400;
+  const weeks = Math.floor(secs / (7 * 86400)); secs %= 7 * 86400;
+  const days = Math.floor(secs / 86400); secs %= 86400;
+  const hours = Math.floor(secs / 3600); secs %= 3600;
+  const mins = Math.floor(secs / 60);
+
+  const parts = [];
+  if (years) parts.push(`${years}y`);
+  if (weeks) parts.push(`${weeks}w`);
+  if (days && parts.length < 3) parts.push(`${days}d`);
+  if (hours && parts.length < 3) parts.push(`${hours}h`);
+  if (!parts.length && mins) parts.push(`${mins}m`);
+  return parts.join(' ') || '<1m';
+}
+
+function analyzeMemberRoles(guild, member, cfg) {
+  const roles = member
+    ? [...member.roles.cache.values()].filter(r => r.id !== guild.id).sort((a, b) => b.position - a.position)
+    : [];
+
+  // Only match actual configured donation tier roles (never match vanity/supporter names by regex)
+  const tierIds = new Set(getDonationTiers(cfg).map(t => t.roleId));
+  if (cfg?.vanity_role_id) tierIds.delete(cfg.vanity_role_id);
+  const donorRoles = roles.filter(r => tierIds.has(r.id));
+
+  const adminRoles = roles.filter(r =>
+    r.id === cfg?.mod_admin_role_id
+    || r.permissions?.has(P.Administrator)
+  );
+  const isGuildAdmin = Boolean(
+    member && (member.id === guild.ownerId || member.permissions?.has(P.Administrator) || adminRoles.length)
+  );
+
+  const staffRoles = roles.filter(r =>
+    r.id === cfg?.staff_role_id
+    || r.id === cfg?.mod_role_id
+    || /\b(?:staff|moderator|mod|event manager|trainee)\b/i.test(r.name)
+  );
+  const isStaff = Boolean(staffRoles.length || member?.permissions?.has(P.ModerateMembers));
+
+  const helperRoles = roles.filter(r => /\bhelper\b/i.test(r.name));
+  const isHelper = Boolean(helperRoles.length);
+
+  return {
+    allRoles: roles,
+    donorRoles,
+    isGuildAdmin,
+    adminRoles,
+    isStaff,
+    staffRoles,
+    isHelper,
+    helperRoles,
+  };
+}
+
+function buildWhoisComponents(guild, targetUser, member, tab = 'overview', disabled = false) {
+  const cfg = DB.getConfig(guild.id);
+  const analysis = analyzeMemberRoles(guild, member, cfg);
+  const avatarUrl = (member?.displayAvatarURL({ extension: 'png', size: 256 })
+    || targetUser.displayAvatarURL({ extension: 'png', size: 256 }));
+  const createdUnix = Math.floor(targetUser.createdTimestamp / 1000);
+  const joinedUnix = member?.joinedTimestamp ? Math.floor(member.joinedTimestamp / 1000) : null;
+
+  let body;
+  let sections = null;
+  let footer = `Requested in ${guild.name}`;
+
+  if (tab === 'earnings') {
+    body = buildEarningsBody(guild.id, targetUser.id, cfg);
+  } else if (tab === 'roles') {
+    const totalDonated = DB.getDonorTotal(guild.id, targetUser.id);
+    const checkYes = getEmoji(cfg, 'checkBlk');
+    const checkNo  = getEmoji(cfg, 'cross');
+
+    const donorLine = analysis.donorRoles.length
+      ? analysis.donorRoles.map(r => `<@&${r.id}>`).join(' ')
+      : '*None*';
+
+    const adminVal = analysis.isGuildAdmin
+      ? `${checkYes} Yes — ${analysis.adminRoles.length ? analysis.adminRoles.map(r => `<@&${r.id}>`).join(' ') : (member?.id === guild.ownerId ? 'Server Owner' : 'Administrator')}`
+      : `${checkNo} No`;
+
+    const staffVal = analysis.isStaff
+      ? `${checkYes} Yes — ${analysis.staffRoles.length ? analysis.staffRoles.map(r => `<@&${r.id}>`).join(' ') : 'Moderation Perm'}`
+      : `${checkNo} No`;
+
+    const helperVal = analysis.isHelper
+      ? `${checkYes} Yes — ${analysis.helperRoles.map(r => `<@&${r.id}>`).join(' ')}`
+      : `${checkNo} No`;
+
+    const roleList = analysis.allRoles.length
+      ? analysis.allRoles.slice(0, 35).map(r => `<@&${r.id}>`).join(' ') + (analysis.allRoles.length > 35 ? ` *+${analysis.allRoles.length - 35} more*` : '')
+      : 'None';
+
+    body =
+      `**Tracked Donations** · **${fmt(totalDonated)}** cowoncy\n` +
+      `**Donation Roles (${analysis.donorRoles.length})** · ${donorLine}\n\n` +
+      `**Staff & Authority Check**\n` +
+      `• Admin · ${adminVal}\n` +
+      `• Staff / Mod · ${staffVal}\n` +
+      `• Helper · ${helperVal}`;
+
+    sections = [`**Roles (${analysis.allRoles.length})**\n${roleList}`];
+    footer = null;
+  } else {
+    const boostLine = member?.premiumSinceTimestamp
+      ? `<t:${Math.floor(member.premiumSinceTimestamp / 1000)}:R>`
+      : 'No';
+    const tagEquipped = hasServerTag(targetUser, guild.id)
+      ? `\`${targetUser.primaryGuild?.tag || guild.name}\``
+      : 'None';
+    const msgStats = DB.getUserMessageStats(
+      guild.id,
+      targetUser.id,
+      todayKey(),
+      getStatRangeKeys('week'),
+      getStatRangeKeys('month')
+    );
+
+    body =
+      `**ID** · \`${targetUser.id}\`   |   **Avatar** · [Link](${avatarUrl})\n` +
+      `**Created** · <t:${createdUnix}:d> *(${formatAgeDetailed(Date.now() - targetUser.createdTimestamp)} ago)*\n` +
+      (joinedUnix
+        ? `**Joined** · <t:${joinedUnix}:d> *(${formatAgeDetailed(Date.now() - member.joinedTimestamp)} ago)*\n`
+        : '**Joined** · *Not in server*\n') +
+      `**Booster** · ${boostLine}   |   **Server Tag** · ${tagEquipped}\n\n` +
+      `**Messages Sent**\n` +
+      `**Today** · \`${fmt(msgStats.today)}\`   |   **This Week** · \`${fmt(msgStats.week)}\`\n` +
+      `**This Month** · \`${fmt(msgStats.month)}\`   |   **Total** · \`${fmt(msgStats.total)}\``;
+  }
+
+  const infoEmoji = parseEmojiObject(getEmoji(cfg, 'modInfo'));
+  const roleEmoji = parseEmojiObject(getEmoji(cfg, 'roles'));
+  const earnEmoji = parseEmojiObject(getEmoji(cfg, 'cowoncy'));
+
+  const makeBtn = (id, label, active, emojiObj) => {
+    const b = new ButtonBuilder()
+      .setCustomId(id)
+      .setLabel(label)
+      .setStyle(active ? ButtonStyle.Primary : ButtonStyle.Secondary)
+      .setDisabled(disabled);
+    if (emojiObj) b.setEmoji(emojiObj);
+    return b;
+  };
+
+  const row = new ActionRowBuilder().addComponents(
+    makeBtn('whois:overview', 'Info', tab === 'overview', infoEmoji),
+    makeBtn('whois:roles', 'Roles', tab === 'roles', roleEmoji),
+    makeBtn('whois:earnings', 'Earnings', tab === 'earnings', earnEmoji),
+  );
+
+  const subtitleMap = {
+    overview: 'Member Information',
+    roles: 'Donations & Staff Check',
+    earnings: 'Server Payout Earnings',
+  };
+
+  return v2ModPanel({
+    title: member ? `${member.displayName} (@${targetUser.username})` : `${targetUser.tag}`,
+    subtitle: subtitleMap[tab] || 'Member Information',
+    body,
+    sections,
+    thumbnailUrl: avatarUrl,
+    footer,
+    innerRows: [row],
+    accentColor: getEmbedColor(cfg),
+  });
+}
+
+async function sendWhoisCard(interaction, targetUser) {
+  const guild = interaction.guild;
+  const freshUser = await interaction.client.users.fetch(targetUser.id, { force: true }).catch(() => targetUser);
+  const member = await guild.members.fetch(targetUser.id).catch(() => null);
+  let tab = 'overview';
+
+  const sent = await replyV2(
+    interaction,
+    buildWhoisComponents(guild, freshUser, member, tab, false),
+    { allowedMentions: { parse: [] }, fetchReply: true }
+  );
+  if (!sent) return;
+
+  const collector = sent.createMessageComponentCollector({ componentType: ComponentType.Button, time: 180_000 });
+  collector.on('collect', async (i) => {
+    if (i.user.id !== interaction.user.id) {
+      return i.reply({ content: 'Run `/whois` yourself to inspect sections.', ephemeral: true }).catch(() => {});
+    }
+    if (!i.customId.startsWith('whois:')) return;
+    tab = i.customId.slice('whois:'.length) || 'overview';
+    await i.update(v2Payload(buildWhoisComponents(guild, freshUser, member, tab, false), { allowedMentions: { parse: [] } })).catch(() => {});
+  });
+  collector.on('end', () => {
+    sent.edit(v2Payload(buildWhoisComponents(guild, freshUser, member, tab, true), { allowedMentions: { parse: [] } })).catch(() => {});
+  });
+}
+
+module.exports = {
+  analyzeMemberRoles,
+  buildWhoisComponents,
+  sendWhoisCard,
+};

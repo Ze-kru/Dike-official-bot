@@ -1,0 +1,2609 @@
+'use strict';
+
+const { SlashCommandBuilder, ChannelType, ComponentType, REST, Routes } = require('discord.js');
+const DB = require('../../db');
+const {
+  OWNER_ID, IGNORE_CATEGORIES, EMOJIS, DEFAULT_EMBED_COLOR, DEFAULT_WELCOME_COLOR, COLOR_SUCCESS, COLOR_DANGER, COLOR_MUTED, COLOR_WARNING,
+} = require('../constants');
+const {
+  fmt, parseAmount, parseDuration, fmtDuration,
+  parseHexColor, formatHexColor, getStyle,
+  isOwner, isOwnerOrAdmin, isAuthorized, isBossLockAuthorized,
+  dayKey, weekKey, getCurrentPTMonday, buildNclDates, getNextMondayResetAt, getPTDateParts,
+} = require('../utils');
+const {
+  ActionRowBuilder, ButtonBuilder, ButtonStyle,
+  v2Panel, v2Notice, v2Payload, replyV2, sendV2,
+} = require('../v2');
+const { sendHelpMenu } = require('../help');
+const { sendConfigView } = require('../configView');
+const {
+  getPayoutChannels, setPayoutChannels, cancelVouchDeadline, buildVouchPromptCard,
+} = require('../features/vouch');
+const {
+  clearGuildGrindSessions, setGrindLogChannel,
+} = require('../features/grinding');
+const {
+  cancelOwoWeeklyExpiry, runDailyOwoCheck, buildDailyCheckPanel, runWeeklyOwoCheck, buildWeeklyCheckPanel,
+} = require('../features/owo');
+const {
+  sendPcCongrats, confirmPcEventInteraction,
+} = require('../features/prayCurse');
+const {
+  buildHuntPayoutMessage, buildWeeklyLbComponents,
+} = require('../features/huntAnnounce');
+const {
+  handleWelcomeQuickPingButton,
+} = require('../features/welcome');
+const {
+  getSelfRolesConfig, saveSelfRolesConfig, parseEmojiInput,
+  postOrRefreshSelfRoles, handleSelfRoleButton, buildSelfRolesSummaryComponents,
+} = require('../features/selfRoles');
+const {
+  hasVoiceLib, connectToVoice, scheduleGhost, cancelGhost, buildGhostListComponents,
+} = require('../features/utility');
+const { refreshAllLiveBoards } = require('../features/styleRefresh');
+const { sendMailBox, handleMailInteraction } = require('../features/mail');
+const {
+  getDonationTiers, getDonationRecipientId, syncDonorTierRoles, applyDonationRecord,
+  scanDonationChannelHistory, updateDonationLeaderboard, scheduleDonationLeaderboard,
+  sendDonationMeCard, handleDonationMeInteraction, buildDonationStatusPanel, sendDonationLeaderboardCard,
+} = require('../features/donations');
+const {
+  KINDS, MONTH, parsePrivateDuration, formatPrivateDuration,
+  syncPrivateMember, backfillRewardRoles, giftOrExtendPrivate, revokeAllPrivateRewards,
+  sendPrivateMeCard, sendPrivateEditPrompt, handlePrivateInteraction,
+} = require('../features/privateRewards');
+const {
+  handleModAppealInteraction, replyNoModPerms,
+} = require('../features/moderation');
+const {
+  attachModAndLogSetupGroups, handleSetupModAndLogsSlash, buildModSlashCommands, handleModSlash,
+} = require('./modSlash');
+const {
+  DEFAULT_BOSS_REASON, activateBossLock, disableBossLock, buildBossStatusPanel,
+} = require('../features/bossLock');
+const {
+  syncAllGuildVanityTags,
+} = require('../features/vanityTag');
+const {
+  sendWhoisCard,
+} = require('../features/whois');
+const {
+  handleTemplateSlash, handleTemplateAutocomplete, handleTemplateModalSubmit,
+} = require('../features/templates');
+const {
+  scanPayoutChannelsHistory, sendEarningsCard,
+} = require('../features/earnings');
+const {
+  buildMessageScanProgressPanel, handleMessageScanButton, scanGuildMessageHistory,
+} = require('../features/messages');
+const {
+  buildBoosterCongratsComponents, handleBoostButtonInteraction, grantManualTwoBoost,
+} = require('../features/boosts');
+const {
+  postOrRefreshServerStats, parseServerStatsColor,
+} = require('../features/serverStats');
+
+// Non-ephemeral updater for long-running scans: uses the bot token via channel.messages.edit
+// (never expires after Discord's 15-minute interaction webhook limit) and falls back to channel.send.
+async function createLongScanUpdater(interaction) {
+  await interaction.deferReply();
+  const replyMsg = await interaction.fetchReply().catch(() => null);
+  let editing = false;
+
+  const editStatus = async (components) => {
+    if (editing) return;
+    editing = true;
+    const payload = v2Payload(components, { allowedMentions: { parse: [] } });
+    try {
+      // Resolve the deferred interaction webhook cleanly during the first 12 minutes
+      // so Discord never displays "The application did not respond".
+      if (Date.now() - interaction.createdTimestamp < 12 * 60 * 1000) {
+        const edited = await interaction.editReply(payload).catch(() => null);
+        if (edited) return true;
+      }
+      if (replyMsg && interaction.channel?.messages) {
+        const edited = await interaction.channel.messages.edit(replyMsg.id, payload).catch(() => null);
+        if (edited) return true;
+      }
+      return false;
+    } finally {
+      editing = false;
+    }
+  };
+
+  const finish = async (components) => {
+    const payload = v2Payload(components, { allowedMentions: { parse: [] } });
+    if (Date.now() - interaction.createdTimestamp < 12 * 60 * 1000) {
+      const edited = await interaction.editReply(payload).catch(() => null);
+      if (edited) return edited;
+    }
+    if (replyMsg && interaction.channel?.messages) {
+      const edited = await interaction.channel.messages.edit(replyMsg.id, payload).catch(() => null);
+      if (edited) return edited;
+    }
+    if (interaction.channel) {
+      return sendV2(interaction.channel, components, { allowedMentions: { parse: [] } });
+    }
+    return null;
+  };
+
+  return { editStatus, finish };
+}
+
+const BANNER_CHOICES = [
+  { name: 'Help & Command Menu', value: 'help' },
+  { name: 'Self-Roles Menu', value: 'roles' },
+  { name: 'Vouch / Pending / Banned', value: 'vouch' },
+  { name: 'Leaderboards (-lb / owolb)', value: 'leaderboard' },
+  { name: 'Hunt Bounty', value: 'hunt' },
+  { name: 'Welcome', value: 'welcome' },
+  { name: 'Lottery & Prize Pool', value: 'lottery' },
+  { name: 'Bump Leaderboard', value: 'bump' },
+  { name: 'Pray/Curse & Bank', value: 'praycurse' },
+  { name: 'Configuration (/setup view)', value: 'config' },
+  { name: 'Divider Bar', value: 'divider' },
+];
+const TEXT_CH = [ChannelType.GuildText, ChannelType.GuildAnnouncement];
+const VOICE_CH = [ChannelType.GuildVoice, ChannelType.GuildStageVoice];
+const IGNORE_CHOICES = Object.entries(IGNORE_CATEGORIES).map(([value, meta]) => ({
+  name: `${meta.label} (${value})`,
+  value,
+}));
+
+function buildSlashCommands() {
+  const setup = new SlashCommandBuilder()
+    .setName('setup')
+    .setDescription('Configure Dike server settings')
+    .addSubcommand(s => s
+      .setName('view')
+      .setDescription('View all configured channels, roles, donations, ghost pings, mod & ignores')
+      .addStringOption(o => o.setName('section').setDescription('Optional section to jump directly to').addChoices(
+        { name: 'Vouch, Bump & VC', value: 'vouch_bump' },
+        { name: 'OwO & Grinding', value: 'owo_grind' },
+        { name: 'Donations & Private', value: 'donations' },
+        { name: 'Events, Boss & Welcome', value: 'events_boss' },
+        { name: 'Moderation & Logs', value: 'moderation' },
+        { name: 'Theme, Banners & Emojis', value: 'theme_banners' },
+        { name: 'Self-Roles, Stickies & Ignores', value: 'ignores' },
+      ))
+    )
+    .addSubcommand(s => s
+      .setName('color')
+      .setDescription('Change the global embed accent color across Dike (or reset)')
+      .addStringOption(o => o.setName('hex').setDescription('Hex color like #8B0000 or #1a1a2e, or "reset"').setRequired(true))
+    )
+    .addSubcommand(s => s
+      .setName('style')
+      .setDescription('Switch embed style instantly across all live boards (zero pings)')
+      .addStringOption(o => o.setName('mode').setDescription('Visual style').setRequired(true).addChoices(
+        { name: 'Gothic Noir (Dark monochrome & gothic symbols)', value: 'gothic' },
+        { name: 'Soft White (White ribbons, bunnies, bows & airy spacing)', value: 'softwhite' },
+      ))
+    )
+    .addSubcommandGroup(g => g
+      .setName('vouch')
+      .setDescription('Vouch & reward-ban configuration')
+      .addSubcommand(s => s
+        .setName('payout')
+        .setDescription('Manage tracked OwO payout channels')
+        .addStringOption(o => o.setName('action').setDescription('Action').setRequired(true).addChoices(
+          { name: 'Add channel', value: 'add' },
+          { name: 'Remove channel', value: 'remove' },
+          { name: 'List channels', value: 'list' },
+          { name: 'Clear all', value: 'clear_all' },
+        ))
+        .addChannelOption(o => o.setName('channel').setDescription('Payout channel').addChannelTypes(...TEXT_CH))
+      )
+      .addSubcommand(s => s
+        .setName('vouch-channel')
+        .setDescription('Set the channel where players post vouches')
+        .addChannelOption(o => o.setName('channel').setDescription('Vouch channel').setRequired(true).addChannelTypes(...TEXT_CH))
+      )
+      .addSubcommand(s => s
+        .setName('log')
+        .setDescription('Set the vouch/ban log channel')
+        .addChannelOption(o => o.setName('channel').setDescription('Log channel').setRequired(true).addChannelTypes(...TEXT_CH))
+      )
+      .addSubcommand(s => s
+        .setName('staffrole')
+        .setDescription('Set the staff role allowed to use staff commands')
+        .addRoleOption(o => o.setName('role').setDescription('Staff role').setRequired(true))
+      )
+      .addSubcommand(s => s
+        .setName('banrole')
+        .setDescription('Set the reward ban role')
+        .addRoleOption(o => o.setName('role').setDescription('Ban role').setRequired(true))
+      )
+      .addSubcommand(s => s
+        .setName('bantime')
+        .setDescription('Set the reward ban duration (e.g. 1d, 24h, 12h)')
+        .addStringOption(o => o.setName('duration').setDescription('Duration (e.g. 1d, 24h, 12h)').setRequired(true))
+      )
+    )
+    .addSubcommandGroup(g => g
+      .setName('bump')
+      .setDescription('Disboard bump configuration')
+      .addSubcommand(s => s
+        .setName('channel')
+        .setDescription('Set the bump channel')
+        .addChannelOption(o => o.setName('channel').setDescription('Bump channel').setRequired(true).addChannelTypes(...TEXT_CH))
+      )
+      .addSubcommand(s => s
+        .setName('role')
+        .setDescription('Set the role pinged when the 2h bump cooldown ends')
+        .addRoleOption(o => o.setName('role').setDescription('Bump ping role').setRequired(true))
+      )
+      .addSubcommand(s => s
+        .setName('board')
+        .setDescription('Set the channel for auto-posting bump leaderboards')
+        .addChannelOption(o => o.setName('channel').setDescription('Bump board channel').setRequired(true).addChannelTypes(...TEXT_CH))
+      )
+    )
+    .addSubcommandGroup(g => g
+      .setName('owo')
+      .setDescription('OwO tracking, daily/weekly roles, and announcements')
+      .addSubcommand(s => s
+        .setName('leaderboard')
+        .setDescription('Set the channel for auto-posting daily & weekly OwO leaderboards')
+        .addChannelOption(o => o.setName('channel').setDescription('OwO board channel').setRequired(true).addChannelTypes(...TEXT_CH))
+      )
+      .addSubcommand(s => s
+        .setName('daily50')
+        .setDescription('Set the role awarded at 50 daily OwOs')
+        .addRoleOption(o => o.setName('role').setDescription('Daily 50 role').setRequired(true))
+      )
+      .addSubcommand(s => s
+        .setName('daily100')
+        .setDescription('Set the role awarded at 100 daily OwOs')
+        .addRoleOption(o => o.setName('role').setDescription('Daily 100 role').setRequired(true))
+      )
+      .addSubcommand(s => s
+        .setName('daily500')
+        .setDescription('Set the role awarded at 500 daily OwOs')
+        .addRoleOption(o => o.setName('role').setDescription('Daily 500 role').setRequired(true))
+      )
+      .addSubcommand(s => s
+        .setName('topg')
+        .setDescription('Set the Top Grinder role (top 3 with 500+ at daily reset)')
+        .addRoleOption(o => o.setName('role').setDescription('Top grinder role').setRequired(true))
+      )
+      .addSubcommand(s => s
+        .setName('weeklyrole')
+        .setDescription('Set the Weekly 500+ OwO role')
+        .addRoleOption(o => o.setName('role').setDescription('Weekly 500+ role').setRequired(true))
+      )
+      .addSubcommand(s => s
+        .setName('weeklyduration')
+        .setDescription('Set how long the Weekly 500+ role lasts before expiry')
+        .addStringOption(o => o.setName('duration').setDescription('Duration (e.g. 24h, 3d)').setRequired(true))
+      )
+      .addSubcommand(s => s
+        .setName('weeklylog')
+        .setDescription('Set the log channel for weekly 500+ payouts & expiries')
+        .addChannelOption(o => o.setName('channel').setDescription('Weekly log channel').setRequired(true).addChannelTypes(...TEXT_CH))
+      )
+      .addSubcommand(s => s
+        .setName('announce')
+        .setDescription('Set the Monday hunt payout announcement channel')
+        .addChannelOption(o => o.setName('channel').setDescription('Announcement channel').setRequired(true).addChannelTypes(...TEXT_CH))
+      )
+    )
+    .addSubcommandGroup(g => g
+      .setName('grind')
+      .setDescription('Grind session tracking & 15m (>100 cmd) alerts')
+      .addSubcommand(s => s
+        .setName('tracking')
+        .setDescription('Turn grind tracking & grinder log on or off')
+        .addBooleanOption(o => o.setName('enabled').setDescription('Enable grind tracking').setRequired(true))
+      )
+      .addSubcommand(s => s
+        .setName('alert-toggle')
+        .setDescription('Turn 15-minute (>100 commands) grind alerts on or off')
+        .addBooleanOption(o => o.setName('enabled').setDescription('Enable 15m grind alerts').setRequired(true))
+      )
+      .addSubcommand(s => s
+        .setName('alert-channel')
+        .setDescription('Set the channel where 15-minute (>100 cmd) grind alerts post')
+        .addChannelOption(o => o.setName('channel').setDescription('Grind alert channel').setRequired(true).addChannelTypes(...TEXT_CH))
+      )
+      .addSubcommand(s => s
+        .setName('log')
+        .setDescription('Set or disable the grinder session log channel')
+        .addChannelOption(o => o.setName('channel').setDescription('Grinder log channel').addChannelTypes(...TEXT_CH))
+        .addBooleanOption(o => o.setName('disable').setDescription('Turn off grinder logging'))
+      )
+    )
+    .addSubcommandGroup(g => g
+      .setName('pc')
+      .setDescription('Pray/Curse event configuration')
+      .addSubcommand(s => s
+        .setName('channel')
+        .setDescription('Set the channel to monitor for pray/curse confirmations')
+        .addChannelOption(o => o.setName('channel').setDescription('Pray/curse channel').setRequired(true).addChannelTypes(...TEXT_CH))
+      )
+      .addSubcommand(s => s
+        .setName('payout')
+        .setDescription('Set the channel where pray/curse claims get pinged for payout')
+        .addChannelOption(o => o.setName('channel').setDescription('Payout channel').setRequired(true).addChannelTypes(...TEXT_CH))
+      )
+      .addSubcommand(s => s
+        .setName('rate')
+        .setDescription('Set the cowoncy paid per completed claim')
+        .addIntegerOption(o => o.setName('amount').setDescription('Cowoncy amount').setRequired(true).setMinValue(1))
+      )
+    )
+    .addSubcommandGroup(g => g
+      .setName('lottery')
+      .setDescription('Lottery tracking configuration')
+      .addSubcommand(s => s
+        .setName('channel')
+        .setDescription('Set the lottery entry tracking channel')
+        .addChannelOption(o => o.setName('channel').setDescription('Lottery channel').setRequired(true).addChannelTypes(...TEXT_CH))
+      )
+      .addSubcommand(s => s
+        .setName('board')
+        .setDescription('Set the live Prize Pool board channel')
+        .addChannelOption(o => o.setName('channel').setDescription('Board channel').setRequired(true).addChannelTypes(...TEXT_CH))
+      )
+      .addSubcommand(s => s
+        .setName('role')
+        .setDescription('Set the role granted to lottery entrants')
+        .addRoleOption(o => o.setName('role').setDescription('Lottery entry role').setRequired(true))
+      )
+      .addSubcommand(s => s
+        .setName('min-entry')
+        .setDescription('Set the minimum cumulative entry required for the lottery role')
+        .addStringOption(o => o.setName('amount').setDescription('Minimum amount (e.g. 100k, 250000)').setRequired(true))
+      )
+    )
+    .addSubcommandGroup(g => g
+      .setName('welcome')
+      .setDescription('Welcome message configuration')
+      .addSubcommand(s => s
+        .setName('channel')
+        .setDescription('Set the welcome channel')
+        .addChannelOption(o => o.setName('channel').setDescription('Welcome channel').setRequired(true).addChannelTypes(...TEXT_CH))
+      )
+      .addSubcommand(s => s
+        .setName('pingrole')
+        .setDescription('Set an optional role toggled by the Quick Ping Grab welcome button')
+        .addRoleOption(o => o.setName('role').setDescription('Quick ping role'))
+        .addBooleanOption(o => o.setName('clear').setDescription('Clear the quick ping role'))
+      )
+      .addSubcommand(s => s
+        .setName('color')
+        .setDescription('Set the welcome embed accent color (or reset)')
+        .addStringOption(o => o.setName('hex').setDescription('Hex color like #387FF0 or #111111, or "reset"').setRequired(true))
+      )
+    )
+    .addSubcommandGroup(g => g
+      .setName('banners')
+      .setDescription('Configure panel banner image URLs (per style)')
+      .addSubcommand(s => s
+        .setName('set')
+        .setDescription('Set a banner URL for a panel')
+        .addStringOption(o => o.setName('panel').setDescription('Target panel').setRequired(true).addChoices(...BANNER_CHOICES))
+        .addStringOption(o => o.setName('url').setDescription('Direct image URL (https://...)').setRequired(true))
+        .addStringOption(o => o.setName('style').setDescription('Which style to update (defaults to active style)').addChoices(
+          { name: 'Gothic Noir (Style 1)', value: 'gothic' },
+          { name: 'Soft White (Style 2)', value: 'softwhite' },
+        ))
+      )
+      .addSubcommand(s => s
+        .setName('clear')
+        .setDescription('Remove or reset a panel banner')
+        .addStringOption(o => o.setName('panel').setDescription('Target panel').setRequired(true).addChoices(...BANNER_CHOICES))
+        .addStringOption(o => o.setName('style').setDescription('Which style to update (defaults to active style)').addChoices(
+          { name: 'Gothic Noir (Style 1)', value: 'gothic' },
+          { name: 'Soft White (Style 2)', value: 'softwhite' },
+        ))
+      )
+    )
+    .addSubcommandGroup(g => g
+      .setName('emojis')
+      .setDescription('Bind your uploaded Discord Developer Portal emojis to Dike')
+      .addSubcommand(s => s
+        .setName('set')
+        .setDescription('Set a custom emoji for a Dike slot')
+        .addStringOption(o => o.setName('slot').setDescription('Emoji slot name (autocomplete)').setRequired(true).setAutocomplete(true))
+        .addStringOption(o => o.setName('emoji').setDescription('Emoji string (e.g. <:dike_seal:123456...>)').setRequired(true))
+      )
+      .addSubcommand(s => s
+        .setName('reset')
+        .setDescription('Reset an emoji slot back to default')
+        .addStringOption(o => o.setName('slot').setDescription('Emoji slot name (autocomplete)').setRequired(true).setAutocomplete(true))
+      )
+      .addSubcommand(s => s
+        .setName('list')
+        .setDescription('List all Dike emoji slots and their current emojis')
+      )
+    )
+    .addSubcommandGroup(g => g
+      .setName('vanity')
+      .setDescription('Configure Server Tag (Vanity) auto-role & role-log tracking')
+      .addSubcommand(s => s
+        .setName('role')
+        .setDescription('Set or clear the role given when players equip the Server Tag')
+        .addRoleOption(o => o.setName('role').setDescription('Vanity / Server Tag role'))
+        .addBooleanOption(o => o.setName('clear').setDescription('Disable Vanity auto-role'))
+      )
+      .addSubcommand(s => s
+        .setName('sync')
+        .setDescription('Sync all current members wearing or missing the Server Tag silently')
+      )
+      .addSubcommand(s => s
+        .setName('ignore-user')
+        .setDescription('Exclude specific users from Vanity auto-role & tag logs')
+        .addStringOption(o => o.setName('action').setDescription('Add, remove, list, or clear').setRequired(true).addChoices(
+          { name: 'Add ignored user', value: 'add' },
+          { name: 'Remove ignored user', value: 'remove' },
+          { name: 'List ignored users', value: 'list' },
+          { name: 'Clear all ignored users', value: 'clear' },
+        ))
+        .addUserOption(o => o.setName('user').setDescription('User to ignore/unignore in vanity tracking'))
+      )
+    )
+    .addSubcommandGroup(g => g
+      .setName('boss')
+      .setDescription('Configure Guild Boss fighting channel & Boss-Lock permission role')
+      .addSubcommand(s => s
+        .setName('channel')
+        .setDescription('Set the boss fighting channel where auto-unlock messages are sent')
+        .addChannelOption(o => o.setName('channel').setDescription('Boss fighting channel').setRequired(true).addChannelTypes(...TEXT_CH))
+      )
+      .addSubcommand(s => s
+        .setName('role')
+        .setDescription('Set or clear the role permitted to use Boss-Lock commands')
+        .addRoleOption(o => o.setName('role').setDescription('Role allowed to lock/unlock the boss'))
+        .addBooleanOption(o => o.setName('clear').setDescription('Clear the custom Boss-Lock role'))
+      )
+    )
+    .addSubcommandGroup(g => g
+      .setName('boost')
+      .setDescription('Configure custom booster congratulations & 2-boost channel/role perks')
+      .addSubcommand(s => s
+        .setName('channel')
+        .setDescription('Set the channel for custom booster congratulations messages')
+        .addChannelOption(o => o.setName('channel').setDescription('Booster congrats channel').addChannelTypes(...TEXT_CH))
+        .addBooleanOption(o => o.setName('disable').setDescription('Disable booster congrats posts'))
+      )
+      .addSubcommand(s => s
+        .setName('perks-channel')
+        .setDescription('Set the booster perks info channel linked in congrats cards')
+        .addChannelOption(o => o.setName('channel').setDescription('Booster perks channel').setRequired(true).addChannelTypes(...TEXT_CH))
+      )
+      .addSubcommand(s => s
+        .setName('role')
+        .setDescription('Set the Server Booster role mentioned in congrats cards')
+        .addRoleOption(o => o.setName('role').setDescription('Server Booster role').setRequired(true))
+      )
+      .addSubcommand(s => s
+        .setName('notice-channel')
+        .setDescription('Optional separate channel for automated 2-boost channel/role unlock notices')
+        .addChannelOption(o => o.setName('channel').setDescription('Notice channel').addChannelTypes(...TEXT_CH))
+        .addBooleanOption(o => o.setName('disable').setDescription('Disable separate boost notice channel'))
+      )
+      .addSubcommand(s => s
+        .setName('extend-duration')
+        .setDescription('How much time 2 boosts adds to an existing donation channel/role (default: 30d)')
+        .addStringOption(o => o.setName('duration').setDescription('Duration (e.g. 30d, 1m, 14d)').setRequired(true))
+      )
+      .addSubcommand(s => s
+        .setName('test')
+        .setDescription('Preview the custom booster congratulations embed in this channel')
+        .addIntegerOption(o => o.setName('boosts').setDescription('Simulate 1 boost or 2 boosts').setMinValue(1).setMaxValue(5))
+        .addUserOption(o => o.setName('user').setDescription('Member to preview'))
+      )
+    );
+  attachModAndLogSetupGroups(setup);
+
+  const ignore = new SlashCommandBuilder()
+    .setName('ignore')
+    .setDescription('Enable or disable tracking categories per channel')
+    .addSubcommand(s => s
+      .setName('set')
+      .setDescription('Ignore or re-enable a category in a channel')
+      .addStringOption(o => o.setName('category').setDescription('Feature category').setRequired(true).addChoices(...IGNORE_CHOICES))
+      .addChannelOption(o => o.setName('channel').setDescription('Target channel').setRequired(true).addChannelTypes(...TEXT_CH))
+      .addStringOption(o => o.setName('mode').setDescription('Ignore or Enable').setRequired(true).addChoices(
+        { name: 'Ignore (disable in this channel)', value: 'ignore' },
+        { name: 'Enable (track in this channel)', value: 'enable' },
+      ))
+    )
+    .addSubcommand(s => s
+      .setName('list')
+      .setDescription('Show ignored channels for all categories')
+    );
+
+  const pcEvent = new SlashCommandBuilder()
+    .setName('pc-event')
+    .setDescription('Start a new Pray/Curse event')
+    .addStringOption(o => o.setName('type').setDescription('Event type').setRequired(true).addChoices(
+      { name: 'Pray', value: 'pray' },
+      { name: 'Curse', value: 'curse' },
+    ))
+    .addUserOption(o => o.setName('target').setDescription('Target player').setRequired(true))
+    .addIntegerOption(o => o.setName('goal').setDescription('Required count per claim').setRequired(true).setMinValue(1));
+
+  const pcAdd = new SlashCommandBuilder()
+    .setName('pcadd')
+    .setDescription('Manually credit Pray/Curse progress to a player (Owner only)')
+    .addUserOption(o => o.setName('player').setDescription('Player').setRequired(true))
+    .addIntegerOption(o => o.setName('amount').setDescription('Amount to add').setRequired(true).setMinValue(1));
+
+  const pcWipe = new SlashCommandBuilder()
+    .setName('pcwipe')
+    .setDescription('Wipe all Pray/Curse progress, claims, earnings, and active event (Owner only)');
+
+  const vouchClear = new SlashCommandBuilder()
+    .setName('vouch-clear')
+    .setDescription('Delete a pending vouch entry by ID')
+    .addIntegerOption(o => o.setName('id').setDescription('Pending vouch ID (from -pending)').setRequired(true).setMinValue(1));
+
+  const weeklyPaid = new SlashCommandBuilder()
+    .setName('weekly-paid')
+    .setDescription('Pay out a weekly 500+ OwO grinder, send vouch prompt, and remove their role')
+    .addUserOption(o => o.setName('player').setDescription('Player to pay').setRequired(true))
+    .addStringOption(o => o.setName('amount').setDescription('Cowoncy amount (e.g. 250k, 1m)').setRequired(true));
+
+  const announceTest = new SlashCommandBuilder()
+    .setName('announce-test')
+    .setDescription('Preview next Monday\'s hunt payout announcement here (no pings)');
+
+  const ghost = new SlashCommandBuilder()
+    .setName('ghost')
+    .setDescription('Manage recurring ghost role pings')
+    .addSubcommand(s => s
+      .setName('add')
+      .setDescription('Schedule a recurring ghost ping')
+      .addRoleOption(o => o.setName('role').setDescription('Role to ping').setRequired(true))
+      .addChannelOption(o => o.setName('channel').setDescription('Channel').setRequired(true).addChannelTypes(...TEXT_CH))
+      .addStringOption(o => o.setName('interval').setDescription('Interval (e.g. 2h, 30m, 1d)').setRequired(true))
+    )
+    .addSubcommand(s => s.setName('list').setDescription('List active ghost pings'))
+    .addSubcommand(s => s
+      .setName('remove')
+      .setDescription('Remove a ghost ping job by ID')
+      .addIntegerOption(o => o.setName('id').setDescription('Ghost ping ID').setRequired(true).setMinValue(1))
+    );
+
+  const vc = new SlashCommandBuilder()
+    .setName('vc')
+    .setDescription('Keep Dike connected to a voice channel (Owner only)')
+    .addSubcommand(s => s
+      .setName('join')
+      .setDescription('Join and stay connected to a voice channel while online')
+      .addChannelOption(o => o.setName('channel').setDescription('Voice channel').setRequired(true).addChannelTypes(...VOICE_CH))
+    );
+
+  const help = new SlashCommandBuilder().setName('help').setDescription('Open Dike\'s player command list');
+  const ahelp = new SlashCommandBuilder().setName('ahelp').setDescription('Open Dike\'s staff/admin command list');
+
+  const roles = new SlashCommandBuilder()
+    .setName('roles')
+    .setDescription('Configure and post the self-roles menu (Staff+)')
+    .addSubcommand(s => s
+      .setName('post')
+      .setDescription('Post the Self-Roles panel in a channel')
+      .addChannelOption(o => o.setName('channel').setDescription('Target channel').setRequired(true).addChannelTypes(...TEXT_CH))
+    )
+    .addSubcommand(s => s
+      .setName('refresh')
+      .setDescription('Update the posted Self-Roles panel in place')
+    )
+    .addSubcommand(s => s
+      .setName('view')
+      .setDescription('View all configured self-roles and required roles')
+    )
+    .addSubcommand(s => s
+      .setName('banner')
+      .setDescription('Set the Self-Roles banner image URL')
+      .addStringOption(o => o.setName('url').setDescription('Image URL').setRequired(true))
+    )
+    .addSubcommand(s => s
+      .setName('color')
+      .setDescription('Set the Self-Roles accent hex color (e.g. #2E8BFF)')
+      .addStringOption(o => o.setName('hex').setDescription('Hex color').setRequired(true))
+    )
+    .addSubcommand(s => s
+      .setName('ping-add')
+      .setDescription('Add or update a multi-toggle ping role')
+      .addRoleOption(o => o.setName('role').setDescription('Role to toggle').setRequired(true))
+      .addStringOption(o => o.setName('description').setDescription('Short description shown on the menu').setRequired(true))
+      .addStringOption(o => o.setName('emoji').setDescription('Custom emoji or Unicode emoji').setRequired(true))
+    )
+    .addSubcommand(s => s
+      .setName('ping-remove')
+      .setDescription('Remove a ping role from the menu')
+      .addRoleOption(o => o.setName('role').setDescription('Role to remove').setRequired(true))
+    )
+    .addSubcommand(s => s
+      .setName('exclusive-add')
+      .setDescription('Add a single-select exclusive role (e.g. gradient color)')
+      .addRoleOption(o => o.setName('role').setDescription('Exclusive role to add').setRequired(true))
+    )
+    .addSubcommand(s => s
+      .setName('exclusive-remove')
+      .setDescription('Remove a single-select exclusive role')
+      .addRoleOption(o => o.setName('role').setDescription('Exclusive role to remove').setRequired(true))
+    )
+    .addSubcommand(s => s
+      .setName('exclusive-req')
+      .setDescription('Manage which roles are allowed to pick from the exclusive section')
+      .addStringOption(o => o.setName('action').setDescription('Action').setRequired(true).addChoices(
+        { name: 'Add allowed role', value: 'add' },
+        { name: 'Remove allowed role', value: 'remove' },
+        { name: 'Clear all (allow everyone)', value: 'clear' },
+      ))
+      .addRoleOption(o => o.setName('role').setDescription('Required role (for add/remove)'))
+    );
+
+  const mail = new SlashCommandBuilder()
+    .setName('mail')
+    .setDescription('Open your Dike Mail inbox for Pray/Curse claims and Private perks');
+
+  const donate = new SlashCommandBuilder()
+    .setName('donate')
+    .setDescription('Track cowoncy donations in one channel and manage donor tiers')
+    .addSubcommand(s => s
+      .setName('me')
+      .setDescription('View your tracked donations, donor tier, and transfer history')
+    )
+    .addSubcommand(s => s
+      .setName('channel')
+      .setDescription('Set the single donation channel, scan its full history, and create the leaderboard')
+      .addChannelOption(o => o.setName('channel').setDescription('Single channel where donations happen').setRequired(true).addChannelTypes(...TEXT_CH))
+      .addUserOption(o => o.setName('recipient').setDescription('User receiving donations (defaults to server/bot owner)'))
+      .addChannelOption(o => o.setName('lb_channel').setDescription('Channel for the persistent Donation Leaderboard (defaults to donation channel)').addChannelTypes(...TEXT_CH))
+    )
+    .addSubcommand(s => s
+      .setName('recipient')
+      .setDescription('Set the user who must receive the cowoncy donations')
+      .addUserOption(o => o.setName('user').setDescription('Recipient user').setRequired(true))
+      .addBooleanOption(o => o.setName('rescan').setDescription('Rebuild totals from channel history for this recipient (default true)'))
+    )
+    .addSubcommand(s => s
+      .setName('setup')
+      .setDescription('Add or update a stacking donor tier role threshold')
+      .addStringOption(o => o.setName('threshold').setDescription('Required cumulative cowoncy (e.g. 5m, 10m, 50m)').setRequired(true))
+      .addRoleOption(o => o.setName('role').setDescription('Role to grant at this threshold').setRequired(true))
+    )
+    .addSubcommand(s => s
+      .setName('remove')
+      .setDescription('Remove a donor tier role or threshold')
+      .addRoleOption(o => o.setName('role').setDescription('Tier role to remove'))
+      .addStringOption(o => o.setName('threshold').setDescription('Or threshold amount to remove (e.g. 5m)'))
+    )
+    .addSubcommand(s => s
+      .setName('add')
+      .setDescription('Manually add or subtract cowoncy from a donor total')
+      .addUserOption(o => o.setName('donor').setDescription('Donor').setRequired(true))
+      .addStringOption(o => o.setName('amount').setDescription('Amount (e.g. 500k, 2m, or -500k to subtract)').setRequired(true))
+    )
+    .addSubcommand(s => s
+      .setName('log')
+      .setDescription('Set the donation log channel')
+      .addChannelOption(o => o.setName('channel').setDescription('Log channel').setRequired(true).addChannelTypes(...TEXT_CH))
+    )
+    .addSubcommand(s => s
+      .setName('lb')
+      .setDescription('Post or update the persistent Donation Leaderboard')
+      .addChannelOption(o => o.setName('channel').setDescription('Optional channel to move/post leaderboard in').addChannelTypes(...TEXT_CH))
+    )
+    .addSubcommand(s => s
+      .setName('status')
+      .setDescription('Inspect donation channel, recipient, tier roles, and totals')
+    )
+    .addSubcommand(s => s.setName('enable').setDescription('Enable live donation tracking'))
+    .addSubcommand(s => s.setName('disable').setDescription('Pause live donation tracking'))
+    .addSubcommand(s => s
+      .setName('rescan')
+      .setDescription('Scan the donation channel message history and rebuild/update the leaderboard')
+      .addBooleanOption(o => o.setName('wipe').setDescription('Clear existing scanned totals before rebuilding (default false)'))
+    )
+    .addSubcommand(s => s
+      .setName('retry')
+      .setDescription('Re-sync stacking donor tier roles and private rewards without altering totals')
+      .addUserOption(o => o.setName('donor').setDescription('Optional specific donor to sync'))
+    );
+
+  const prv = new SlashCommandBuilder()
+    .setName('private')
+    .setDescription('Timed Private Channels & Custom Gradient Roles for donors')
+    .addSubcommand(s => s.setName('me').setDescription('Check your private channel, custom role, and mail balance'))
+    .addSubcommand(s => s.setName('edit').setDescription('Customize your active private channel or custom gradient role'))
+    .addSubcommand(s => s
+      .setName('setup')
+      .setDescription('Configure the Private Channels category, role anchor, and log channel')
+      .addChannelOption(o => o.setName('category').setDescription('Category for private channels').setRequired(true).addChannelTypes(ChannelType.GuildCategory))
+      .addRoleOption(o => o.setName('role_anchor').setDescription('Existing role below which custom roles are placed'))
+      .addChannelOption(o => o.setName('log_channel').setDescription('Log channel for private rewards').addChannelTypes(...TEXT_CH))
+    )
+    .addSubcommand(s => s
+      .setName('reward')
+      .setDescription('Link a donor tier role to private channel / custom role timed rewards')
+      .addRoleOption(o => o.setName('tier_role').setDescription('Donor tier role').setRequired(true))
+      .addStringOption(o => o.setName('channel_duration').setDescription('e.g. 7d, 14d, 30d, or "off"'))
+      .addStringOption(o => o.setName('role_duration').setDescription('e.g. 7d, 14d, 30d, or "off"'))
+    )
+    .addSubcommand(s => s
+      .setName('gift')
+      .setDescription('Admin/Owner: gift or extend a private channel / custom role directly')
+      .addUserOption(o => o.setName('user').setDescription('Recipient').setRequired(true))
+      .addStringOption(o => o.setName('type').setDescription('Reward type').setRequired(true).addChoices(
+        { name: 'Private Channel', value: 'channel' },
+        { name: 'Custom Role', value: 'role' },
+        { name: 'Both (Channel + Role)', value: 'both' },
+      ))
+      .addStringOption(o => o.setName('duration').setDescription('Duration (e.g. 7d, 30d, 12h)').setRequired(true))
+    )
+    .addSubcommand(s => s
+      .setName('extend')
+      .setDescription('Extend a user\'s active or banked private perk duration')
+      .addUserOption(o => o.setName('user').setDescription('Member').setRequired(true))
+      .addStringOption(o => o.setName('type').setDescription('Reward type').setRequired(true).addChoices(
+        { name: 'Private Channel', value: 'channel' },
+        { name: 'Custom Role', value: 'role' },
+        { name: 'Both (Channel + Role)', value: 'both' },
+      ))
+      .addStringOption(o => o.setName('duration').setDescription('Duration to add (e.g. 7d, 14d)').setRequired(true))
+    )
+    .addSubcommand(s => s
+      .setName('revoke')
+      .setDescription('Revoke active and banked private perks from a member')
+      .addUserOption(o => o.setName('user').setDescription('Member').setRequired(true))
+    )
+    .addSubcommand(s => s.setName('list').setDescription('List active & unclaimed banked private channels and roles'))
+    .addSubcommand(s => s
+      .setName('log')
+      .setDescription('Set the Private Rewards log channel')
+      .addChannelOption(o => o.setName('channel').setDescription('Log channel').setRequired(true).addChannelTypes(...TEXT_CH))
+    )
+    .addSubcommand(s => s
+      .setName('notice')
+      .setDescription('Set the channel where private reward claim alerts are posted (or turn off)')
+      .addChannelOption(o => o.setName('channel').setDescription('Notice channel').addChannelTypes(...TEXT_CH))
+      .addBooleanOption(o => o.setName('disable').setDescription('Turn off channel claim alerts'))
+    );
+
+  const donatelb = new SlashCommandBuilder()
+    .setName('donatelb')
+    .setDescription('View the server donation leaderboard right in this channel');
+
+  const say = new SlashCommandBuilder()
+    .setName('say')
+    .setDescription('Make Dike say a message (Staff+)')
+    .addStringOption(o => o.setName('message').setDescription('Message content for Dike to send').setRequired(true).setMaxLength(2000))
+    .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
+    .addStringOption(o => o.setName('reply_to').setDescription('Optional message ID in target channel to reply to'))
+    .addBooleanOption(o => o.setName('allow_pings').setDescription('Allow user/role mentions (Admin+ only)'));
+
+  const whois = new SlashCommandBuilder()
+    .setName('whois')
+    .setDescription('Inspect member info, account/join age, roles, donations & staff check')
+    .addUserOption(o => o.setName('user').setDescription('User to inspect (defaults to you)'));
+
+  const bossLock = new SlashCommandBuilder()
+    .setName('boss-lock')
+    .setDescription('Server-wide OwO Guild Boss lock & auto-unlock timer')
+    .addSubcommand(s => s
+      .setName('lock')
+      .setDescription('Lock OwO Guild Boss server-wide — reads OwO timer & auto-unlocks when boss runs away')
+      .addStringOption(o => o.setName('reason').setDescription('Reason shown (defaults to "Hard boss, Save your tickets!")'))
+      .addStringOption(o => o.setName('time').setDescription('Optional manual override timer (e.g. 45m, 1h)'))
+    )
+    .addSubcommand(s => s
+      .setName('unlock')
+      .setDescription('Disable server-wide Boss-Lock early')
+      .addStringOption(o => o.setName('reason').setDescription('Optional unlock note'))
+    )
+    .addSubcommand(s => s.setName('status').setDescription('View server-wide Boss-Lock status, timer, channel & role'))
+    .addSubcommand(s => s
+      .setName('setup')
+      .setDescription('Set the Guild Boss fighting channel (only channel receiving unlock messages)')
+      .addChannelOption(o => o.setName('channel').setDescription('Boss fighting channel').setRequired(true).addChannelTypes(...TEXT_CH))
+    )
+    .addSubcommand(s => s
+      .setName('role')
+      .setDescription('Set (or clear) which role gets permission to lock/unlock the boss')
+      .addRoleOption(o => o.setName('role').setDescription('Role permitted to use Boss-Lock'))
+      .addBooleanOption(o => o.setName('clear').setDescription('Clear the custom Boss-Lock role'))
+    );
+
+  const template = new SlashCommandBuilder()
+    .setName('template')
+    .setDescription('Create and send pre-recorded embed or plain text message templates (Staff+)')
+    .addSubcommand(s => s
+      .setName('create')
+      .setDescription('Create a saved message template (opens a form if message is omitted)')
+      .addStringOption(o => o.setName('name').setDescription('Template name (e.g. event-rules)').setRequired(true).setMaxLength(60))
+      .addStringOption(o => o.setName('format').setDescription('Send as Embed or Plain Text').setRequired(true).addChoices(
+        { name: 'Embed (V2 Panel)', value: 'embed' },
+        { name: 'Plain Text', value: 'plain' },
+      ))
+      .addStringOption(o => o.setName('message').setDescription('Optional one-line text (omit to open a multi-line modal form)').setMaxLength(2000))
+      .addStringOption(o => o.setName('title').setDescription('Optional embed title (Embed format only)').setMaxLength(200))
+      .addStringOption(o => o.setName('color').setDescription('Optional embed hex color e.g. #8B0000 (Embed format only)').setMaxLength(16))
+    )
+    .addSubcommand(s => s
+      .setName('send')
+      .setDescription('Send a saved message template to this or another channel')
+      .addStringOption(o => o.setName('name').setDescription('Template name').setRequired(true).setAutocomplete(true))
+      .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
+      .addStringOption(o => o.setName('reply_to').setDescription('Optional message ID in target channel to reply to'))
+      .addBooleanOption(o => o.setName('allow_pings').setDescription('Allow user/role mentions (Admin+ only)'))
+    )
+    .addSubcommand(s => s
+      .setName('edit')
+      .setDescription('Edit an existing template (opens a pre-filled form if message is omitted)')
+      .addStringOption(o => o.setName('name').setDescription('Template name').setRequired(true).setAutocomplete(true))
+      .addStringOption(o => o.setName('format').setDescription('Change format to Embed or Plain Text').addChoices(
+        { name: 'Embed (V2 Panel)', value: 'embed' },
+        { name: 'Plain Text', value: 'plain' },
+      ))
+      .addStringOption(o => o.setName('message').setDescription('New message text (omit to edit via multi-line modal)').setMaxLength(2000))
+      .addStringOption(o => o.setName('title').setDescription('New embed title (Embed format only)').setMaxLength(200))
+      .addStringOption(o => o.setName('color').setDescription('New hex color or "reset" (Embed format only)').setMaxLength(16))
+    )
+    .addSubcommand(s => s
+      .setName('preview')
+      .setDescription('Preview a saved template privately')
+      .addStringOption(o => o.setName('name').setDescription('Template name').setRequired(true).setAutocomplete(true))
+    )
+    .addSubcommand(s => s.setName('list').setDescription('List all saved message templates'))
+    .addSubcommand(s => s
+      .setName('delete')
+      .setDescription('Delete a saved message template')
+      .addStringOption(o => o.setName('name').setDescription('Template name').setRequired(true).setAutocomplete(true))
+    );
+
+  const earnings = new SlashCommandBuilder()
+    .setName('earnings')
+    .setDescription('Check your total server cowoncy earnings from payout channels')
+    .addUserOption(o => o.setName('user').setDescription('Optional member to inspect (defaults to you)'));
+
+  const earningsScan = new SlashCommandBuilder()
+    .setName('earnings-scan')
+    .setDescription('Scan all configured payout channels one by one for OwO payout history (Admin+)');
+
+  const messageScan = new SlashCommandBuilder()
+    .setName('message-scan')
+    .setDescription('Scan readable server channels & threads to populate Messages Sent stats in /whois (Admin+)');
+
+  const dailyCheck = new SlashCommandBuilder()
+    .setName('daily-check')
+    .setDescription('Check all players\' OwO stats today and award any missed Daily 50 / 100 / 500 roles (Staff+)');
+
+  const weeklyCheck = new SlashCommandBuilder()
+    .setName('weekly-check')
+    .setDescription('Award missed Weekly 500+ roles and lift leftover roles after Wednesday (Staff+)');
+
+  const boostCmd = new SlashCommandBuilder()
+    .setName('boost')
+    .setDescription('Manage 2-boost custom channel & role perks (Admin+)')
+    .addSubcommand(s => s
+      .setName('grant')
+      .setDescription('Manually credit 2-boost perks (or extend existing donation time) for an active booster')
+      .addUserOption(o => o.setName('user').setDescription('Member to grant 2-boost perks').setRequired(true))
+      .addIntegerOption(o => o.setName('boosts').setDescription('Boost count (defaults to 2)').setMinValue(1).setMaxValue(10))
+    )
+    .addSubcommand(s => s
+      .setName('status')
+      .setDescription('Check a member\'s tracked boost state and boost-bound perks')
+      .addUserOption(o => o.setName('user').setDescription('Member to inspect').setRequired(true))
+    );
+
+  const serverStats = new SlashCommandBuilder()
+    .setName('server-stats')
+    .setDescription('Configure & customize the live Server Stats V2 board (Admin+)')
+    .addSubcommand(s => s
+      .setName('post')
+      .setDescription('Post (or move) the live auto-updating Server Stats embed in a channel')
+      .addChannelOption(o => o.setName('channel').setDescription('Target channel').setRequired(true).addChannelTypes(...TEXT_CH))
+    )
+    .addSubcommand(s => s
+      .setName('color')
+      .setDescription('Customize the Server Stats embed color (or "reset" to follow bot color)')
+      .addStringOption(o => o.setName('hex').setDescription('Hex color like #4CADD0 or "reset"').setRequired(true).setMaxLength(16))
+    )
+    .addSubcommand(s => s
+      .setName('refresh')
+      .setDescription('Immediately refresh the posted Server Stats embed')
+    )
+    .addSubcommand(s => s
+      .setName('staff-roles')
+      .setDescription('Customize which roles appear under Staff Team (optional)')
+      .addStringOption(o => o.setName('action').setDescription('Add, remove, list, or clear custom roles').setRequired(true).addChoices(
+        { name: 'Add role', value: 'add' },
+        { name: 'Remove role', value: 'remove' },
+        { name: 'List custom roles', value: 'list' },
+        { name: 'Clear (auto-detect staff roles)', value: 'clear' },
+      ))
+      .addRoleOption(o => o.setName('role').setDescription('Role for add/remove'))
+    )
+    .addSubcommand(s => s
+      .setName('disable')
+      .setDescription('Disable automatic Server Stats updates')
+    );
+
+  return [
+    help, ahelp, mail, donatelb, earnings, earningsScan, messageScan, dailyCheck, weeklyCheck, boostCmd, serverStats, say, whois, bossLock, template, setup, ignore, roles, donate, prv, pcEvent, pcAdd, pcWipe,
+    vouchClear, weeklyPaid, announceTest, ghost, vc,
+    ...buildModSlashCommands(),
+  ].map(c => c.toJSON());
+}
+
+async function registerSlashCommands(client) {
+  const token = process.env.BOT_TOKEN;
+  if (!token || !client.user?.id) return;
+  const rest = new REST({ version: '10' }).setToken(token);
+  const body = buildSlashCommands();
+
+  for (const guild of client.guilds.cache.values()) {
+    try {
+      await rest.put(Routes.applicationGuildCommands(client.user.id, guild.id), { body });
+      console.log(`[Slash] Registered ${body.length} commands in guild ${guild.name} (${guild.id})`);
+    } catch (err) {
+      console.error(`[Slash] Failed registering in ${guild.id}:`, err.message);
+    }
+  }
+}
+
+async function handleSetupSlash(interaction) {
+  const group = interaction.options.getSubcommandGroup(false);
+  const sub   = interaction.options.getSubcommand(true);
+  const gid   = interaction.guild.id;
+  const cfg   = DB.getConfig(gid);
+
+  if (!group && sub === 'view') {
+    if (!isAuthorized(interaction.member, cfg)) {
+      return replyV2(interaction, v2Notice('❌ Only staff, admins, or the owner can view config.'), { ephemeral: true });
+    }
+    const section = interaction.options.getString('section') || 'vouch_bump';
+    return sendConfigView(interaction, interaction.user.id, gid, section);
+  }
+
+  if (!isOwnerOrAdmin(interaction.member)) {
+    return replyV2(interaction, v2Notice('❌ Only admins or the bot owner can change setup.'), { ephemeral: true });
+  }
+
+  if (group === 'mod' || group === 'logs') {
+    return handleSetupModAndLogsSlash(interaction, group, sub);
+  }
+
+  if (!group && sub === 'style') {
+    const mode = interaction.options.getString('mode', true);
+    await interaction.deferReply({ ephemeral: true });
+    DB.setConfigField(gid, 'embed_style', mode);
+    const updatedBoards = await refreshAllLiveBoards(interaction.client, interaction.guild);
+    const label = mode === 'softwhite' ? 'Soft White' : 'Gothic Noir';
+    const boardNote = updatedBoards.length
+      ? `\nUpdated live boards in place with zero pings: **${updatedBoards.join(', ')}**.`
+      : '\nNo live boards were posted yet; panels will render in this style from now on.';
+    return replyV2(interaction, v2Notice(`✅ Switched embed style to **${label}** (\`${mode}\`).${boardNote}`), { ephemeral: true });
+  }
+
+  if (!group && sub === 'color') {
+    const raw = interaction.options.getString('hex', true).trim();
+    if (raw.toLowerCase() === 'reset') {
+      DB.setConfigField(gid, 'embed_color', undefined);
+      return replyV2(interaction, v2Notice(`✅ Reset global embed color to \`${formatHexColor(DEFAULT_EMBED_COLOR)}\`.`));
+    }
+    const parsed = parseHexColor(raw);
+    if (parsed === null) {
+      return replyV2(interaction, v2Notice('❌ Invalid hex color. Use a 6-digit hex like `#1F1F23` or `reset`.'), { ephemeral: true });
+    }
+    DB.setConfigField(gid, 'embed_color', parsed);
+    return replyV2(interaction, v2Notice(`✅ Updated global embed color across Dike to \`${formatHexColor(parsed)}\`.`));
+  }
+
+  if (group === 'vouch') {
+    if (sub === 'payout') {
+      const action  = interaction.options.getString('action', true);
+      const ch      = interaction.options.getChannel('channel');
+      const current = getPayoutChannels(gid, cfg);
+
+      if (action === 'list') {
+        return replyV2(interaction, v2Panel({
+          title: `💸 Tracked Payout Channels — ${current.length}`,
+          body: current.length ? current.map(id => `• <#${id}>`).join('\n') : 'No payout channels configured.',
+        }));
+      }
+      if (action === 'clear_all') {
+        setPayoutChannels(gid, []);
+        return replyV2(interaction, v2Notice('✅ Stopped tracking all payout channels.'));
+      }
+      if (!ch) return replyV2(interaction, v2Notice('❌ Please pick a `channel` for add/remove.'), { ephemeral: true });
+      if (action === 'remove') {
+        if (!current.includes(ch.id)) return replyV2(interaction, v2Notice(`⚠️ <#${ch.id}> isn't being tracked.`), { ephemeral: true });
+        const updated = current.filter(id => id !== ch.id);
+        setPayoutChannels(gid, updated);
+        return replyV2(interaction, v2Notice(`✅ Stopped tracking <#${ch.id}> (${updated.length} remaining).`));
+      }
+      if (current.includes(ch.id)) return replyV2(interaction, v2Notice(`⚠️ <#${ch.id}> is already being tracked.`), { ephemeral: true });
+      const updated = [...current, ch.id];
+      setPayoutChannels(gid, updated);
+      return replyV2(interaction, v2Notice(`✅ Now tracking <#${ch.id}> for payouts (${updated.length} total).`));
+    }
+    if (sub === 'vouch-channel') {
+      const ch = interaction.options.getChannel('channel', true);
+      DB.setConfigField(gid, 'vouch_channel_id', ch.id);
+      return replyV2(interaction, v2Notice(`✅ Vouch channel set to <#${ch.id}>.`));
+    }
+    if (sub === 'log') {
+      const ch = interaction.options.getChannel('channel', true);
+      DB.setConfigField(gid, 'log_channel_id', ch.id);
+      return replyV2(interaction, v2Notice(`✅ Log channel set to <#${ch.id}>.`));
+    }
+    if (sub === 'staffrole') {
+      const role = interaction.options.getRole('role', true);
+      DB.setConfigField(gid, 'staff_role_id', role.id);
+      return replyV2(interaction, v2Notice(`✅ Staff role set to **${role.name}**.`));
+    }
+    if (sub === 'banrole') {
+      const role = interaction.options.getRole('role', true);
+      DB.setConfigField(gid, 'ban_role_id', role.id);
+      return replyV2(interaction, v2Notice(`✅ Reward ban role set to **${role.name}**.`));
+    }
+    if (sub === 'bantime') {
+      const dur = interaction.options.getString('duration', true);
+      const ms  = parseDuration(dur);
+      if (!ms) return replyV2(interaction, v2Notice('❌ Invalid duration. Examples: `1d`, `24h`, `12h`, `30m`.'), { ephemeral: true });
+      DB.setConfigField(gid, 'ban_duration_ms', ms);
+      return replyV2(interaction, v2Notice(`✅ Ban duration set to **${fmtDuration(ms)}**.`));
+    }
+  }
+
+  if (group === 'bump') {
+    const map = {
+      channel: ['bump_channel_id', 'Bump channel'],
+      board:   ['bump_board_channel_id', 'Bump leaderboard board'],
+    };
+    if (sub === 'role') {
+      const role = interaction.options.getRole('role', true);
+      DB.setConfigField(gid, 'bump_role_id', role.id);
+      return replyV2(interaction, v2Notice(`✅ Bump ping role set to **${role.name}**.`));
+    }
+    const [field, label] = map[sub];
+    const ch = interaction.options.getChannel('channel', true);
+    DB.setConfigField(gid, field, ch.id);
+    if (sub === 'board') DB.setConfigField(gid, 'bump_board_message_id', undefined);
+    return replyV2(interaction, v2Notice(`✅ ${label} set to <#${ch.id}>.`));
+  }
+
+  if (group === 'owo') {
+    if (sub === 'leaderboard') {
+      const ch = interaction.options.getChannel('channel', true);
+      DB.setConfigField(gid, 'owolb_channel_id', ch.id);
+      return replyV2(interaction, v2Notice(`✅ OwO leaderboard board set to <#${ch.id}>.`));
+    }
+    if (['daily50', 'daily100', 'daily500', 'topg', 'weeklyrole'].includes(sub)) {
+      const role = interaction.options.getRole('role', true);
+      const field = sub === 'weeklyrole' ? 'owoweekly_role_id' : `${sub}_role_id`;
+      DB.setConfigField(gid, field, role.id);
+      return replyV2(interaction, v2Notice(`✅ **${sub}** role set to **${role.name}**.`));
+    }
+    if (sub === 'weeklyduration') {
+      const dur = interaction.options.getString('duration', true);
+      const ms  = parseDuration(dur);
+      if (!ms) return replyV2(interaction, v2Notice('❌ Invalid duration. Examples: `24h`, `1d`, `3d`.'), { ephemeral: true });
+      DB.setConfigField(gid, 'owoweekly_duration_ms', ms);
+      return replyV2(interaction, v2Notice(`✅ Weekly 500+ role duration set to **${fmtDuration(ms)}**.`));
+    }
+    if (sub === 'weeklylog') {
+      const ch = interaction.options.getChannel('channel', true);
+      DB.setConfigField(gid, 'owoweekly_log_channel_id', ch.id);
+      return replyV2(interaction, v2Notice(`✅ Weekly 500+ log channel set to <#${ch.id}>.`));
+    }
+    if (sub === 'announce') {
+      const ch = interaction.options.getChannel('channel', true);
+      DB.setConfigField(gid, 'announce_channel_id', ch.id);
+      const mon = getCurrentPTMonday();
+      DB.setConfigField(gid, 'hunt_announce_last', buildNclDates(mon).key);
+      await replyV2(interaction, v2Notice(`✅ Official announcement channel set to <#${ch.id}>.`));
+      await sendV2(ch, buildWeeklyLbComponents(gid));
+      return;
+    }
+  }
+
+  if (group === 'grind') {
+    if (sub === 'tracking') {
+      const enabled = interaction.options.getBoolean('enabled', true);
+      if (!enabled) clearGuildGrindSessions(gid);
+      DB.setConfigField(gid, 'grind_enabled', enabled);
+      return replyV2(interaction, v2Notice(`✅ Grind tracking is now **${enabled ? 'ON' : 'OFF'}**.`));
+    }
+    if (sub === 'alert-toggle') {
+      const enabled = interaction.options.getBoolean('enabled', true);
+      DB.setConfigField(gid, 'grind_alert_enabled', enabled);
+      return replyV2(interaction, v2Notice(`✅ 10m / 15m / 20m grind alerts are now **${enabled ? 'ON' : 'OFF'}**.`));
+    }
+    if (sub === 'alert-channel') {
+      const ch = interaction.options.getChannel('channel', true);
+      DB.setConfigField(gid, 'grind_alert_channel_id', ch.id);
+      return replyV2(interaction, v2Notice(`✅ Grind alert channel set to <#${ch.id}>.`));
+    }
+    if (sub === 'log') {
+      const disable = interaction.options.getBoolean('disable');
+      const ch      = interaction.options.getChannel('channel');
+      if (disable) {
+        setGrindLogChannel(gid, null);
+        return replyV2(interaction, v2Notice('✅ Grinder log turned off.'));
+      }
+      if (!ch) return replyV2(interaction, v2Notice('❌ Pick a `channel` or set `disable: True`.'), { ephemeral: true });
+      setGrindLogChannel(gid, ch.id);
+      return replyV2(interaction, v2Notice(`✅ Grinder log channel set to <#${ch.id}>.`));
+    }
+  }
+
+  if (group === 'pc') {
+    if (sub === 'channel') {
+      const ch = interaction.options.getChannel('channel', true);
+      DB.setConfigField(gid, 'pc_channel_id', ch.id);
+      return replyV2(interaction, v2Notice(`✅ Pray/curse tracking channel set to <#${ch.id}>.`));
+    }
+    if (sub === 'payout') {
+      const ch = interaction.options.getChannel('channel', true);
+      DB.setConfigField(gid, 'pc_payout_channel_id', ch.id);
+      return replyV2(interaction, v2Notice(`✅ Pray/curse payout channel set to <#${ch.id}>.`));
+    }
+    if (sub === 'rate') {
+      const amt = interaction.options.getInteger('amount', true);
+      DB.setConfigField(gid, 'pc_rate', amt);
+      return replyV2(interaction, v2Notice(`✅ Pray/curse payout rate set to **${fmt(amt)}** per claim.`));
+    }
+  }
+
+  if (group === 'lottery') {
+    if (sub === 'channel') {
+      const ch = interaction.options.getChannel('channel', true);
+      DB.setConfigField(gid, 'lottery_channel_id', ch.id);
+      return replyV2(interaction, v2Notice(`✅ Lottery tracking channel set to <#${ch.id}>.`));
+    }
+    if (sub === 'board') {
+      const ch = interaction.options.getChannel('channel', true);
+      DB.setConfigField(gid, 'lottery_board_channel_id', ch.id);
+      return replyV2(interaction, v2Notice(`✅ Lottery board channel set to <#${ch.id}>.`));
+    }
+    if (sub === 'role') {
+      const role = interaction.options.getRole('role', true);
+      DB.setConfigField(gid, 'lottery_role_id', role.id);
+      return replyV2(interaction, v2Notice(`✅ Lottery entry role set to **${role.name}**.`));
+    }
+    if (sub === 'min-entry') {
+      const raw = interaction.options.getString('amount', true);
+      const amt = parseAmount(raw);
+      if (!amt || amt <= 0) {
+        return replyV2(interaction, v2Notice('❌ Invalid amount. Examples: `100k`, `250000`, `1m`.'), { ephemeral: true });
+      }
+      DB.setConfigField(gid, 'lottery_min_entry', amt);
+      return replyV2(interaction, v2Notice(`✅ Lottery minimum entry set to **${fmt(amt)}** cowoncy.`));
+    }
+  }
+
+  if (group === 'welcome') {
+    if (sub === 'channel') {
+      const ch = interaction.options.getChannel('channel', true);
+      DB.setConfigField(gid, 'welcome_channel_id', ch.id);
+      return replyV2(interaction, v2Notice(`✅ Welcome messages will post in <#${ch.id}>.`));
+    }
+    if (sub === 'pingrole') {
+      const clear = interaction.options.getBoolean('clear');
+      const role  = interaction.options.getRole('role');
+      if (clear) {
+        DB.setConfigField(gid, 'welcome_ping_role_id', undefined);
+        return replyV2(interaction, v2Notice('✅ Cleared the welcome Quick Ping Grab role.'));
+      }
+      if (!role) return replyV2(interaction, v2Notice('❌ Pick a `role` or set `clear: True`.'), { ephemeral: true });
+      DB.setConfigField(gid, 'welcome_ping_role_id', role.id);
+      return replyV2(interaction, v2Notice(`✅ Welcome Quick Ping Grab button will toggle **${role.name}**.`));
+    }
+    if (sub === 'color') {
+      const raw = interaction.options.getString('hex', true).trim();
+      if (raw.toLowerCase() === 'reset') {
+        DB.setConfigField(gid, 'welcome_embed_color', undefined);
+        return replyV2(interaction, v2Notice(`✅ Reset welcome embed color to \`${formatHexColor(DEFAULT_WELCOME_COLOR)}\`.`));
+      }
+      const parsed = parseHexColor(raw);
+      if (parsed === null) {
+        return replyV2(interaction, v2Notice('❌ Invalid hex color. Use a 6-digit hex like `#387FF0` or `reset`.'), { ephemeral: true });
+      }
+      DB.setConfigField(gid, 'welcome_embed_color', parsed);
+      return replyV2(interaction, v2Notice(`✅ Welcome embed color set to \`${formatHexColor(parsed)}\`.`));
+    }
+  }
+
+  if (group === 'banners') {
+    const panel = interaction.options.getString('panel', true);
+    const targetStyle = interaction.options.getString('style') || getStyle(DB.getConfig(gid));
+
+    if (targetStyle === 'softwhite') {
+      const softBanners = { ...(DB.getConfig(gid)?.banners_softwhite || {}) };
+      if (sub === 'clear') {
+        if (panel === 'roles' || panel === 'welcome') softBanners[panel] = null;
+        else delete softBanners[panel];
+        DB.setConfigField(gid, 'banners_softwhite', softBanners);
+        await refreshAllLiveBoards(interaction.client, interaction.guild).catch(() => {});
+        return replyV2(interaction, v2Notice(`✅ Removed the **${panel}** banner in **Soft White** style.`));
+      }
+      const url = interaction.options.getString('url', true).trim();
+      if (!/^https?:\/\//i.test(url)) {
+        return replyV2(interaction, v2Notice('❌ Please provide a valid `https://` image URL.'), { ephemeral: true });
+      }
+      softBanners[panel] = url;
+      DB.setConfigField(gid, 'banners_softwhite', softBanners);
+      await refreshAllLiveBoards(interaction.client, interaction.guild).catch(() => {});
+      return replyV2(interaction, v2Notice(`✅ Updated the **${panel}** banner URL for **Soft White** style.`));
+    }
+
+    const banners = { ...(DB.getConfig(gid)?.banners || {}) };
+    if (sub === 'clear') {
+      delete banners[panel];
+      DB.setConfigField(gid, 'banners', banners);
+      await refreshAllLiveBoards(interaction.client, interaction.guild).catch(() => {});
+      return replyV2(interaction, v2Notice(`✅ Reset the **${panel}** banner in **Gothic Noir** style.`));
+    }
+    const url = interaction.options.getString('url', true).trim();
+    if (!/^https?:\/\//i.test(url)) {
+      return replyV2(interaction, v2Notice('❌ Please provide a valid `https://` image URL.'), { ephemeral: true });
+    }
+    banners[panel] = url;
+    DB.setConfigField(gid, 'banners', banners);
+    await refreshAllLiveBoards(interaction.client, interaction.guild).catch(() => {});
+    return replyV2(interaction, v2Notice(`✅ Updated the **${panel}** banner URL for **Gothic Noir** style.`));
+  }
+
+  if (group === 'emojis') {
+    const emojis = { ...(DB.getConfig(gid)?.emojis || {}) };
+    if (sub === 'list') {
+      const lines = Object.keys(EMOJIS).map(k =>
+        `\`${k}\` ⋮ ${emojis[k] || EMOJIS[k]}${emojis[k] ? ' *custom*' : ''}`
+      ).join('\n');
+      return replyV2(interaction, v2Panel({
+        title: 'Dike Monochrome Emoji Slots',
+        body: lines,
+        footer: 'Use /setup emojis set slot:<key> emoji:<emoji>',
+      }), { ephemeral: true });
+    }
+
+    const slot = interaction.options.getString('slot', true).trim();
+    if (!(slot in EMOJIS)) {
+      return replyV2(interaction, v2Notice(`❌ Unknown emoji slot \`${slot}\`. Run \`/setup emojis list\` to see valid slots.`), { ephemeral: true });
+    }
+
+    if (sub === 'reset') {
+      delete emojis[slot];
+      DB.setConfigField(gid, 'emojis', emojis);
+      await postOrRefreshSelfRoles(interaction.guild).catch(() => {});
+      return replyV2(interaction, v2Notice(`✅ Reset emoji slot \`${slot}\` to default (${EMOJIS[slot]}).`));
+    }
+
+    const raw = interaction.options.getString('emoji', true).trim();
+    emojis[slot] = raw;
+    DB.setConfigField(gid, 'emojis', emojis);
+    await postOrRefreshSelfRoles(interaction.guild).catch(() => {});
+    return replyV2(interaction, v2Notice(`✅ Bound \`${slot}\` to ${raw}.`));
+  }
+
+  if (group === 'vanity') {
+    if (sub === 'role') {
+      const clear = interaction.options.getBoolean('clear');
+      const role = interaction.options.getRole('role');
+      if (clear) {
+        DB.setConfigField(gid, 'vanity_role_id', undefined);
+        return replyV2(interaction, v2Notice('✅ Vanity / Server Tag auto-role disabled.'));
+      }
+      if (!role) return replyV2(interaction, v2Notice('❌ Pick a `role` or set `clear: True`.'), { ephemeral: true });
+      if (role.id === gid || role.managed) {
+        return replyV2(interaction, v2Notice('❌ Choose a regular assignable role.'), { ephemeral: true });
+      }
+      DB.setConfigField(gid, 'vanity_role_id', role.id);
+      return replyV2(interaction, v2Notice(
+        `✅ Vanity Server Tag role set to <@&${role.id}>.\nRun \`/setup vanity sync\` to sync current members now.`
+      ), { allowedMentions: { parse: [] } });
+    }
+    if (sub === 'sync') {
+      if (!DB.getConfig(gid)?.vanity_role_id) {
+        return replyV2(interaction, v2Notice('❌ Set a Vanity role first via `/setup vanity role`.'), { ephemeral: true });
+      }
+      await interaction.deferReply({ ephemeral: true });
+      const res = await syncAllGuildVanityTags(interaction.guild);
+      return replyV2(interaction, v2Notice(
+        `✅ Vanity sync complete across **${res.scanned}** members · Granted: **${res.equipped}** · Removed: **${res.removed}**.`
+      ), { ephemeral: true });
+    }
+    if (sub === 'ignore-user') {
+      const action = interaction.options.getString('action', true);
+      const user = interaction.options.getUser('user');
+      const current = Array.isArray(cfg?.vanity_ignored_user_ids) ? [...cfg.vanity_ignored_user_ids] : [];
+
+      if (action === 'list') {
+        return replyV2(interaction, v2Notice(
+          current.length
+            ? `🔇 **Vanity Ignored Users (${current.length}):** ${current.map(id => `<@${id}>`).join(' ')}`
+            : '🔇 No vanity-ignored users configured.'
+        ), { ephemeral: true, allowedMentions: { parse: [] } });
+      }
+      if (action === 'clear') {
+        DB.setConfigField(gid, 'vanity_ignored_user_ids', []);
+        return replyV2(interaction, v2Notice('✅ Cleared all vanity-ignored users.'));
+      }
+      if (!user) {
+        return replyV2(interaction, v2Notice(`❌ Pick a \`user\` for \`${action}\`.`), { ephemeral: true });
+      }
+      if (action === 'remove') {
+        if (!current.includes(user.id)) {
+          return replyV2(interaction, v2Notice(`⚠️ <@${user.id}> is not currently ignored in vanity.`), { ephemeral: true, allowedMentions: { parse: [] } });
+        }
+        DB.setConfigField(gid, 'vanity_ignored_user_ids', current.filter(id => id !== user.id));
+        return replyV2(interaction, v2Notice(`✅ Removed <@${user.id}> from vanity ignores.`), { allowedMentions: { parse: [] } });
+      }
+      if (current.includes(user.id)) {
+        return replyV2(interaction, v2Notice(`⚠️ <@${user.id}> is already ignored in vanity.`), { ephemeral: true, allowedMentions: { parse: [] } });
+      }
+      DB.setConfigField(gid, 'vanity_ignored_user_ids', [...current, user.id]);
+      return replyV2(interaction, v2Notice(`✅ Added <@${user.id}> to vanity ignores (their server tag will not grant/remove roles or log).`), { allowedMentions: { parse: [] } });
+    }
+  }
+
+  if (group === 'boss') {
+    if (sub === 'channel') {
+      const ch = interaction.options.getChannel('channel', true);
+      DB.setConfigField(gid, 'boss_channel_id', ch.id);
+      return replyV2(interaction, v2Notice(`✅ Boss fighting channel set to <#${ch.id}>. Auto-unlock messages will be sent only there.`));
+    }
+    if (sub === 'role') {
+      const clear = interaction.options.getBoolean('clear');
+      const role  = interaction.options.getRole('role');
+      if (clear) {
+        DB.setConfigField(gid, 'boss_role_id', undefined);
+        return replyV2(interaction, v2Notice('✅ Cleared the custom Boss-Lock role. Only Staff/Admin/Owner can use Boss-Lock now.'));
+      }
+      if (!role) return replyV2(interaction, v2Notice('❌ Pick a `role` or set `clear: True`.'), { ephemeral: true });
+      if (role.id === gid || role.managed) {
+        return replyV2(interaction, v2Notice('❌ Choose a regular role (not `@everyone` or an integration role).'), { ephemeral: true });
+      }
+      DB.setConfigField(gid, 'boss_role_id', role.id);
+      return replyV2(interaction, v2Notice(`✅ Boss-Lock permission granted to <@&${role.id}> (can use \`/boss-lock\` & \`-bl\`/\`-bu\`).`), {
+        allowedMentions: { parse: [] },
+      });
+    }
+  }
+
+  if (group === 'boost') {
+    if (sub === 'channel') {
+      const disable = interaction.options.getBoolean('disable');
+      const ch = interaction.options.getChannel('channel');
+      if (disable) {
+        DB.setConfigField(gid, 'boost_channel_id', undefined);
+        return replyV2(interaction, v2Notice('✅ Custom booster congratulations channel disabled.'));
+      }
+      if (!ch) return replyV2(interaction, v2Notice('❌ Pick a `channel` or set `disable: True`.'), { ephemeral: true });
+      DB.setConfigField(gid, 'boost_channel_id', ch.id);
+      return replyV2(interaction, v2Notice(`✅ Booster congratulations messages will be posted in <#${ch.id}>.`));
+    }
+    if (sub === 'perks-channel') {
+      const ch = interaction.options.getChannel('channel', true);
+      DB.setConfigField(gid, 'boost_perks_channel_id', ch.id);
+      return replyV2(interaction, v2Notice(`✅ Booster perks channel set to <#${ch.id}>.`));
+    }
+    if (sub === 'role') {
+      const role = interaction.options.getRole('role', true);
+      DB.setConfigField(gid, 'boost_role_id', role.id);
+      return replyV2(interaction, v2Notice(`✅ Server Booster role set to <@&${role.id}>.`), { allowedMentions: { parse: [] } });
+    }
+    if (sub === 'notice-channel') {
+      const disable = interaction.options.getBoolean('disable');
+      const ch = interaction.options.getChannel('channel');
+      if (disable) {
+        DB.setConfigField(gid, 'boost_notice_channel_id', undefined);
+        return replyV2(interaction, v2Notice('✅ Separate 2-boost notice channel disabled.'));
+      }
+      if (!ch) return replyV2(interaction, v2Notice('❌ Pick a `channel` or set `disable: True`.'), { ephemeral: true });
+      DB.setConfigField(gid, 'boost_notice_channel_id', ch.id);
+      return replyV2(interaction, v2Notice(`✅ Automated 2-boost channel/role unlock notices will also be sent in <#${ch.id}>.`));
+    }
+    if (sub === 'extend-duration') {
+      const raw = interaction.options.getString('duration', true);
+      let ms;
+      try { ms = parsePrivateDuration(raw, false); } catch (err) {
+        return replyV2(interaction, v2Notice(`❌ ${err.message}`), { ephemeral: true });
+      }
+      DB.setConfigField(gid, 'boost_extend_ms', ms);
+      return replyV2(interaction, v2Notice(`✅ 2-boost donor extension duration set to **${formatPrivateDuration(ms)}**.`));
+    }
+    if (sub === 'test') {
+      const boosts = interaction.options.getInteger('boosts') || 2;
+      const user = interaction.options.getUser('user') || interaction.user;
+      const mockResults = boosts >= 2 ? [{ kind: 'channel', mode: 'boost_mailbox' }, { kind: 'role', mode: 'boost_mailbox' }] : [];
+      return replyV2(
+        interaction,
+        buildBoosterCongratsComponents(interaction.guild, user.id, { boostCount: boosts, results: mockResults, cfg: DB.getConfig(gid), isTest: true }),
+        { allowedMentions: { parse: [] } }
+      );
+    }
+  }
+}
+
+async function handleRolesSlash(interaction) {
+  const gid = interaction.guild.id;
+  const cfg = DB.getConfig(gid);
+  if (!isAuthorized(interaction.member, cfg)) {
+    return replyV2(interaction, v2Notice('❌ Only staff, admins, or the owner can configure self-roles.'), { ephemeral: true });
+  }
+
+  const sub = interaction.options.getSubcommand(true);
+  const sr  = getSelfRolesConfig(gid);
+
+  if (sub === 'view') {
+    return replyV2(interaction, buildSelfRolesSummaryComponents(gid), { ephemeral: true, allowedMentions: { parse: [] } });
+  }
+
+  if (sub === 'post') {
+    const ch = interaction.options.getChannel('channel', true);
+    const res = await postOrRefreshSelfRoles(interaction.guild, ch);
+    return replyV2(interaction, v2Notice(`✅ Posted Self-Roles panel in <#${res.channelId}>.`), { ephemeral: true });
+  }
+
+  if (sub === 'refresh') {
+    const res = await postOrRefreshSelfRoles(interaction.guild);
+    if (res.action === 'updated') {
+      return replyV2(interaction, v2Notice(`✅ Refreshed Self-Roles panel in <#${res.channelId}>.`), { ephemeral: true });
+    }
+    return replyV2(interaction, v2Notice('⚠️ No posted panel found — use `/roles post` first.'), { ephemeral: true });
+  }
+
+  if (sub === 'banner') {
+    const url = interaction.options.getString('url', true).trim();
+    if (!/^https?:\/\//i.test(url)) {
+      return replyV2(interaction, v2Notice('❌ Please provide a valid `https://` image URL.'), { ephemeral: true });
+    }
+    if (getStyle(cfg) === 'softwhite') {
+      const softBanners = { ...(DB.getConfig(gid)?.banners_softwhite || {}) };
+      softBanners.roles = url;
+      DB.setConfigField(gid, 'banners_softwhite', softBanners);
+    } else {
+      sr.bannerUrl = url;
+      saveSelfRolesConfig(gid, sr);
+      const banners = { ...(DB.getConfig(gid)?.banners || {}) };
+      banners.roles = url;
+      DB.setConfigField(gid, 'banners', banners);
+    }
+    await postOrRefreshSelfRoles(interaction.guild).catch(() => {});
+    return replyV2(interaction, v2Notice(`✅ Updated Self-Roles banner for **${getStyle(cfg)}** style and refreshed panel (if posted).`), { ephemeral: true });
+  }
+
+  if (sub === 'color') {
+    const raw = interaction.options.getString('hex', true).trim().replace(/^#|^0x/i, '');
+    if (!/^[0-9a-fA-F]{6}$/.test(raw)) {
+      return replyV2(interaction, v2Notice('❌ Invalid hex color. Example: `#2E8BFF`.'), { ephemeral: true });
+    }
+    sr.accentColor = parseInt(raw, 16) || 1;
+    saveSelfRolesConfig(gid, sr);
+    await postOrRefreshSelfRoles(interaction.guild).catch(() => {});
+    return replyV2(interaction, v2Notice(`✅ Updated Self-Roles accent color to \`#${raw.toUpperCase()}\`.`), { ephemeral: true });
+  }
+
+  if (sub === 'ping-add') {
+    const role  = interaction.options.getRole('role', true);
+    const desc  = interaction.options.getString('description', true).trim();
+    const emoji = parseEmojiInput(interaction.options.getString('emoji', true));
+    if (!emoji) return replyV2(interaction, v2Notice('❌ Invalid emoji.'), { ephemeral: true });
+
+    const existing = sr.pings.find(p => p.roleId === role.id);
+    if (existing) {
+      existing.desc = desc;
+      existing.emojiId = emoji.emojiId;
+      existing.emojiName = emoji.emojiName;
+      existing.animated = emoji.animated;
+      existing.unicode = emoji.unicode;
+    } else {
+      if (sr.pings.length >= 25) {
+        return replyV2(interaction, v2Notice('❌ Maximum of 25 ping roles reached.'), { ephemeral: true });
+      }
+      sr.pings.push({
+        roleId: role.id,
+        desc,
+        emojiId: emoji.emojiId,
+        emojiName: emoji.emojiName,
+        animated: emoji.animated,
+        unicode: emoji.unicode,
+      });
+    }
+    saveSelfRolesConfig(gid, sr);
+    await postOrRefreshSelfRoles(interaction.guild).catch(() => {});
+    return replyV2(interaction, v2Notice(`✅ Saved <@&${role.id}> in **${sr.pingsTitle}**.`), { ephemeral: true, allowedMentions: { parse: [] } });
+  }
+
+  if (sub === 'ping-remove') {
+    const role = interaction.options.getRole('role', true);
+    const before = sr.pings.length;
+    sr.pings = sr.pings.filter(p => p.roleId !== role.id);
+    if (sr.pings.length === before) {
+      return replyV2(interaction, v2Notice(`⚠️ <@&${role.id}> is not in the ping roles list.`), { ephemeral: true, allowedMentions: { parse: [] } });
+    }
+    saveSelfRolesConfig(gid, sr);
+    await postOrRefreshSelfRoles(interaction.guild).catch(() => {});
+    return replyV2(interaction, v2Notice(`✅ Removed <@&${role.id}> from **${sr.pingsTitle}**.`), { ephemeral: true, allowedMentions: { parse: [] } });
+  }
+
+  if (sub === 'exclusive-add') {
+    const role = interaction.options.getRole('role', true);
+    if (sr.exclusives.some(e => e.roleId === role.id)) {
+      return replyV2(interaction, v2Notice(`⚠️ <@&${role.id}> is already in the exclusive list.`), { ephemeral: true, allowedMentions: { parse: [] } });
+    }
+    if (sr.exclusives.length >= 25) {
+      return replyV2(interaction, v2Notice('❌ Maximum of 25 exclusive roles reached.'), { ephemeral: true });
+    }
+    sr.exclusives.push({ roleId: role.id });
+    saveSelfRolesConfig(gid, sr);
+    await postOrRefreshSelfRoles(interaction.guild).catch(() => {});
+    return replyV2(interaction, v2Notice(`✅ Added <@&${role.id}> to **${sr.exclusiveTitle}**.`), { ephemeral: true, allowedMentions: { parse: [] } });
+  }
+
+  if (sub === 'exclusive-remove') {
+    const role = interaction.options.getRole('role', true);
+    const before = sr.exclusives.length;
+    sr.exclusives = sr.exclusives.filter(e => e.roleId !== role.id);
+    if (sr.exclusives.length === before) {
+      return replyV2(interaction, v2Notice(`⚠️ <@&${role.id}> is not in the exclusive list.`), { ephemeral: true, allowedMentions: { parse: [] } });
+    }
+    saveSelfRolesConfig(gid, sr);
+    await postOrRefreshSelfRoles(interaction.guild).catch(() => {});
+    return replyV2(interaction, v2Notice(`✅ Removed <@&${role.id}> from **${sr.exclusiveTitle}**.`), { ephemeral: true, allowedMentions: { parse: [] } });
+  }
+
+  if (sub === 'exclusive-req') {
+    const action = interaction.options.getString('action', true);
+    const role   = interaction.options.getRole('role');
+
+    if (action === 'clear') {
+      sr.requiredRoleIds = [];
+      saveSelfRolesConfig(gid, sr);
+      await postOrRefreshSelfRoles(interaction.guild).catch(() => {});
+      return replyV2(interaction, v2Notice('✅ Cleared required roles — anyone can now pick from the exclusive section.'), { ephemeral: true });
+    }
+    if (!role) return replyV2(interaction, v2Notice('❌ Please pick a `role` for add/remove.'), { ephemeral: true });
+    if (action === 'add') {
+      if (!sr.requiredRoleIds.includes(role.id)) sr.requiredRoleIds.push(role.id);
+      saveSelfRolesConfig(gid, sr);
+      await postOrRefreshSelfRoles(interaction.guild).catch(() => {});
+      return replyV2(interaction, v2Notice(`✅ Members with <@&${role.id}> can now pick exclusive roles.`), { ephemeral: true, allowedMentions: { parse: [] } });
+    }
+    sr.requiredRoleIds = sr.requiredRoleIds.filter(id => id !== role.id);
+    saveSelfRolesConfig(gid, sr);
+    await postOrRefreshSelfRoles(interaction.guild).catch(() => {});
+    return replyV2(interaction, v2Notice(`✅ Removed <@&${role.id}> from required roles.`), { ephemeral: true, allowedMentions: { parse: [] } });
+  }
+}
+
+async function handleDonateSlash(interaction) {
+  const sub = interaction.options.getSubcommand(true);
+  const gid = interaction.guild.id;
+  const cfg = DB.getConfig(gid);
+
+  if (sub === 'me') {
+    return sendDonationMeCard(interaction, interaction.user.id);
+  }
+
+  if (sub === 'status') {
+    if (!isAuthorized(interaction.member, cfg)) {
+      return replyV2(interaction, v2Notice('❌ Only staff, admins, or the owner can inspect donation settings.'), { ephemeral: true });
+    }
+    return replyV2(interaction, buildDonationStatusPanel(interaction.guild, cfg), {
+      ephemeral: true,
+      allowedMentions: { parse: [] },
+      guildId: gid,
+    });
+  }
+
+  if (sub === 'lb') {
+    if (!isAuthorized(interaction.member, cfg)) {
+      return replyV2(interaction, v2Notice('❌ Only staff, admins, or the owner can post/refresh the leaderboard.'), { ephemeral: true });
+    }
+    const ch = interaction.options.getChannel('channel', false);
+    if (ch) {
+      DB.setConfigField(gid, 'donation_lb_channel_id', ch.id);
+      DB.setConfigField(gid, 'donation_lb_message_id', undefined);
+    }
+    await interaction.deferReply({ ephemeral: true });
+    const lbMsg = await updateDonationLeaderboard(interaction.client, interaction.guild, ch?.id || null);
+    if (!lbMsg) {
+      return replyV2(interaction, v2Notice('❌ Set a donation channel (`/donate channel`) or pass a `channel` option first.'), { ephemeral: true });
+    }
+    return replyV2(interaction, v2Notice(`✅ Donation leaderboard updated in <#${lbMsg.channel.id}> ([Jump](${lbMsg.url})).`), { ephemeral: true });
+  }
+
+  if (!isOwnerOrAdmin(interaction.member)) {
+    return replyV2(interaction, v2Notice('❌ Only admins or the bot owner can configure donations.'), { ephemeral: true });
+  }
+
+  if (sub === 'channel') {
+    const ch = interaction.options.getChannel('channel', true);
+    const recipient = interaction.options.getUser('recipient', false);
+    const lbCh = interaction.options.getChannel('lb_channel', false);
+
+    await interaction.deferReply({ ephemeral: true });
+
+    const prevCh = cfg?.donation_channel_id;
+    DB.setConfigField(gid, 'donation_channel_id', ch.id);
+    if (recipient) {
+      DB.setConfigField(gid, 'donation_recipient_id', recipient.id);
+    } else if (!cfg?.donation_recipient_id) {
+      DB.setConfigField(gid, 'donation_recipient_id', OWNER_ID || interaction.guild.ownerId);
+    }
+    if (lbCh) {
+      DB.setConfigField(gid, 'donation_lb_channel_id', lbCh.id);
+      DB.setConfigField(gid, 'donation_lb_message_id', undefined);
+    }
+
+    const res = await scanDonationChannelHistory(interaction.client, interaction.guild, ch, {
+      clearPrevious: Boolean(prevCh && prevCh !== ch.id),
+      syncPrivateMember,
+    });
+
+    return replyV2(interaction, v2Notice(
+      `✅ Donation channel set to <#${ch.id}> (recipient: <@${res.recipientId}>).\n` +
+      `• Scanned **${res.scannedMessages}** messages · Recorded **${res.recordedCount}** transfers (**${fmt(res.totalAdded)}** cowoncy from **${res.donorCount}** donors)\n` +
+      `• Synced donor tier roles for **${res.rolesSynced}** member(s) · Leaderboard ${res.lbCreated ? 'created/updated!' : 'could not be posted (check bot permissions).'}`
+    ), { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid });
+  }
+
+  if (sub === 'recipient') {
+    const user = interaction.options.getUser('user', true);
+    const rescan = interaction.options.getBoolean('rescan') ?? true;
+    DB.setConfigField(gid, 'donation_recipient_id', user.id);
+
+    if (rescan && cfg?.donation_channel_id) {
+      const ch = interaction.guild.channels.cache.get(cfg.donation_channel_id)
+        || await interaction.guild.channels.fetch(cfg.donation_channel_id).catch(() => null);
+      if (ch) {
+        await interaction.deferReply({ ephemeral: true });
+        const res = await scanDonationChannelHistory(interaction.client, interaction.guild, ch, {
+          clearPrevious: true,
+          syncPrivateMember,
+        });
+        return replyV2(interaction, v2Notice(
+          `✅ Recipient updated to <@${user.id}> and rescanned <#${ch.id}>.\n` +
+          `• Recorded **${res.recordedCount}** transfers (**${fmt(res.totalAdded)}** cowoncy from **${res.donorCount}** donors) and updated the leaderboard.`
+        ), { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid });
+      }
+    }
+
+    return replyV2(interaction, v2Notice(`✅ Donation recipient set to <@${user.id}>.`), { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid });
+  }
+
+  if (sub === 'setup') {
+    const rawThreshold = interaction.options.getString('threshold', true).replace(/,/g, '');
+    const threshold = parseAmount(rawThreshold);
+    const role = interaction.options.getRole('role', true);
+    if (!threshold || threshold <= 0) {
+      return replyV2(interaction, v2Notice('❌ Invalid threshold amount. Examples: `5m`, `10m`, `50m`.'), { ephemeral: true });
+    }
+    if (role.id === gid || role.managed) {
+      return replyV2(interaction, v2Notice('❌ Choose a regular assignable role (not `@everyone` or bot-managed).'), { ephemeral: true });
+    }
+
+    const tiers = getDonationTiers(cfg).filter(t => t.threshold !== threshold && t.roleId !== role.id);
+    tiers.push({ threshold, roleId: role.id });
+    tiers.sort((a, b) => a.threshold - b.threshold);
+    DB.setConfigField(gid, 'donation_tiers', tiers);
+
+    return replyV2(interaction, v2Notice(
+      `✅ Donor tier configured: <@&${role.id}> at **${fmt(threshold)}** cowoncy.\nRun \`/donate retry\` anytime to sync existing donors into new tiers.`
+    ), { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid });
+  }
+
+  if (sub === 'remove') {
+    const role = interaction.options.getRole('role', false);
+    const rawT = interaction.options.getString('threshold', false);
+    const threshold = rawT ? parseAmount(rawT.replace(/,/g, '')) : null;
+    if (!role && !threshold) {
+      return replyV2(interaction, v2Notice('❌ Provide either `role` or `threshold` to remove.'), { ephemeral: true });
+    }
+    const existing = getDonationTiers(cfg);
+    const remaining = existing.filter(t => (!role || t.roleId !== role.id) && (!threshold || t.threshold !== threshold));
+    if (remaining.length === existing.length) {
+      return replyV2(interaction, v2Notice('❌ No matching donor tier was found.'), { ephemeral: true });
+    }
+    DB.setConfigField(gid, 'donation_tiers', remaining);
+    return replyV2(interaction, v2Notice(`✅ Removed matching donor tier(s). Remaining tiers: **${remaining.length}**.`), { ephemeral: true });
+  }
+
+  if (sub === 'add') {
+    const donor = interaction.options.getUser('donor', true);
+    const raw = interaction.options.getString('amount', true).trim().replace(/,/g, '');
+    const sign = raw.startsWith('-') ? -1 : 1;
+    const mag = parseAmount(raw.replace(/^[+-]/, ''));
+    if (!mag || mag <= 0) {
+      return replyV2(interaction, v2Notice('❌ Invalid amount. Examples: `500k`, `2m`, or `-500k`.'), { ephemeral: true });
+    }
+    const delta = sign * mag;
+    await interaction.deferReply({ ephemeral: true });
+
+    const res = await applyDonationRecord(interaction.client, interaction.guild, {
+      messageId: `manual_${Date.now()}_${interaction.id}`,
+      channelId: interaction.channelId,
+      senderId: donor.id,
+      recipientId: getDonationRecipientId(interaction.guild, cfg),
+      amount: delta,
+      recordedAt: Date.now(),
+      source: 'manual',
+      actorId: interaction.user.id,
+      syncPrivateMember,
+    });
+
+    const parts = [
+      `✅ ${delta >= 0 ? 'Added' : 'Removed'} **${fmt(Math.abs(delta))}** for <@${donor.id}>. New total: **${fmt(res.totalAmount)}**.`,
+    ];
+    if (res.awardedRoleIds?.length) parts.push(`Granted: ${res.awardedRoleIds.map(r => `<@&${r}>`).join(', ')}`);
+    if (res.removedRoleIds?.length) parts.push(`Removed: ${res.removedRoleIds.map(r => `<@&${r}>`).join(', ')}`);
+    return replyV2(interaction, v2Notice(parts.join('\n')), { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid });
+  }
+
+  if (sub === 'log') {
+    const ch = interaction.options.getChannel('channel', true);
+    DB.setConfigField(gid, 'donation_log_channel_id', ch.id);
+    return replyV2(interaction, v2Notice(`✅ Donation log channel set to <#${ch.id}>.`), { ephemeral: true });
+  }
+
+  if (sub === 'enable' || sub === 'disable') {
+    const enabled = sub === 'enable';
+    DB.setConfigField(gid, 'donation_enabled', enabled);
+    return replyV2(interaction, v2Notice(`✅ Live donation tracking **${enabled ? 'enabled' : 'paused'}**.`), { ephemeral: true });
+  }
+
+  if (sub === 'rescan') {
+    if (!cfg?.donation_channel_id) {
+      return replyV2(interaction, v2Notice('❌ Set a donation channel first via `/donate channel`.'), { ephemeral: true });
+    }
+    const ch = interaction.guild.channels.cache.get(cfg.donation_channel_id)
+      || await interaction.guild.channels.fetch(cfg.donation_channel_id).catch(() => null);
+    if (!ch) return replyV2(interaction, v2Notice('❌ Configured donation channel could not be found.'), { ephemeral: true });
+
+    const wipe = interaction.options.getBoolean('wipe') ?? false;
+    await interaction.deferReply({ ephemeral: true });
+    const res = await scanDonationChannelHistory(interaction.client, interaction.guild, ch, {
+      clearPrevious: wipe,
+      syncPrivateMember,
+    });
+    return replyV2(interaction, v2Notice(
+      `✅ Rescanned <#${ch.id}> (**${res.scannedMessages}** messages).\n` +
+      `• Newly recorded: **${res.recordedCount}** transfers (**${fmt(res.totalAdded)}** cowoncy)\n` +
+      `• Synced roles for **${res.rolesSynced}** donor(s) & updated leaderboard.`
+    ), { ephemeral: true, guildId: gid });
+  }
+
+  if (sub === 'retry') {
+    const targetDonor = interaction.options.getUser('donor', false);
+    const donorIds = targetDonor ? [targetDonor.id] : DB.getAllGuildDonorIds(gid);
+    if (!donorIds.length) {
+      return replyV2(interaction, v2Notice('❌ No tracked donors to sync yet.'), { ephemeral: true });
+    }
+    await interaction.deferReply({ ephemeral: true });
+    let granted = 0;
+    for (const userId of donorIds) {
+      const r = await syncDonorTierRoles(interaction.guild, cfg, userId, { isAdjustment: false, syncPrivateMember });
+      if (r.awardedRoleIds.length) granted++;
+    }
+    return replyV2(interaction, v2Notice(`✅ Synced tier roles across **${donorIds.length}** donor(s) (${granted} received missing tier roles).`), { ephemeral: true });
+  }
+}
+
+async function handlePrivateSlash(interaction) {
+  const sub = interaction.options.getSubcommand(true);
+  const gid = interaction.guild.id;
+  const cfg = DB.getConfig(gid);
+
+  if (sub === 'me') return sendPrivateMeCard(interaction, gid, interaction.user.id);
+  if (sub === 'edit') return sendPrivateEditPrompt(interaction, gid, interaction.user.id);
+
+  if (sub === 'gift') {
+    if (!isOwnerOrAdmin(interaction.member)) {
+      return replyV2(interaction, v2Notice('❌ Only admins or the owner can gift private channels or roles.'), { ephemeral: true });
+    }
+    const target = interaction.options.getUser('user', true);
+    const typeOpt = interaction.options.getString('type', true);
+    const durStr = interaction.options.getString('duration', true);
+    try {
+      const amount = parsePrivateDuration(durStr);
+      const kinds = typeOpt === 'both' ? ['channel', 'role'] : [typeOpt];
+      const grants = kinds.map(kind => ({ kind, amount }));
+      const notices = await giftOrExtendPrivate(interaction.guild, target.id, grants, { isGift: true });
+      const activeCount = notices.filter(n => n.delivery === 'active').length;
+      const mailCount = notices.length - activeCount;
+      return replyV2(interaction, v2Notice(
+        `✅ Gifted **${formatPrivateDuration(amount)}** (${kinds.join(' & ')}) to <@${target.id}>.\n` +
+        `• Extended active: **${activeCount}** · Added to \`-mail\`: **${mailCount}**`
+      ), { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid });
+    } catch (err) {
+      return replyV2(interaction, v2Notice(`❌ ${err.message}`), { ephemeral: true });
+    }
+  }
+
+  if (!isOwnerOrAdmin(interaction.member)) {
+    return replyV2(interaction, v2Notice('❌ Only admins or the owner can configure private rewards.'), { ephemeral: true });
+  }
+
+  const settings = DB.getPrivateSettings(gid);
+
+  if (sub === 'setup') {
+    const cat = interaction.options.getChannel('category', true);
+    const posRole = interaction.options.getRole('role_anchor', false);
+    const logCh = interaction.options.getChannel('log_channel', false);
+    if (cat.type !== ChannelType.GuildCategory) {
+      return replyV2(interaction, v2Notice('❌ Choose a Category channel.'), { ephemeral: true });
+    }
+    settings.categoryId = cat.id;
+    if (posRole) {
+      if (posRole.id === gid || posRole.managed) {
+        return replyV2(interaction, v2Notice('❌ Role anchor cannot be `@everyone` or bot-managed.'), { ephemeral: true });
+      }
+      settings.positionRoleId = posRole.id;
+    }
+    if (logCh) settings.logId = logCh.id;
+    DB.savePrivateSettings(gid, settings);
+    return replyV2(interaction, v2Notice(
+      `✅ Private setup updated:\n• Category: <#${cat.id}>` +
+      (settings.positionRoleId ? `\n• Role anchor: <@&${settings.positionRoleId}>` : '') +
+      (settings.logId ? `\n• Log channel: <#${settings.logId}>` : '')
+    ), { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid });
+  }
+
+  if (sub === 'reward') {
+    const role = interaction.options.getRole('tier_role', true);
+    const chDur = interaction.options.getString('channel_duration', false);
+    const rlDur = interaction.options.getString('role_duration', false);
+    if (!chDur && !rlDur) {
+      const existing = settings.rewards?.[role.id];
+      const txt = existing
+        ? Object.entries(existing).map(([k, ms]) => `${k}: **${formatPrivateDuration(ms)}**`).join(' · ')
+        : 'No private perks mapped to this role yet.';
+      return replyV2(interaction, v2Notice(`ℹ️ <@&${role.id}> ⋮ ${txt}`), { ephemeral: true, allowedMentions: { parse: [] } });
+    }
+
+    try {
+      const updated = { ...(settings.rewards?.[role.id] || {}) };
+      let added = false;
+      for (const [k, raw] of [['channel', chDur], ['role', rlDur]]) {
+        if (!raw) continue;
+        if (raw.trim().toLowerCase() === 'off') {
+          delete updated[k];
+        } else {
+          const ms = parsePrivateDuration(raw, true);
+          if (ms > 0) { updated[k] = ms; added = true; }
+          else delete updated[k];
+        }
+      }
+      if (Object.keys(updated).length) settings.rewards[role.id] = updated;
+      else delete settings.rewards[role.id];
+      DB.savePrivateSettings(gid, settings);
+      if (added) void backfillRewardRoles(interaction.guild, [role.id]).catch(() => {});
+      const summary = Object.keys(updated).length
+        ? Object.entries(updated).map(([k, ms]) => `${k}: **${formatPrivateDuration(ms)}**`).join(' · ')
+        : 'All private perks removed for this role';
+      return replyV2(interaction, v2Notice(`✅ Updated <@&${role.id}> ⋮ ${summary}`), { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid });
+    } catch (err) {
+      return replyV2(interaction, v2Notice(`❌ ${err.message}`), { ephemeral: true });
+    }
+  }
+
+  if (sub === 'extend') {
+    const target = interaction.options.getUser('user', true);
+    const typeOpt = interaction.options.getString('type', true);
+    const durStr = interaction.options.getString('duration', true);
+    try {
+      const amount = parsePrivateDuration(durStr);
+      const kinds = typeOpt === 'both' ? ['channel', 'role'] : [typeOpt];
+      const grants = kinds.map(kind => ({ kind, amount }));
+      await giftOrExtendPrivate(interaction.guild, target.id, grants, { isGift: false });
+      return replyV2(interaction, v2Notice(
+        `✅ Extended <@${target.id}> by **${formatPrivateDuration(amount)}** (${kinds.join(' & ')}).`
+      ), { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid });
+    } catch (err) {
+      return replyV2(interaction, v2Notice(`❌ ${err.message}`), { ephemeral: true });
+    }
+  }
+
+  if (sub === 'revoke') {
+    const target = interaction.options.getUser('user', true);
+    await interaction.deferReply({ ephemeral: true });
+    await revokeAllPrivateRewards(interaction.guild, target.id);
+    return replyV2(interaction, v2Notice(
+      `✅ Revoked active private channel/custom role and cleared Mail balance for <@${target.id}>.`
+    ), { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid });
+  }
+
+  if (sub === 'list') {
+    const lines = [];
+    for (const { userId, state } of DB.getAllPrivateMembers(gid)) {
+      for (const k of KINDS) {
+        if (state.resources[k]?.status === 'active') {
+          lines.push(`<@${userId}> · ${k} · expires <t:${Math.floor(state.resources[k].expiresAt / 1000)}:R>`);
+        }
+        if ((state.bank[k] || 0) > 0) {
+          lines.push(`<@${userId}> · ${k} mail balance · **${formatPrivateDuration(state.bank[k])}**`);
+        }
+      }
+    }
+    return replyV2(interaction, v2Panel({
+      title: 'Private Rewards List',
+      body: lines.length ? lines.slice(0, 20).join('\n') : 'No active or banked private items.',
+    }), { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid });
+  }
+
+  if (sub === 'log') {
+    const ch = interaction.options.getChannel('channel', true);
+    settings.logId = ch.id;
+    DB.savePrivateSettings(gid, settings);
+    return replyV2(interaction, v2Notice(`✅ Private Rewards log channel set to <#${ch.id}>.`), { ephemeral: true });
+  }
+
+  if (sub === 'notice') {
+    const disable = interaction.options.getBoolean('disable') ?? false;
+    const ch = interaction.options.getChannel('channel', false);
+    if (disable || !ch) {
+      settings.noticeChannelId = null;
+      DB.savePrivateSettings(gid, settings);
+      return replyV2(interaction, v2Notice('✅ Private reward notice channel disabled.'), { ephemeral: true });
+    }
+    settings.noticeChannelId = ch.id;
+    DB.savePrivateSettings(gid, settings);
+    return replyV2(interaction, v2Notice(`✅ Private reward notices will be sent in <#${ch.id}>.`), { ephemeral: true });
+  }
+}
+
+async function handleSlashInteraction(client, interaction) {
+  if (interaction.isAutocomplete()) {
+    if (interaction.commandName === 'template' && handleTemplateAutocomplete(interaction)) {
+      return;
+    }
+    const focused = interaction.options.getFocused(true);
+    if (focused?.name === 'slot') {
+      const q = String(focused.value || '').toLowerCase();
+      const matches = Object.keys(EMOJIS)
+        .filter(k => k.toLowerCase().includes(q))
+        .slice(0, 25)
+        .map(k => ({ name: k, value: k }));
+      return interaction.respond(matches).catch(() => {});
+    }
+    return;
+  }
+
+  if (interaction.isModalSubmit()) {
+    if (interaction.customId?.startsWith('tpl:modal:')) {
+      return handleTemplateModalSubmit(interaction);
+    }
+    if (interaction.customId?.startsWith('prv:')) {
+      return handlePrivateInteraction(client, interaction);
+    }
+    if (interaction.customId?.startsWith('mod_app:')) {
+      return handleModAppealInteraction(client, interaction);
+    }
+    return;
+  }
+
+  if (interaction.isButton()) {
+    if (interaction.customId === 'p_364463715065532423') {
+      return handleWelcomeQuickPingButton(interaction);
+    }
+    if (interaction.customId.startsWith('sr_ping_') || interaction.customId.startsWith('sr_excl_')) {
+      return handleSelfRoleButton(interaction);
+    }
+    if (interaction.customId.startsWith('donate_me:')) {
+      return handleDonationMeInteraction(interaction);
+    }
+    if (interaction.customId.startsWith('mail_pc:')) {
+      return handleMailInteraction(interaction);
+    }
+    if (interaction.customId.startsWith('prv:')) {
+      return handlePrivateInteraction(client, interaction);
+    }
+    if (interaction.customId.startsWith('mod_app:')) {
+      return handleModAppealInteraction(client, interaction);
+    }
+    if (interaction.customId.startsWith('msgscan:')) {
+      return handleMessageScanButton(interaction);
+    }
+    if (interaction.customId.startsWith('boost_mail:')) {
+      return handleBoostButtonInteraction(interaction);
+    }
+  }
+
+  if (!interaction.isChatInputCommand() || !interaction.guild) return;
+
+  const cmd = interaction.commandName;
+  const gid = interaction.guild.id;
+  const cfg = DB.getConfig(gid);
+
+  if (cmd === 'mail') {
+    return sendMailBox(interaction, interaction.user.id);
+  }
+
+  if (cmd === 'donatelb') {
+    return sendDonationLeaderboardCard(interaction);
+  }
+
+  if (cmd === 'earnings') {
+    const targetUser = interaction.options.getUser('user') || interaction.user;
+    return sendEarningsCard(interaction, targetUser);
+  }
+
+  if (cmd === 'earnings-scan') {
+    if (!isOwnerOrAdmin(interaction.member)) {
+      return replyV2(interaction, v2Notice('❌ Only admins or the server owner can scan payout channel history.'), { ephemeral: true });
+    }
+    const { editStatus, finish } = await createLongScanUpdater(interaction);
+    const res = await scanPayoutChannelsHistory(interaction.guild, {
+      onProgress: (status) => editStatus(v2Notice(`⏳ ${status}`)),
+    });
+    if (!res.ok) {
+      return finish(v2Notice(`❌ ${res.error}`));
+    }
+    const perChannel = res.results.map(r =>
+      r.skipped
+        ? `• <#${r.channelId}> — *Skipped (inaccessible)*`
+        : `• <#${r.channelId}> — scanned **${fmt(r.scannedMessages)}** msgs · matched **${r.matchedCount}** · added **${r.recordedCount}** (**${fmt(r.totalAdded)}** cowoncy)`
+    ).join('\n');
+    return finish(v2Panel({
+      title: '✅ Payout Earnings Scan Complete',
+      body:
+        `${perChannel}\n\n` +
+        `**Server Total Recorded** ⋮ **${fmt(res.summary.totalPaid)}** cowoncy across **${res.summary.count}** payouts (**${res.summary.playerCount}** players).`,
+      accentColor: COLOR_SUCCESS,
+    }));
+  }
+
+  if (cmd === 'message-scan') {
+    if (!isOwnerOrAdmin(interaction.member)) {
+      return replyV2(interaction, v2Notice('❌ Only admins or the server owner can run a full server message scan.'), { ephemeral: true });
+    }
+    const { editStatus, finish } = await createLongScanUpdater(interaction);
+    const res = await scanGuildMessageHistory(interaction.guild, {
+      onProgress: (snapshot) => editStatus(buildMessageScanProgressPanel(snapshot)),
+    });
+    if (!res.ok) {
+      if (res.alreadyRunning && res.active) {
+        return finish(buildMessageScanProgressPanel(res.active));
+      }
+      return finish(v2Notice(`❌ ${res.error}`));
+    }
+    if (res.stopped) {
+      const reasonTitle = res.abortReason === 'stalled'
+        ? '⚠️ Server Message Scan Stalled & Recovered'
+        : '🛑 Server Message Scan Stopped';
+      const saveLine = res.savedPartial
+        ? 'Partial progress from scanned channels has been saved.'
+        : 'No complete channel data needed saving.';
+      return finish(v2Panel({
+        title: reasonTitle,
+        body:
+          `• **Channels & Threads Scanned** ⋮ **${fmt(res.channelsScanned)}/${fmt(res.totalChannels || 0)}**${res.channelsSkipped ? ` *(${res.channelsSkipped} skipped)*` : ''}\n` +
+          `• **User Messages Counted** ⋮ **${fmt(res.totalMessagesScanned)}**\n` +
+          `• **Members Recorded** ⋮ **${fmt(res.userCount)}**\n\n` +
+          `${saveLine} You can re-run \`/message-scan\` anytime.`,
+        accentColor: COLOR_WARNING,
+      }));
+    }
+    return finish(v2Panel({
+      title: '✅ Server Message Scan Complete',
+      body:
+        `• **Channels & Threads Scanned** ⋮ **${fmt(res.channelsScanned)}**${res.channelsSkipped ? ` *(${res.channelsSkipped} skipped)*` : ''}\n` +
+        `• **User Messages Counted** ⋮ **${fmt(res.totalMessagesScanned)}**\n` +
+        `• **Members Recorded** ⋮ **${fmt(res.userCount)}**\n` +
+        (res.elapsedMs ? `• **Duration** ⋮ **${fmtDuration(res.elapsedMs)}**\n` : '') +
+        `\nRun \`/whois\` to see updated **Messages Sent** stats.`,
+      accentColor: COLOR_SUCCESS,
+    }));
+  }
+
+  if (cmd === 'daily-check') {
+    if (!isAuthorized(interaction.member, cfg)) {
+      return replyV2(interaction, v2Notice('❌ Only staff, admins, or the owner can run `/daily-check`.'), { ephemeral: true });
+    }
+    await interaction.deferReply();
+    const res = await runDailyOwoCheck(interaction.guild);
+    if (!res.ok) {
+      return replyV2(interaction, v2Notice(`❌ ${res.error}`));
+    }
+    return replyV2(interaction, buildDailyCheckPanel(gid, res), { allowedMentions: { parse: [] } });
+  }
+
+  if (cmd === 'weekly-check') {
+    if (!isAuthorized(interaction.member, cfg)) {
+      return replyV2(interaction, v2Notice('❌ Only staff, admins, or the owner can run `/weekly-check`.'), { ephemeral: true });
+    }
+    await interaction.deferReply();
+    const res = await runWeeklyOwoCheck(client, interaction.guild);
+    if (!res.ok) {
+      return replyV2(interaction, v2Notice(`❌ ${res.error}`));
+    }
+    return replyV2(interaction, buildWeeklyCheckPanel(gid, res), { allowedMentions: { parse: [] } });
+  }
+
+  if (cmd === 'boost') {
+    if (!isOwnerOrAdmin(interaction.member)) {
+      return replyV2(interaction, v2Notice('❌ Only admins or the server owner can manage boost perks.'), { ephemeral: true });
+    }
+    const sub = interaction.options.getSubcommand(true);
+    const targetUser = interaction.options.getUser('user', true);
+    if (sub === 'status') {
+      const st = DB.getBoostMemberState(gid, targetUser.id);
+      const member = await interaction.guild.members.fetch(targetUser.id).catch(() => null);
+      const prv = DB.getPrivateMember(gid, targetUser.id);
+      const boostSummary = st
+        ? `**Tracked Boosts** ⋮ \`${st.count || 0}\`\n**2-Boost Credited** ⋮ ${st.two_boost_credited ? 'Yes' : 'No'}`
+        : '**Tracked Boosts** ⋮ `0` *(no boost tracked yet)*';
+      const activeCh = prv.resources?.channel?.status === 'active'
+        ? `<#${prv.resources.channel.id}> (${prv.resources.channel.boostBound ? 'Boost-bound' : 'Timed'})`
+        : prv.boostBank?.channel ? 'Ready in `-mail` (While Boosting)' : 'None';
+      const activeRole = prv.resources?.role?.status === 'active'
+        ? `<@&${prv.resources.role.id}> (${prv.resources.role.boostBound ? 'Boost-bound' : 'Timed'})`
+        : prv.boostBank?.role ? 'Ready in `-mail` (While Boosting)' : 'None';
+      return replyV2(interaction, v2Panel({
+        title: 'Booster Perk Status',
+        body:
+          `**Member** ⋮ <@${targetUser.id}>\n` +
+          `**Currently Boosting** ⋮ ${member?.premiumSinceTimestamp ? `Yes (since <t:${Math.floor(member.premiumSinceTimestamp / 1000)}:R>)` : 'No'}\n` +
+          `${boostSummary}\n` +
+          `**Custom Channel** ⋮ ${activeCh}\n` +
+          `**Custom Role** ⋮ ${activeRole}`,
+      }), { ephemeral: true, allowedMentions: { parse: [] } });
+    }
+    if (sub === 'grant') {
+      const count = interaction.options.getInteger('boosts') || 2;
+      await interaction.deferReply();
+      try {
+        const results = await grantManualTwoBoost(interaction.guild, targetUser.id, count);
+        const extendMs = DB.getConfig(gid)?.boost_extend_ms || MONTH;
+        const lines = results.map(r => {
+          if (r.mode === 'boost_mailbox') return `• **${r.kind}** unlocked in \`-mail\` *(While Boosting)*`;
+          if (r.mode === 'extended_donation') return `• **${r.kind}** extended by **+${formatPrivateDuration(extendMs)}**`;
+          if (r.mode === 'extended_bank') return `• **${r.kind}** Mail balance increased by **+${formatPrivateDuration(extendMs)}**`;
+          return `• **${r.kind}** already active (${r.mode})`;
+        }).join('\n') || 'No changes required.';
+        return replyV2(interaction, v2Panel({
+          title: '✅ 2-Boost Perks Processed',
+          body: `**Member** ⋮ <@${targetUser.id}> (\`${count}\` boosts)\n\n${lines}`,
+          accentColor: COLOR_SUCCESS,
+        }), { allowedMentions: { parse: [] } });
+      } catch (err) {
+        return replyV2(interaction, v2Notice(`❌ ${err.message}`));
+      }
+    }
+  }
+
+  if (cmd === 'server-stats') {
+    if (!isOwnerOrAdmin(interaction.member)) {
+      return replyV2(interaction, v2Notice('❌ Only admins or the server owner can manage Server Stats.'), { ephemeral: true });
+    }
+    const sub = interaction.options.getSubcommand(true);
+    if (sub === 'post') {
+      const ch = interaction.options.getChannel('channel', true);
+      await interaction.deferReply({ ephemeral: true });
+      const msg = await postOrRefreshServerStats(interaction.guild, ch.id, { forceNewPost: true });
+      if (!msg) return replyV2(interaction, v2Notice('❌ Failed to post Server Stats embed (check bot permissions).'), { ephemeral: true });
+      return replyV2(interaction, v2Notice(`✅ Posted live Server Stats embed in <#${ch.id}> ([Jump](${msg.url})). It will auto-update every 10 minutes.`), { ephemeral: true });
+    }
+    if (sub === 'color') {
+      const raw = interaction.options.getString('hex', true);
+      const parsed = parseServerStatsColor(raw);
+      if (parsed === null) {
+        return replyV2(interaction, v2Notice('❌ Invalid hex color. Example: `#4CADD0` or `reset`.'), { ephemeral: true });
+      }
+      DB.setConfigField(gid, 'server_stats_color', parsed === 'reset' ? undefined : parsed);
+      await postOrRefreshServerStats(interaction.guild).catch(() => {});
+      return replyV2(interaction, v2Notice(
+        parsed === 'reset'
+          ? '✅ Server Stats embed color reset to follow global bot color.'
+          : `✅ Server Stats embed color set to \`${formatHexColor(parsed)}\`.`
+      ), { ephemeral: true });
+    }
+    if (sub === 'refresh') {
+      if (!cfg?.server_stats_channel_id) {
+        return replyV2(interaction, v2Notice('❌ Post the Server Stats embed first with `/server-stats post`.'), { ephemeral: true });
+      }
+      await interaction.deferReply({ ephemeral: true });
+      const msg = await postOrRefreshServerStats(interaction.guild);
+      if (!msg) return replyV2(interaction, v2Notice('❌ Failed to refresh Server Stats embed.'), { ephemeral: true });
+      return replyV2(interaction, v2Notice(`✅ Server Stats refreshed in <#${msg.channel.id}> ([Jump](${msg.url})).`), { ephemeral: true });
+    }
+    if (sub === 'staff-roles') {
+      const action = interaction.options.getString('action', true);
+      const role = interaction.options.getRole('role');
+      const cur = Array.isArray(cfg?.server_stats_staff_roles) ? [...cfg.server_stats_staff_roles] : [];
+      if (action === 'clear') {
+        DB.setConfigField(gid, 'server_stats_staff_roles', undefined);
+        await postOrRefreshServerStats(interaction.guild).catch(() => {});
+        return replyV2(interaction, v2Notice('✅ Cleared custom staff roles — Staff Team will auto-detect staff roles.'), { ephemeral: true });
+      }
+      if (action === 'list') {
+        return replyV2(interaction, v2Panel({
+          title: 'Server Stats Staff Roles',
+          body: cur.length ? cur.map(id => `• <@&${id}>`).join('\n') : '*Auto-detecting Founder / Admin / Staff roles.*',
+        }), { ephemeral: true, allowedMentions: { parse: [] } });
+      }
+      if (!role) return replyV2(interaction, v2Notice('❌ Pick a `role` for add/remove.'), { ephemeral: true });
+      const next = action === 'add'
+        ? (cur.includes(role.id) ? cur : [...cur, role.id])
+        : cur.filter(id => id !== role.id);
+      DB.setConfigField(gid, 'server_stats_staff_roles', next.length ? next : undefined);
+      await postOrRefreshServerStats(interaction.guild).catch(() => {});
+      return replyV2(interaction, v2Notice(
+        action === 'add' ? `✅ Added <@&${role.id}> to Server Stats Staff Team.` : `✅ Removed <@&${role.id}> from Server Stats Staff Team.`
+      ), { ephemeral: true, allowedMentions: { parse: [] } });
+    }
+    if (sub === 'disable') {
+      DB.setConfigField(gid, 'server_stats_channel_id', undefined);
+      DB.setConfigField(gid, 'server_stats_message_id', undefined);
+      return replyV2(interaction, v2Notice('✅ Disabled live Server Stats auto-updates.'), { ephemeral: true });
+    }
+  }
+
+  if (cmd === 'say') {
+    if (!isAuthorized(interaction.member, cfg)) {
+      return replyNoModPerms(interaction, cfg);
+    }
+    const text = interaction.options.getString('message', true);
+    const ch = interaction.options.getChannel('channel') || interaction.channel;
+    const replyTo = interaction.options.getString('reply_to')?.trim();
+    const allowPings = (interaction.options.getBoolean('allow_pings') ?? false) && isOwnerOrAdmin(interaction.member);
+
+    const payload = {
+      content: text,
+      allowedMentions: allowPings ? { parse: ['users', 'roles'] } : { parse: [] },
+    };
+    if (replyTo && /^\d{17,20}$/.test(replyTo)) {
+      payload.reply = { messageReference: replyTo, failIfNotExists: false };
+    }
+    const sent = await ch.send(payload).catch(() => null);
+    if (!sent) {
+      return replyV2(interaction, v2Notice('❌ Failed to send message in that channel (check bot permissions).'), { ephemeral: true });
+    }
+    return replyV2(interaction, v2Notice(`✅ Sent in <#${ch.id}>.`), { ephemeral: true });
+  }
+
+  if (cmd === 'whois') {
+    const targetUser = interaction.options.getUser('user') || interaction.user;
+    return sendWhoisCard(interaction, targetUser);
+  }
+
+  if (cmd === 'template') {
+    return handleTemplateSlash(interaction);
+  }
+
+  if (cmd === 'boss-lock') {
+    const sub = interaction.options.getSubcommand(true);
+    if (sub === 'role') {
+      if (!isOwnerOrAdmin(interaction.member)) {
+        return replyV2(interaction, v2Notice('❌ Only admins or the server owner can set the Boss-Lock permission role.'), { ephemeral: true });
+      }
+      const clear = interaction.options.getBoolean('clear');
+      const role  = interaction.options.getRole('role');
+      if (clear) {
+        DB.setConfigField(gid, 'boss_role_id', undefined);
+        return replyV2(interaction, v2Notice('✅ Cleared the custom Boss-Lock role. Only Staff/Admin/Owner can use Boss-Lock now.'));
+      }
+      if (!role) return replyV2(interaction, v2Notice('❌ Pick a `role` or set `clear: True`.'), { ephemeral: true });
+      if (role.id === gid || role.managed) {
+        return replyV2(interaction, v2Notice('❌ Choose a regular role (not `@everyone` or an integration role).'), { ephemeral: true });
+      }
+      DB.setConfigField(gid, 'boss_role_id', role.id);
+      return replyV2(interaction, v2Notice(`✅ Boss-Lock permission granted to <@&${role.id}> (can lock & unlock Guild Boss).`), {
+        allowedMentions: { parse: [] },
+      });
+    }
+    if (sub === 'setup') {
+      if (!isAuthorized(interaction.member, cfg)) {
+        return replyV2(interaction, v2Notice('❌ Only staff, admins, or the owner can set the boss fighting channel.'), { ephemeral: true });
+      }
+      const ch = interaction.options.getChannel('channel', true);
+      DB.setConfigField(gid, 'boss_channel_id', ch.id);
+      return replyV2(interaction, v2Notice(`✅ Boss fighting channel set to <#${ch.id}>. Auto-unlock messages will be sent only there.`));
+    }
+
+    if (!isBossLockAuthorized(interaction.member, cfg)) {
+      return replyV2(interaction, v2Notice('❌ You don\'t have permission to use Boss-Lock commands.'), { ephemeral: true });
+    }
+    if (sub === 'status') {
+      return replyV2(interaction, buildBossStatusPanel(gid), { allowedMentions: { parse: [] } });
+    }
+    if (sub === 'unlock') {
+      const reasonStr = interaction.options.getString('reason') || 'Unlocked by staff.';
+      const ok = await disableBossLock(interaction.guild, { reason: reasonStr, byUserId: interaction.user.id, announce: true });
+      if (!ok) return replyV2(interaction, v2Notice('ℹ️ Boss-Lock is not currently active.'), { ephemeral: true });
+      return replyV2(interaction, v2Notice('✅ Server-wide Boss-Lock disabled.'), { ephemeral: true });
+    }
+    if (sub === 'lock') {
+      const reasonStr = interaction.options.getString('reason') || DEFAULT_BOSS_REASON;
+      const timeStr = interaction.options.getString('time');
+      const durationMs = timeStr ? parseDuration(timeStr) : null;
+      if (timeStr && !durationMs) {
+        return replyV2(interaction, v2Notice('❌ Invalid time format. Examples: `45m`, `1h`.'), { ephemeral: true });
+      }
+      await interaction.deferReply();
+      const panel = await activateBossLock(client, interaction.guild, interaction.channel, interaction.user.id, {
+        reason: reasonStr,
+        durationMs,
+      });
+      return replyV2(interaction, panel, { allowedMentions: { parse: [] } });
+    }
+  }
+
+  if (await handleModSlash(client, interaction)) {
+    return;
+  }
+
+  if (cmd === 'donate') {
+    return handleDonateSlash(interaction);
+  }
+
+  if (cmd === 'private') {
+    return handlePrivateSlash(interaction);
+  }
+
+  if (cmd === 'roles') {
+    return handleRolesSlash(interaction);
+  }
+
+  if (cmd === 'help') {
+    return sendHelpMenu(interaction, interaction.user.id, client, false);
+  }
+
+  if (cmd === 'ahelp') {
+    if (!isAuthorized(interaction.member, cfg)) {
+      return replyV2(interaction, v2Notice('❌ Only staff, admins, or the owner can view the staff menu.'), { ephemeral: true });
+    }
+    return sendHelpMenu(interaction, interaction.user.id, client, true);
+  }
+
+  if (cmd === 'setup') {
+    return handleSetupSlash(interaction);
+  }
+
+  if (cmd === 'ignore') {
+    if (!isOwnerOrAdmin(interaction.member)) {
+      return replyV2(interaction, v2Notice('❌ Only admins or the owner can manage channel ignores.'), { ephemeral: true });
+    }
+    const sub = interaction.options.getSubcommand(true);
+    if (sub === 'list') {
+      const ignored = DB.getIgnoredChannels(gid);
+      const lines = Object.entries(IGNORE_CATEGORIES).map(([k, meta]) => {
+        const ids = ignored[k] || [];
+        return `**${meta.label}** (\`${k}\`)\n${ids.length ? ids.map(id => `<#${id}>`).join(', ') : '*None (active in all channels)*'}`;
+      }).join('\n\n');
+      return replyV2(interaction, v2Panel({
+        title: '🚫 Channel Ignores by Category',
+        body: lines,
+      }));
+    }
+
+    const category = interaction.options.getString('category', true);
+    const channel  = interaction.options.getChannel('channel', true);
+    const mode     = interaction.options.getString('mode', true);
+    const ignoreIt = mode === 'ignore';
+
+    DB.setCategoryIgnored(gid, category, channel.id, ignoreIt);
+    const label = IGNORE_CATEGORIES[category]?.label || category;
+    return replyV2(interaction, v2Notice(
+      ignoreIt
+        ? `✅ **${label}** will now be **ignored** in <#${channel.id}>.`
+        : `✅ **${label}** is now **enabled** in <#${channel.id}>.`
+    ));
+  }
+
+  if (cmd === 'pc-event') {
+    if (!isOwnerOrAdmin(interaction.member)) {
+      return replyV2(interaction, v2Notice('❌ Only admins or the owner can start a pray/curse event.'), { ephemeral: true });
+    }
+    const type   = interaction.options.getString('type', true);
+    const target = interaction.options.getUser('target', true);
+    const goal   = interaction.options.getInteger('goal', true);
+    return confirmPcEventInteraction(interaction, type, target.id, goal);
+  }
+
+  if (cmd === 'pcadd') {
+    if (!isOwner(interaction.user.id)) {
+      return replyV2(interaction, v2Notice('❌ Only the bot owner can use `/pcadd`.'), { ephemeral: true });
+    }
+    if (!cfg?.pc_event_target_id) {
+      return replyV2(interaction, v2Notice('❌ No pray/curse event is currently active.'), { ephemeral: true });
+    }
+    const target = interaction.options.getUser('player', true);
+    const amt    = interaction.options.getInteger('amount', true);
+    const entry  = DB.incrementPc(gid, target.id, target.username, amt);
+    let extra = '';
+    if (entry.count >= cfg.pc_event_goal && !entry.awaiting_claim) {
+      DB.markPcAwaitingClaim(gid, target.id, true);
+      extra = ' — goal reached, sending congrats.';
+      const msgProxy = { guild: interaction.guild, reply: (p) => interaction.channel.send(p) };
+      await sendPcCongrats(msgProxy, cfg, entry, target).catch(() => {});
+    }
+    return replyV2(interaction, v2Notice(`✅ Added **${amt}** to <@${target.id}>'s progress (now ${entry.count}/${cfg.pc_event_goal}).${extra}`));
+  }
+
+  if (cmd === 'pcwipe') {
+    if (!isOwner(interaction.user.id)) {
+      return replyV2(interaction, v2Notice('❌ Only the bot owner can use `/pcwipe`.'), { ephemeral: true });
+    }
+    const buildWipe = (note = null, disabled = false) => v2Panel({
+      title: '⚠️ Wipe ALL Pray/Curse Data?',
+      body: note || 'This clears every player\'s progress, claims, and earned totals, and ends the active event. Channel and rate config stay intact.',
+      innerRows: disabled ? [] : [
+        new ActionRowBuilder().addComponents(
+          new ButtonBuilder().setCustomId('pcwipe_confirm').setLabel('✅ Confirm Wipe').setStyle(ButtonStyle.Danger),
+          new ButtonBuilder().setCustomId('pcwipe_cancel').setLabel('❌ Cancel').setStyle(ButtonStyle.Secondary)
+        ),
+      ],
+      accentColor: COLOR_DANGER,
+    });
+    const sent = await replyV2(interaction, buildWipe(), { fetchReply: true });
+    if (!sent) return;
+    const collector = sent.createMessageComponentCollector({ componentType: ComponentType.Button, time: 30_000, max: 1 });
+    collector.on('collect', async (i) => {
+      if (!isOwner(i.user.id)) return i.reply({ content: 'Only the bot owner can confirm this.', ephemeral: true }).catch(() => {});
+      if (i.customId === 'pcwipe_cancel') {
+        return i.update(v2Payload(buildWipe('❌ Cancelled.', true))).catch(() => {});
+      }
+      DB.wipePcProgress(gid);
+      DB.setConfigField(gid, 'pc_event_type', undefined);
+      DB.setConfigField(gid, 'pc_event_target_id', undefined);
+      DB.setConfigField(gid, 'pc_event_goal', undefined);
+      return i.update(v2Payload(buildWipe('✅ All pray/curse data and active event wiped.', true))).catch(() => {});
+    });
+    collector.on('end', (c) => {
+      if (c.size === 0) sent.edit(v2Payload(buildWipe('⌛ Confirmation timed out.', true))).catch(() => {});
+    });
+    return;
+  }
+
+  if (cmd === 'vouch-clear') {
+    if (!isAuthorized(interaction.member, cfg)) {
+      return replyV2(interaction, v2Notice('❌ Only staff, admins, or the owner can clear pending vouches.'), { ephemeral: true });
+    }
+    const id    = interaction.options.getInteger('id', true);
+    const entry = DB.getPendingById(id);
+    if (!entry || entry.guild_id !== gid) {
+      return replyV2(interaction, v2Notice(`❌ No pending vouch with ID \`${id}\` found.`), { ephemeral: true });
+    }
+    cancelVouchDeadline(id);
+    DB.deletePending(id);
+    return replyV2(interaction, v2Notice(`✅ Cleared pending vouch \`#${id}\` — <@${entry.player_id}> was owed **${fmt(entry.amount)}** from <@${entry.staff_id}>.`));
+  }
+
+  if (cmd === 'weekly-paid') {
+    if (!isAuthorized(interaction.member, cfg)) {
+      return replyV2(interaction, v2Notice('❌ Only staff, admins, or the owner can use `/weekly-paid`.'), { ephemeral: true });
+    }
+    const player = interaction.options.getUser('player', true);
+    const amount = parseAmount(interaction.options.getString('amount', true));
+    if (!amount || amount <= 0) {
+      return replyV2(interaction, v2Notice('❌ Invalid amount. Examples: `250000`, `250k`, `1m`.'), { ephemeral: true });
+    }
+
+    await sendV2(interaction.channel, buildVouchPromptCard(player.id, cfg?.vouch_channel_id, cfg), {
+      allowedMentions: { users: [player.id] },
+    });
+
+    let roleRemoved = false;
+    const pending = DB.getOwoWeeklyPendingForPlayer(gid, player.id);
+    if (pending) {
+      DB.markOwoWeeklyHandled(gid, player.id, weekKey(pending.granted_at || Date.now()), 'paid');
+      cancelOwoWeeklyExpiry(pending.id);
+      DB.deleteOwoWeeklyPending(pending.id);
+    }
+    const nowMon = getCurrentPTMonday();
+    DB.markOwoWeeklyHandled(gid, player.id, weekKey(), 'paid');
+    if (nowMon.daysSinceMon <= 2) {
+      const prevMon = new Date(Date.UTC(nowMon.y, nowMon.m - 1, nowMon.d - 7));
+      const prevWk = dayKey({ y: prevMon.getUTCFullYear(), m: prevMon.getUTCMonth() + 1, d: prevMon.getUTCDate() });
+      DB.markOwoWeeklyHandled(gid, player.id, prevWk, 'paid');
+    }
+    if (cfg?.owoweekly_role_id) {
+      const member = await interaction.guild.members.fetch(player.id).catch(() => null);
+      const role   = interaction.guild.roles.cache.get(cfg.owoweekly_role_id);
+      if (member && role && member.roles.cache.has(role.id)) {
+        await member.roles.remove(role, 'Weekly 500+ reward paid').catch(() => {});
+        roleRemoved = true;
+      }
+    }
+
+    if (cfg?.owoweekly_log_channel_id) {
+      const ch = interaction.guild.channels.cache.get(cfg.owoweekly_log_channel_id)
+        || await interaction.guild.channels.fetch(cfg.owoweekly_log_channel_id).catch(() => null);
+      if (ch) {
+        await sendV2(ch, v2Panel({
+          title: '💰 Weekly 500+ Reward Paid',
+          body:
+            `**Player:** <@${player.id}>\n` +
+            `**Amount:** ${fmt(amount)}\n` +
+            `**Paid by:** <@${interaction.user.id}>\n` +
+            `**Role removed:** ${roleRemoved ? 'Yes' : 'No (player didn\'t have it)'}`,
+          footer: `Logged <t:${Math.floor(Date.now() / 1000)}:f>`,
+          accentColor: COLOR_SUCCESS,
+        }), { allowedMentions: { parse: [] } });
+      }
+    }
+
+    return replyV2(interaction, v2Notice(`✅ Marked <@${player.id}> as paid (**${fmt(amount)}**).`), { ephemeral: true });
+  }
+
+  if (cmd === 'announce-test') {
+    if (!isAuthorized(interaction.member, cfg)) {
+      return replyV2(interaction, v2Notice('❌ Only staff, admins, or the owner can preview announcements.'), { ephemeral: true });
+    }
+    const nextReset = getNextMondayResetAt();
+    const { a, b }    = buildNclDates(getPTDateParts(nextReset));
+    await interaction.reply({
+      content: '✅ Previewing next Monday\'s hunt payout announcement below:',
+      ephemeral: true,
+    }).catch(() => {});
+    return interaction.channel.send({
+      content: buildHuntPayoutMessage(a, b),
+      allowedMentions: { parse: [] },
+    }).catch(() => {});
+  }
+
+  if (cmd === 'ghost') {
+    if (!isOwnerOrAdmin(interaction.member)) {
+      return replyV2(interaction, v2Notice('❌ Only admins or the owner can manage ghost pings.'), { ephemeral: true });
+    }
+    const sub = interaction.options.getSubcommand(true);
+    if (sub === 'list') {
+      return replyV2(interaction, buildGhostListComponents(gid), { allowedMentions: { parse: [] } });
+    }
+    if (sub === 'remove') {
+      const id    = interaction.options.getInteger('id', true);
+      const entry = DB.getGhost(id);
+      if (!entry || entry.guild_id !== gid) {
+        return replyV2(interaction, v2Notice(`❌ No ghost ping with ID \`${id}\` found.`), { ephemeral: true });
+      }
+      cancelGhost(id);
+      DB.deleteGhost(id);
+      return replyV2(interaction, v2Notice(`✅ Ghost ping \`#${id}\` removed.`));
+    }
+    const role    = interaction.options.getRole('role', true);
+    const channel = interaction.options.getChannel('channel', true);
+    const dur     = interaction.options.getString('interval', true);
+    const ms      = parseDuration(dur);
+    if (!ms) {
+      return replyV2(interaction, v2Notice('❌ Invalid interval. Examples: `2h`, `30m`, `1d`.'), { ephemeral: true });
+    }
+    const nextPingAt = Date.now();
+    const id = DB.addGhost({
+      guildId: gid, roleId: role.id, channelId: channel.id,
+      intervalMs: ms, createdBy: interaction.user.id, nextPingAt,
+    });
+    scheduleGhost(client, {
+      id, guild_id: gid, role_id: role.id, channel_id: channel.id,
+      interval_ms: ms, next_ping_at: nextPingAt,
+    });
+    return replyV2(interaction, v2Notice(
+      `✅ Ghost ping \`#${id}\` created — <@&${role.id}> in <#${channel.id}> every **${fmtDuration(ms)}**, starting now.`
+    ));
+  }
+
+  if (cmd === 'vc') {
+    if (!isOwner(interaction.user.id)) {
+      return replyV2(interaction, v2Notice('❌ Only the bot owner can use `/vc join`.'), { ephemeral: true });
+    }
+    if (!hasVoiceLib()) {
+      return replyV2(interaction, v2Notice('❌ `@discordjs/voice` is not installed on this host.'), { ephemeral: true });
+    }
+    const ch = interaction.options.getChannel('channel', true);
+    try {
+      connectToVoice(client, interaction.guild, ch.id);
+      DB.setConfigField(gid, 'vc_channel_id', ch.id);
+      return replyV2(interaction, v2Notice(`✅ Joined **${ch.name}** — Dike will stay connected while online.`));
+    } catch (err) {
+      return replyV2(interaction, v2Notice(`❌ Failed to join voice channel: ${err.message}`), { ephemeral: true });
+    }
+  }
+}
+
+module.exports = {
+  registerSlashCommands,
+  handleSlashInteraction,
+};

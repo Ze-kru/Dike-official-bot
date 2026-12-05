@@ -1,0 +1,9 @@
+node_modules/
+.env
+.env.*
+data.json
+data.json.tmp
+grindlog.json
+payoutchannels.json
+*.log
+.DS_Store
