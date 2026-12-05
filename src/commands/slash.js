@@ -30,7 +30,7 @@ const {
   sendPcCongrats, confirmPcEventInteraction,
 } = require('../features/prayCurse');
 const {
-  buildHuntPayoutMessage, buildWeeklyLbComponents,
+  buildHuntPayoutComponents, buildWeeklyLbComponents,
 } = require('../features/huntAnnounce');
 const {
   handleWelcomeQuickPingButton,
@@ -158,8 +158,8 @@ function buildSlashCommands() {
     .setDescription('Configure Dike server settings')
     .addSubcommand(s => s
       .setName('view')
-      .setDescription('View all configured channels, roles, donations, ghost pings, mod & ignores')
-      .addStringOption(o => o.setName('section').setDescription('Optional section to jump directly to').addChoices(
+      .setDescription('View all configured server settings')
+      .addStringOption(o => o.setName('section').setDescription('Section to jump to').addChoices(
         { name: 'Vouch, Bump & VC', value: 'vouch_bump' },
         { name: 'OwO & Grinding', value: 'owo_grind' },
         { name: 'Donations & Private', value: 'donations' },
@@ -171,15 +171,15 @@ function buildSlashCommands() {
     )
     .addSubcommand(s => s
       .setName('color')
-      .setDescription('Change the global embed accent color across Dike (or reset)')
-      .addStringOption(o => o.setName('hex').setDescription('Hex color like #8B0000 or #1a1a2e, or "reset"').setRequired(true))
+      .setDescription('Set global embed accent color (or reset)')
+      .addStringOption(o => o.setName('hex').setDescription('Hex like #8B0000 or "reset"').setRequired(true))
     )
     .addSubcommand(s => s
       .setName('style')
-      .setDescription('Switch embed style instantly across all live boards (zero pings)')
+      .setDescription('Switch embed style across live boards')
       .addStringOption(o => o.setName('mode').setDescription('Visual style').setRequired(true).addChoices(
-        { name: 'Gothic Noir (Dark monochrome & gothic symbols)', value: 'gothic' },
-        { name: 'Soft White (White ribbons, bunnies, bows & airy spacing)', value: 'softwhite' },
+        { name: 'Gothic Noir', value: 'gothic' },
+        { name: 'Soft White', value: 'softwhite' },
       ))
     )
     .addSubcommandGroup(g => g
@@ -243,50 +243,50 @@ function buildSlashCommands() {
     )
     .addSubcommandGroup(g => g
       .setName('owo')
-      .setDescription('OwO tracking, daily/weekly roles, and announcements')
+      .setDescription('OwO tracking, roles, and announcements')
       .addSubcommand(s => s
         .setName('leaderboard')
-        .setDescription('Set the channel for auto-posting daily & weekly OwO leaderboards')
+        .setDescription('Set OwO leaderboard channel')
         .addChannelOption(o => o.setName('channel').setDescription('OwO board channel').setRequired(true).addChannelTypes(...TEXT_CH))
       )
       .addSubcommand(s => s
         .setName('daily50')
-        .setDescription('Set the role awarded at 50 daily OwOs')
+        .setDescription('Set Daily 50 OwO role')
         .addRoleOption(o => o.setName('role').setDescription('Daily 50 role').setRequired(true))
       )
       .addSubcommand(s => s
         .setName('daily100')
-        .setDescription('Set the role awarded at 100 daily OwOs')
+        .setDescription('Set Daily 100 OwO role')
         .addRoleOption(o => o.setName('role').setDescription('Daily 100 role').setRequired(true))
       )
       .addSubcommand(s => s
         .setName('daily500')
-        .setDescription('Set the role awarded at 500 daily OwOs')
+        .setDescription('Set Daily 500 OwO role')
         .addRoleOption(o => o.setName('role').setDescription('Daily 500 role').setRequired(true))
       )
       .addSubcommand(s => s
         .setName('topg')
-        .setDescription('Set the Top Grinder role (top 3 with 500+ at daily reset)')
+        .setDescription('Set Top Grinder role')
         .addRoleOption(o => o.setName('role').setDescription('Top grinder role').setRequired(true))
       )
       .addSubcommand(s => s
         .setName('weeklyrole')
-        .setDescription('Set the Weekly 500+ OwO role')
+        .setDescription('Set Weekly 500+ OwO role')
         .addRoleOption(o => o.setName('role').setDescription('Weekly 500+ role').setRequired(true))
       )
       .addSubcommand(s => s
         .setName('weeklyduration')
-        .setDescription('Set how long the Weekly 500+ role lasts before expiry')
-        .addStringOption(o => o.setName('duration').setDescription('Duration (e.g. 24h, 3d)').setRequired(true))
+        .setDescription('Set Weekly 500+ role expiry duration')
+        .addStringOption(o => o.setName('duration').setDescription('e.g. 24h, 3d').setRequired(true))
       )
       .addSubcommand(s => s
         .setName('weeklylog')
-        .setDescription('Set the log channel for weekly 500+ payouts & expiries')
+        .setDescription('Set Weekly 500+ log channel')
         .addChannelOption(o => o.setName('channel').setDescription('Weekly log channel').setRequired(true).addChannelTypes(...TEXT_CH))
       )
       .addSubcommand(s => s
         .setName('announce')
-        .setDescription('Set the Monday hunt payout announcement channel')
+        .setDescription('Set Monday hunt announcement channel')
         .addChannelOption(o => o.setName('channel').setDescription('Announcement channel').setRequired(true).addChannelTypes(...TEXT_CH))
       )
     )
@@ -458,43 +458,6 @@ function buildSlashCommands() {
         .setDescription('Set or clear the role permitted to use Boss-Lock commands')
         .addRoleOption(o => o.setName('role').setDescription('Role allowed to lock/unlock the boss'))
         .addBooleanOption(o => o.setName('clear').setDescription('Clear the custom Boss-Lock role'))
-      )
-    )
-    .addSubcommandGroup(g => g
-      .setName('boost')
-      .setDescription('Configure custom booster congratulations & 2-boost channel/role perks')
-      .addSubcommand(s => s
-        .setName('channel')
-        .setDescription('Set the channel for custom booster congratulations messages')
-        .addChannelOption(o => o.setName('channel').setDescription('Booster congrats channel').addChannelTypes(...TEXT_CH))
-        .addBooleanOption(o => o.setName('disable').setDescription('Disable booster congrats posts'))
-      )
-      .addSubcommand(s => s
-        .setName('perks-channel')
-        .setDescription('Set the booster perks info channel linked in congrats cards')
-        .addChannelOption(o => o.setName('channel').setDescription('Booster perks channel').setRequired(true).addChannelTypes(...TEXT_CH))
-      )
-      .addSubcommand(s => s
-        .setName('role')
-        .setDescription('Set the Server Booster role mentioned in congrats cards')
-        .addRoleOption(o => o.setName('role').setDescription('Server Booster role').setRequired(true))
-      )
-      .addSubcommand(s => s
-        .setName('notice-channel')
-        .setDescription('Optional separate channel for automated 2-boost channel/role unlock notices')
-        .addChannelOption(o => o.setName('channel').setDescription('Notice channel').addChannelTypes(...TEXT_CH))
-        .addBooleanOption(o => o.setName('disable').setDescription('Disable separate boost notice channel'))
-      )
-      .addSubcommand(s => s
-        .setName('extend-duration')
-        .setDescription('How much time 2 boosts adds to an existing donation channel/role (default: 30d)')
-        .addStringOption(o => o.setName('duration').setDescription('Duration (e.g. 30d, 1m, 14d)').setRequired(true))
-      )
-      .addSubcommand(s => s
-        .setName('test')
-        .setDescription('Preview the custom booster congratulations embed in this channel')
-        .addIntegerOption(o => o.setName('boosts').setDescription('Simulate 1 boost or 2 boosts').setMinValue(1).setMaxValue(5))
-        .addUserOption(o => o.setName('user').setDescription('Member to preview'))
       )
     );
   attachModAndLogSetupGroups(setup);
@@ -882,10 +845,43 @@ function buildSlashCommands() {
 
   const boostCmd = new SlashCommandBuilder()
     .setName('boost')
-    .setDescription('Manage 2-boost custom channel & role perks (Admin+)')
+    .setDescription('Configure booster congrats, perks & manage 2-boost rewards (Admin+)')
+    .addSubcommand(s => s
+      .setName('channel')
+      .setDescription('Set the channel for custom booster congratulations messages')
+      .addChannelOption(o => o.setName('channel').setDescription('Booster congrats channel').addChannelTypes(...TEXT_CH))
+      .addBooleanOption(o => o.setName('disable').setDescription('Disable booster congrats posts'))
+    )
+    .addSubcommand(s => s
+      .setName('perks-channel')
+      .setDescription('Set the booster perks channel linked in congrats cards')
+      .addChannelOption(o => o.setName('channel').setDescription('Booster perks channel').setRequired(true).addChannelTypes(...TEXT_CH))
+    )
+    .addSubcommand(s => s
+      .setName('role')
+      .setDescription('Set the Server Booster role mentioned in congrats cards')
+      .addRoleOption(o => o.setName('role').setDescription('Server Booster role').setRequired(true))
+    )
+    .addSubcommand(s => s
+      .setName('notice-channel')
+      .setDescription('Optional separate channel for automated 2-boost unlock notices')
+      .addChannelOption(o => o.setName('channel').setDescription('Notice channel').addChannelTypes(...TEXT_CH))
+      .addBooleanOption(o => o.setName('disable').setDescription('Disable separate boost notice channel'))
+    )
+    .addSubcommand(s => s
+      .setName('extend-duration')
+      .setDescription('Time added by 2 boosts to an existing donation channel/role (default 30d)')
+      .addStringOption(o => o.setName('duration').setDescription('Duration (e.g. 30d, 1m, 14d)').setRequired(true))
+    )
+    .addSubcommand(s => s
+      .setName('test')
+      .setDescription('Preview the custom booster congratulations card here')
+      .addIntegerOption(o => o.setName('boosts').setDescription('Simulate 1 boost or 2 boosts').setMinValue(1).setMaxValue(5))
+      .addUserOption(o => o.setName('user').setDescription('Member to preview'))
+    )
     .addSubcommand(s => s
       .setName('grant')
-      .setDescription('Manually credit 2-boost perks (or extend existing donation time) for an active booster')
+      .setDescription('Manually credit 2-boost perks or extend existing donation time')
       .addUserOption(o => o.setName('user').setDescription('Member to grant 2-boost perks').setRequired(true))
       .addIntegerOption(o => o.setName('boosts').setDescription('Boost count (defaults to 2)').setMinValue(1).setMaxValue(10))
     )
@@ -947,6 +943,9 @@ async function registerSlashCommands(client) {
       console.log(`[Slash] Registered ${body.length} commands in guild ${guild.name} (${guild.id})`);
     } catch (err) {
       console.error(`[Slash] Failed registering in ${guild.id}:`, err.message);
+      if (err?.rawError) {
+        console.error('[Slash] Details:', JSON.stringify(err.rawError, null, 2));
+      }
     }
   }
 }
@@ -1369,60 +1368,6 @@ async function handleSetupSlash(interaction) {
       return replyV2(interaction, v2Notice(`✅ Boss-Lock permission granted to <@&${role.id}> (can use \`/boss-lock\` & \`-bl\`/\`-bu\`).`), {
         allowedMentions: { parse: [] },
       });
-    }
-  }
-
-  if (group === 'boost') {
-    if (sub === 'channel') {
-      const disable = interaction.options.getBoolean('disable');
-      const ch = interaction.options.getChannel('channel');
-      if (disable) {
-        DB.setConfigField(gid, 'boost_channel_id', undefined);
-        return replyV2(interaction, v2Notice('✅ Custom booster congratulations channel disabled.'));
-      }
-      if (!ch) return replyV2(interaction, v2Notice('❌ Pick a `channel` or set `disable: True`.'), { ephemeral: true });
-      DB.setConfigField(gid, 'boost_channel_id', ch.id);
-      return replyV2(interaction, v2Notice(`✅ Booster congratulations messages will be posted in <#${ch.id}>.`));
-    }
-    if (sub === 'perks-channel') {
-      const ch = interaction.options.getChannel('channel', true);
-      DB.setConfigField(gid, 'boost_perks_channel_id', ch.id);
-      return replyV2(interaction, v2Notice(`✅ Booster perks channel set to <#${ch.id}>.`));
-    }
-    if (sub === 'role') {
-      const role = interaction.options.getRole('role', true);
-      DB.setConfigField(gid, 'boost_role_id', role.id);
-      return replyV2(interaction, v2Notice(`✅ Server Booster role set to <@&${role.id}>.`), { allowedMentions: { parse: [] } });
-    }
-    if (sub === 'notice-channel') {
-      const disable = interaction.options.getBoolean('disable');
-      const ch = interaction.options.getChannel('channel');
-      if (disable) {
-        DB.setConfigField(gid, 'boost_notice_channel_id', undefined);
-        return replyV2(interaction, v2Notice('✅ Separate 2-boost notice channel disabled.'));
-      }
-      if (!ch) return replyV2(interaction, v2Notice('❌ Pick a `channel` or set `disable: True`.'), { ephemeral: true });
-      DB.setConfigField(gid, 'boost_notice_channel_id', ch.id);
-      return replyV2(interaction, v2Notice(`✅ Automated 2-boost channel/role unlock notices will also be sent in <#${ch.id}>.`));
-    }
-    if (sub === 'extend-duration') {
-      const raw = interaction.options.getString('duration', true);
-      let ms;
-      try { ms = parsePrivateDuration(raw, false); } catch (err) {
-        return replyV2(interaction, v2Notice(`❌ ${err.message}`), { ephemeral: true });
-      }
-      DB.setConfigField(gid, 'boost_extend_ms', ms);
-      return replyV2(interaction, v2Notice(`✅ 2-boost donor extension duration set to **${formatPrivateDuration(ms)}**.`));
-    }
-    if (sub === 'test') {
-      const boosts = interaction.options.getInteger('boosts') || 2;
-      const user = interaction.options.getUser('user') || interaction.user;
-      const mockResults = boosts >= 2 ? [{ kind: 'channel', mode: 'boost_mailbox' }, { kind: 'role', mode: 'boost_mailbox' }] : [];
-      return replyV2(
-        interaction,
-        buildBoosterCongratsComponents(interaction.guild, user.id, { boostCount: boosts, results: mockResults, cfg: DB.getConfig(gid), isTest: true }),
-        { allowedMentions: { parse: [] } }
-      );
     }
   }
 }
@@ -2128,6 +2073,59 @@ async function handleSlashInteraction(client, interaction) {
       return replyV2(interaction, v2Notice('❌ Only admins or the server owner can manage boost perks.'), { ephemeral: true });
     }
     const sub = interaction.options.getSubcommand(true);
+
+    if (sub === 'channel') {
+      const disable = interaction.options.getBoolean('disable');
+      const ch = interaction.options.getChannel('channel');
+      if (disable) {
+        DB.setConfigField(gid, 'boost_channel_id', undefined);
+        return replyV2(interaction, v2Notice('✅ Custom booster congratulations channel disabled.'));
+      }
+      if (!ch) return replyV2(interaction, v2Notice('❌ Pick a `channel` or set `disable: True`.'), { ephemeral: true });
+      DB.setConfigField(gid, 'boost_channel_id', ch.id);
+      return replyV2(interaction, v2Notice(`✅ Booster congratulations messages will be posted in <#${ch.id}>.`));
+    }
+    if (sub === 'perks-channel') {
+      const ch = interaction.options.getChannel('channel', true);
+      DB.setConfigField(gid, 'boost_perks_channel_id', ch.id);
+      return replyV2(interaction, v2Notice(`✅ Booster perks channel set to <#${ch.id}>.`));
+    }
+    if (sub === 'role') {
+      const role = interaction.options.getRole('role', true);
+      DB.setConfigField(gid, 'boost_role_id', role.id);
+      return replyV2(interaction, v2Notice(`✅ Server Booster role set to <@&${role.id}>.`), { allowedMentions: { parse: [] } });
+    }
+    if (sub === 'notice-channel') {
+      const disable = interaction.options.getBoolean('disable');
+      const ch = interaction.options.getChannel('channel');
+      if (disable) {
+        DB.setConfigField(gid, 'boost_notice_channel_id', undefined);
+        return replyV2(interaction, v2Notice('✅ Separate 2-boost notice channel disabled.'));
+      }
+      if (!ch) return replyV2(interaction, v2Notice('❌ Pick a `channel` or set `disable: True`.'), { ephemeral: true });
+      DB.setConfigField(gid, 'boost_notice_channel_id', ch.id);
+      return replyV2(interaction, v2Notice(`✅ Automated 2-boost channel/role unlock notices will also be sent in <#${ch.id}>.`));
+    }
+    if (sub === 'extend-duration') {
+      const raw = interaction.options.getString('duration', true);
+      let ms;
+      try { ms = parsePrivateDuration(raw, false); } catch (err) {
+        return replyV2(interaction, v2Notice(`❌ ${err.message}`), { ephemeral: true });
+      }
+      DB.setConfigField(gid, 'boost_extend_ms', ms);
+      return replyV2(interaction, v2Notice(`✅ 2-boost donor extension duration set to **${formatPrivateDuration(ms)}**.`));
+    }
+    if (sub === 'test') {
+      const boosts = interaction.options.getInteger('boosts') || 2;
+      const user = interaction.options.getUser('user') || interaction.user;
+      const mockResults = boosts >= 2 ? [{ kind: 'channel', mode: 'boost_mailbox' }, { kind: 'role', mode: 'boost_mailbox' }] : [];
+      return replyV2(
+        interaction,
+        buildBoosterCongratsComponents(interaction.guild, user.id, { boostCount: boosts, results: mockResults, cfg: DB.getConfig(gid), isTest: true }),
+        { allowedMentions: { parse: [] } }
+      );
+    }
+
     const targetUser = interaction.options.getUser('user', true);
     if (sub === 'status') {
       const st = DB.getBoostMemberState(gid, targetUser.id);
@@ -2540,10 +2538,9 @@ async function handleSlashInteraction(client, interaction) {
       content: '✅ Previewing next Monday\'s hunt payout announcement below:',
       ephemeral: true,
     }).catch(() => {});
-    return interaction.channel.send({
-      content: buildHuntPayoutMessage(a, b),
+    return sendV2(interaction.channel, buildHuntPayoutComponents(gid, a, b), {
       allowedMentions: { parse: [] },
-    }).catch(() => {});
+    });
   }
 
   if (cmd === 'ghost') {
