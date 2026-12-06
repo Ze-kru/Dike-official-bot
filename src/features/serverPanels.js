@@ -7,7 +7,7 @@ const {
 } = require('../utils');
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle,
-  v2Panel, sendV2, replyV2, v2Payload,
+  v2Panel, v2Notice, sendV2, replyV2, v2Payload,
 } = require('../v2');
 
 function makePanelButton({ style, label, customId = null, url = null, emojiStr = null }) {
@@ -352,6 +352,100 @@ function buildMonthlyEventComponents(guild, cfg = null) {
   });
 }
 
+function buildBumpEventComponents(guild, cfg = null) {
+  cfg = cfg || DB.getConfig(guild.id);
+  const bump   = getEmoji(cfg, 'bump');
+  const blove  = getEmoji(cfg, 'blove');
+  const noted  = getEmoji(cfg, 'noted');
+  const coin   = getEmoji(cfg, 'cowoncy');
+  const roleId = cfg?.bump_role_id || null;
+  const bumpCh = cfg?.bump_channel_id ? `<#${cfg.bump_channel_id}>` : '<#1523048496499003663>';
+
+  const rewardsSection =
+    `### ${bump}   ·   ***Bump Rewards***\n\n` +
+    `${bump}   ***1st Place***  ⋮  **200,000** ${coin}\n` +
+    `${bump}   ***2nd Place***  ⋮  **100,000** ${coin}\n` +
+    `${bump}   ***3rd Place***  ⋮  **50,000** ${coin}\n\n` +
+    `${noted}   **Claiming Rules**\n` +
+    `• Top 3 must create a ticket within **12 hours** after reset.\n` +
+    `• Create your ticket in <#1518260962711572480>.\n` +
+    `• Failure to create a ticket within **12 hours** will result in loss of the reward.`;
+
+  const roleSection =
+    `### ${blove}   ·   ***Get the Bump Role!***\n\n` +
+    `• Get pinged every **2 hours** once the cooldown is done${roleId ? ` (<@&${roleId}>)` : ''}.\n` +
+    `• Check the leaderboard by using \`-bumplb\` in ${bumpCh}.\n\n` +
+    `${loopDivider(cfg)}`;
+
+  const roleBtn = makePanelButton({
+    style: ButtonStyle.Secondary,
+    label: 'Bump Ping Role',
+    customId: 'bumppanel:toggle',
+    emojiStr: bump,
+  });
+
+  return v2Panel({
+    title: spacedTitle(cfg, 'Bump Rewards', 'bump'),
+    subtitle: spacedSubtitle(cfg, 'Monthly Bump Prizes, Claim Rules & 2h Reminders'),
+    sections: [rewardsSection, roleSection],
+    innerRows: [new ActionRowBuilder().addComponents(roleBtn)],
+    footer: `Tap Bump Ping Role below to get or remove 2-hour bump reminders`,
+    accentColor: typeof cfg?.embed_color === 'number' ? cfg.embed_color : COLOR_WEEKLY,
+  });
+}
+
+async function handleBumpPanelButton(interaction) {
+  if (!interaction.guild || !interaction.member) return;
+  const cfg    = DB.getConfig(interaction.guild.id);
+  const roleId = cfg?.bump_role_id;
+  const warn   = getEmoji(cfg, 'warn');
+  const bump   = getEmoji(cfg, 'bump');
+  const sp     = getStyleEmoji(cfg, 'sparkle', 'softFlare');
+
+  if (!roleId) {
+    return replyV2(
+      interaction,
+      v2Notice(`${warn}   Bump ping role isn't configured yet — ask an Admin to run \`/setup bump role\`.`),
+      { ephemeral: true, guildId: interaction.guild.id }
+    );
+  }
+
+  const role = interaction.guild.roles.cache.get(roleId)
+    || await interaction.guild.roles.fetch(roleId).catch(() => null);
+  if (!role) {
+    return replyV2(
+      interaction,
+      v2Notice(`${warn}   Configured bump role could not be found in this server.`),
+      { ephemeral: true, guildId: interaction.guild.id }
+    );
+  }
+
+  const member = await interaction.guild.members.fetch(interaction.user.id).catch(() => interaction.member);
+  const has = member.roles.cache.has(role.id);
+  try {
+    if (has) {
+      await member.roles.remove(role, 'Bump event panel toggle');
+      return replyV2(
+        interaction,
+        v2Notice(`${sp}   Removed <@&${role.id}> — you won't be pinged for bump cooldowns anymore.`),
+        { ephemeral: true, allowedMentions: { parse: [] }, guildId: interaction.guild.id }
+      );
+    }
+    await member.roles.add(role, 'Bump event panel toggle');
+    return replyV2(
+      interaction,
+      v2Notice(`${bump}   Added <@&${role.id}> — you'll be pinged every **2 hours** when the server is ready to bump!`),
+      { ephemeral: true, allowedMentions: { parse: [] }, guildId: interaction.guild.id }
+    );
+  } catch {
+    return replyV2(
+      interaction,
+      v2Notice(`${warn}   Couldn't update <@&${role.id}> — please check Dike's role permissions and position.`),
+      { ephemeral: true, allowedMentions: { parse: [] }, guildId: interaction.guild.id }
+    );
+  }
+}
+
 const STATIC_PANELS = {
   roadmap: {
     chField: 'panel_roadmap_channel_id',
@@ -377,6 +471,11 @@ const STATIC_PANELS = {
     chField: 'panel_monthly_channel_id',
     msgField: 'panel_monthly_message_id',
     build: buildMonthlyEventComponents,
+  },
+  bump: {
+    chField: 'panel_bump_channel_id',
+    msgField: 'panel_bump_message_id',
+    build: buildBumpEventComponents,
   },
 };
 
@@ -416,6 +515,8 @@ module.exports = {
   buildRulesComponents,
   buildHuntEventPanelComponents,
   buildMonthlyEventComponents,
+  buildBumpEventComponents,
   handleHuntPanelButton,
+  handleBumpPanelButton,
   postOrRefreshStaticPanel,
 };

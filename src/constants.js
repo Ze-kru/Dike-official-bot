@@ -59,6 +59,7 @@ const EMOJIS = {
   pin:        '<:dike_pin:1578147518590492682>',
 
   // Bump & OwO Milestones
+  bump:       '<:bump:1579262059542225076>',
   bumpWave:   '<a:dike_bump_wave:1578147420695568404>',
   bumpReady:  '<a:dike_bump_ready:1578147416547528825>',
   milestone:  '<a:dike_milestone:1578147507307806870>',
