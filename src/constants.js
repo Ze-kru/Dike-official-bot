@@ -82,6 +82,11 @@ const EMOJIS = {
   giveaway:   '<:giveaway:1579133275371216916>',
   ticket:     '<:ticket:1579133272401903796>',
 
+  // Kanna
+  kanna1:     '<:kanna1:1579185478484361388>',
+  kanna2:     '<:kanna2:1579185623804281035>',
+  kanna3:     '<:kanna3:1579185661267681372>',
+
   // Role Embed Icons
   shop:       '<:dike_shop:1578147540430495794>',
   bell:       '<:dike_bell:1578147403385675917>',

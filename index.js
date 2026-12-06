@@ -41,6 +41,7 @@ const {
   handleGuildMemberAdd, handleGuildMemberUpdate, handleGuildMemberRemove,
 } = require('./src/features/welcome');
 const { bumpSticky } = require('./src/features/sticky');
+const { handleReactionRoleEvent } = require('./src/features/reactionRoles');
 const {
   initDefaultDividers, restoreGhostTimers, restoreVoiceAndStartWatchdog,
 } = require('./src/features/utility');
@@ -51,6 +52,7 @@ const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMessages,
+    GatewayIntentBits.GuildMessageReactions,
     GatewayIntentBits.GuildMembers,
     GatewayIntentBits.MessageContent,
     GatewayIntentBits.GuildVoiceStates,
@@ -60,6 +62,7 @@ const client = new Client({
   partials: [
     Partials.Message,
     Partials.Channel,
+    Partials.Reaction,
     Partials.GuildMember,
     Partials.User,
   ],
@@ -133,6 +136,16 @@ client.on('guildMemberRemove', (member) => {
   handleGuildMemberRemove(member).catch(err => console.error('[Welcome] Remove cleanup error:', err.message));
   logMemberLeave(member).catch(() => {});
 });
+client.on('messageReactionAdd', (reaction, user) => {
+  void handleReactionRoleEvent(reaction, user, true).catch(err =>
+    console.error('[ReactionRole] add error:', err.message)
+  );
+});
+client.on('messageReactionRemove', (reaction, user) => {
+  void handleReactionRoleEvent(reaction, user, false).catch(err =>
+    console.error('[ReactionRole] remove error:', err.message)
+  );
+});
 
 client.on('interactionCreate', async (interaction) => {
   await handleSlashInteraction(client, interaction).catch(err =>
@@ -168,7 +181,9 @@ client.on('messageCreate', async (message) => {
 
   // React with mod_no_perms whenever OwO sends a verification/captcha check
   if (message.author?.bot && message.author.id === OWO_BOT_ID) {
-    void handleOwOVerificationMessage(message, cfg).catch(() => {});
+    void handleOwOVerificationMessage(message, cfg).catch(err =>
+      console.error('[OwO Verify] react error:', err?.message || err)
+    );
   }
 
   // Lottery entry confirmation watcher
@@ -301,7 +316,9 @@ client.on('messageUpdate', async (oldMessage, newMessage) => {
     if (newMessage.author.id === OWO_BOT_ID) {
       const full = newMessage.partial ? await newMessage.fetch().catch(() => null) : newMessage;
       if (full) {
-        await handleOwOVerificationMessage(full, cfg).catch(() => {});
+        await handleOwOVerificationMessage(full, cfg).catch(err =>
+          console.error('[OwO Verify] edit react error:', err?.message || err)
+        );
         await handleOwOBossMessage(client, full).catch(() => {});
       }
     }

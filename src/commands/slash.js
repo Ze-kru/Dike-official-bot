@@ -73,8 +73,11 @@ const {
   handleTemplateSlash, handleTemplateAutocomplete, handleTemplateModalSubmit,
 } = require('../features/templates');
 const {
-  scanPayoutChannelsHistory, sendEarningsCard,
+  scanPayoutChannelsHistory, sendEarningsCard, sendServerSpendingCard,
 } = require('../features/earnings');
+const {
+  handleReactionRoleSlash,
+} = require('../features/reactionRoles');
 const {
   buildMessageScanProgressPanel, handleMessageScanButton, scanGuildMessageHistory,
 } = require('../features/messages');
@@ -85,7 +88,7 @@ const {
   MONTH: PRV_MONTH, extendBoostGraceOrTime,
 } = require('../features/privateRewards');
 const {
-  DEFAULT_LEVEL_COOLDOWN_MS, syncGuildLevelsFromMessageStats,
+  DEFAULT_LEVEL_COOLDOWN_MS, syncGuildLevelsFromMessageStats, backfillLevel5Role,
   handleLevelCardReply, handleLevelLeaderboardReply,
 } = require('../features/leveling');
 const {
@@ -927,7 +930,41 @@ function buildSlashCommands() {
       .addIntegerOption(o => o.setName('cooldown').setDescription('Seconds between counted messages per user (0-300, default 5)').setMinValue(0).setMaxValue(300))
       .addBooleanOption(o => o.setName('ignore_commands').setDescription('Exclude prefix (-) commands from leveling count'))
       .addBooleanOption(o => o.setName('enabled').setDescription('Enable or pause live message leveling'))
+      .addRoleOption(o => o.setName('level5_role').setDescription('Role silently awarded upon reaching Level 5'))
+      .addBooleanOption(o => o.setName('clear_level5_role').setDescription('Clear the Level 5 reward role'))
       .addBooleanOption(o => o.setName('sync').setDescription('Sync all levels from scanned message totals now'))
+    );
+
+  const spendingCmd = new SlashCommandBuilder()
+    .setName('spending')
+    .setDescription('Show total server payout spending (Staff+)');
+
+  const reactionRoleCmd = new SlashCommandBuilder()
+    .setName('reaction-role')
+    .setDescription('Bind roles to message reactions (Admin+)')
+    .addSubcommand(s => s
+      .setName('add')
+      .setDescription('Add a reaction role to a message (defaults emoji to Dike vouched if omitted)')
+      .addStringOption(o => o.setName('message_id').setDescription('Target message ID').setRequired(true))
+      .addRoleOption(o => o.setName('role').setDescription('Role to grant when reacting').setRequired(true))
+      .addStringOption(o => o.setName('emoji').setDescription('Optional emoji (defaults to Dike vouched portal emoji)'))
+      .addChannelOption(o => o.setName('channel').setDescription('Channel containing the message (searches automatically if omitted)').addChannelTypes(...TEXT_CH))
+    )
+    .addSubcommand(s => s
+      .setName('remove')
+      .setDescription('Remove a reaction role binding from a message')
+      .addStringOption(o => o.setName('message_id').setDescription('Target message ID').setRequired(true))
+      .addRoleOption(o => o.setName('role').setDescription('Role to unbind'))
+      .addStringOption(o => o.setName('emoji').setDescription('Emoji to unbind'))
+    )
+    .addSubcommand(s => s
+      .setName('list')
+      .setDescription('List all active reaction-role messages and bindings')
+    )
+    .addSubcommand(s => s
+      .setName('clear')
+      .setDescription('Remove all reaction role bindings from a message')
+      .addStringOption(o => o.setName('message_id').setDescription('Target message ID').setRequired(true))
     );
 
   const accessCmd = new SlashCommandBuilder()
@@ -1029,7 +1066,7 @@ function buildSlashCommands() {
     );
 
   return [
-    help, ahelp, mail, profileCmd, levelCmd, accessCmd, minigameCmd, donatelb, earnings, earningsScan, messageScan, dailyCheck, weeklyCheck, boostCmd, serverStats, say, whois, bossLock, template, setup, ignore, roles, donate, prv, pcEvent, pcAdd, pcWipe,
+    help, ahelp, mail, profileCmd, levelCmd, accessCmd, minigameCmd, spendingCmd, reactionRoleCmd, donatelb, earnings, earningsScan, messageScan, dailyCheck, weeklyCheck, boostCmd, serverStats, say, whois, bossLock, template, setup, ignore, roles, donate, prv, pcEvent, pcAdd, pcWipe,
     vouchClear, weeklyPaid, announceTest, ghost, vc,
     ...buildModSlashCommands(),
   ].map(c => c.toJSON());
@@ -2094,6 +2131,20 @@ async function handleSlashInteraction(client, interaction) {
     return handleMinigameSlash(interaction);
   }
 
+  if (cmd === 'spending') {
+    if (!hasCommandAccess(interaction.member, cfg, 'spending')) {
+      return replyV2(interaction, v2Notice('❌ Only staff, admins, or authorized roles can view total server spending.'), { ephemeral: true });
+    }
+    return sendServerSpendingCard(interaction);
+  }
+
+  if (cmd === 'reaction-role') {
+    if (!isOwnerOrAdmin(interaction.member)) {
+      return replyV2(interaction, v2Notice('❌ Only admins or the server owner can configure reaction roles.'), { ephemeral: true });
+    }
+    return handleReactionRoleSlash(interaction);
+  }
+
   if (cmd === 'level') {
     const sub = interaction.options.getSubcommand(true);
     if (sub === 'view') {
@@ -2124,6 +2175,8 @@ async function handleSlashInteraction(client, interaction) {
       const cd = interaction.options.getInteger('cooldown');
       const ignoreCmds = interaction.options.getBoolean('ignore_commands');
       const enabled = interaction.options.getBoolean('enabled');
+      const level5Role = interaction.options.getRole('level5_role');
+      const clearLevel5Role = interaction.options.getBoolean('clear_level5_role');
       const doSync = interaction.options.getBoolean('sync');
       const notes = [];
 
@@ -2139,9 +2192,21 @@ async function handleSlashInteraction(client, interaction) {
         DB.setConfigField(gid, 'level_enabled', enabled);
         notes.push(`• **Live Leveling** ⋮ ${enabled ? 'Enabled' : 'Paused'}`);
       }
+      if (clearLevel5Role) {
+        DB.setConfigField(gid, 'level5_role_id', undefined);
+        notes.push('• **Level 5 Role** ⋮ *Cleared*');
+      } else if (level5Role) {
+        if (level5Role.id === gid || level5Role.managed) {
+          return replyV2(interaction, v2Notice('❌ Choose a regular assignable role for the Level 5 reward.'), { ephemeral: true });
+        }
+        DB.setConfigField(gid, 'level5_role_id', level5Role.id);
+        const granted = await backfillLevel5Role(interaction.guild);
+        notes.push(`• **Level 5 Role** ⋮ <@&${level5Role.id}>${granted ? ` *(silently granted to ${granted} existing Lv.5+ member${granted === 1 ? '' : 's'})*` : ''}`);
+      }
       if (doSync) {
         const res = syncGuildLevelsFromMessageStats(gid);
-        notes.push(`• **Synced Historical Stats** ⋮ **${fmt(res.syncedUsers)}** members (**${fmt(res.updatedCount)}** updated)`);
+        const granted = await backfillLevel5Role(interaction.guild);
+        notes.push(`• **Synced Historical Stats** ⋮ **${fmt(res.syncedUsers)}** members (**${fmt(res.updatedCount)}** updated${granted ? `, **${granted}** received Level 5 role` : ''})`);
       }
 
       const freshCfg = DB.getConfig(gid);
@@ -2150,6 +2215,7 @@ async function handleSlashInteraction(client, interaction) {
         notes.push(
           `• **Status** ⋮ ${freshCfg?.level_enabled === false ? 'Paused' : 'Active'}`,
           `• **Announcements** ⋮ ${freshCfg?.level_channel_id ? `<#${freshCfg.level_channel_id}>` : '*Disabled*'}`,
+          `• **Level 5 Role** ⋮ ${freshCfg?.level5_role_id ? `<@&${freshCfg.level5_role_id}>` : '*Not set*'}`,
           `• **Cooldown** ⋮ \`${curCd}s\``,
           `• **Ignore Prefix Commands** ⋮ ${freshCfg?.level_ignore_commands ? 'Yes' : 'No'}`
         );
@@ -2158,7 +2224,7 @@ async function handleSlashInteraction(client, interaction) {
         title: '⚙️ Leveling Configuration',
         body: notes.join('\n'),
         accentColor: COLOR_SUCCESS,
-      }), { ephemeral: true });
+      }), { ephemeral: true, allowedMentions: { parse: [] } });
     }
   }
 

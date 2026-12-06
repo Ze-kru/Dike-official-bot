@@ -24,7 +24,36 @@ const MILESTONES              = [50, 100, 500];
 
 const HUNT_CMD_REGEX   = /^(?:owo|w)\s*(?:hunt|catch|h)\b/i;
 const BATTLE_CMD_REGEX = /^(?:owo|w)\s*(?:battle|fight|b)\b/i;
-const OWO_VERIFY_REGEX = /are you a real human\?|complete (?:your|this|the) captcha|please complete this within \d+\s+minutes|please verify (?:that you are|you(?:'| a)re) human|owobot\.com\/captcha|you have been banned for\b/i;
+const OWO_VERIFY_REGEX = /are you a real human|real human\?|complete (?:your|this|the) captcha|captcha to verify|verify that you are human|please complete this within \d+\s+min|result in a ban|owobot\.com\/captcha|you have been banned for|macros or botting|ten minutes have alread/i;
+const OWO_VERIFY_COMPACT_REGEX = /(?:areyouarealhuman|completeyourcaptcha|captchatoverify|verifythatyouarehuman|mayresultinaban|owobotcomcaptcha|youhavebeenbannedfor|macrosorbotting|minuteshavealread)/;
+
+const VERIFY_HOMOGLYPHS = {
+  '\u0430': 'a', '\u0410': 'A',
+  '\u0435': 'e', '\u0415': 'E',
+  '\u0456': 'i', '\u0406': 'I',
+  '\u043E': 'o', '\u041E': 'O',
+  '\u0440': 'p', '\u0420': 'P',
+  '\u0441': 'c', '\u0421': 'C',
+  '\u0443': 'y', '\u0423': 'Y',
+  '\u0445': 'x', '\u0425': 'X',
+  '\u043A': 'k', '\u041A': 'K',
+  '\u043C': 'm', '\u041C': 'M',
+  '\u043D': 'h', '\u041D': 'H',
+  '\u0442': 't', '\u0422': 'T',
+  '\u0432': 'b', '\u0412': 'B',
+  '\u03B1': 'a', '\u03B5': 'e', '\u03BF': 'o', '\u03C1': 'p', '\u03C5': 'u', '\u03B9': 'i',
+  '\u026A': 'i', '\u0261': 'g', '\u0131': 'i', '\u0455': 's', '\u0405': 'S',
+};
+
+const reactedVerifyMsgs = new Set();
+
+function normalizeOwOVerifyText(raw) {
+  let s = String(raw || '').normalize('NFKC');
+  s = s.replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u00AD\u034F\u061C\u180E\u0300-\u036F]/g, '');
+  s = stripMarkdownEmphasis(s);
+  s = s.replace(/[^\u0000-\u007F]/g, ch => VERIFY_HOMOGLYPHS[ch] || ch);
+  return s.replace(/\s+/g, ' ').trim();
+}
 
 function extractOwOText(message) {
   const parts = [];
@@ -32,6 +61,7 @@ function extractOwOText(message) {
   for (const emb of (message.embeds || [])) {
     if (emb.title) parts.push(emb.title);
     if (emb.description) parts.push(emb.description);
+    if (emb.footer?.text) parts.push(emb.footer.text);
     for (const f of (emb.fields || [])) {
       if (f.name) parts.push(f.name);
       if (f.value) parts.push(f.value);
@@ -55,9 +85,26 @@ function extractOwOText(message) {
 
 async function handleOwOVerificationMessage(message, cfg) {
   if (!message?.guild) return false;
-  const text = stripMarkdownEmphasis(extractOwOText(message));
-  if (!text || !OWO_VERIFY_REGEX.test(text)) return false;
-  return reactWithCustomEmoji(message, cfg, 'modNoPerms', '⚠️');
+  if (reactedVerifyMsgs.has(message.id)) return true;
+
+  const full = message.partial ? await message.fetch().catch(() => null) : message;
+  if (!full) return false;
+
+  const text = normalizeOwOVerifyText(extractOwOText(full));
+  if (!text) return false;
+
+  const compact = text.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const matched = OWO_VERIFY_REGEX.test(text) || OWO_VERIFY_COMPACT_REGEX.test(compact);
+  if (!matched) return false;
+
+  const ok = await reactWithCustomEmoji(full, cfg, 'modNoPerms', '⚠️');
+  if (ok) {
+    reactedVerifyMsgs.add(full.id);
+    if (reactedVerifyMsgs.size > 500) {
+      reactedVerifyMsgs.delete(reactedVerifyMsgs.values().next().value);
+    }
+  }
+  return ok;
 }
 
 const owoCooldowns        = new Map();

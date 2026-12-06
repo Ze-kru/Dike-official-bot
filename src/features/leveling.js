@@ -266,6 +266,14 @@ async function processLevelMessage(client, message, cfg = null) {
     updated_at: now,
   }, !leveledUp);
 
+  // Silently award the Level 5 reward role when eligible (no announcement anywhere)
+  if (nextCalc.level >= 5 && cfg?.level5_role_id) {
+    const member = message.member || await message.guild.members.fetch(message.author.id).catch(() => null);
+    if (member && !member.roles.cache.has(cfg.level5_role_id)) {
+      await member.roles.add(cfg.level5_role_id, 'Reached Level 5').catch(() => {});
+    }
+  }
+
   if (!leveledUp) return;
 
   // Send configured announcement (once even if crossing multiple milestones)
@@ -351,9 +359,37 @@ function buildLevelLeaderboardComponents(guild, cfg = null) {
   });
 }
 
+async function grantLevel5RoleIfEligible(guild, member, cfg = null) {
+  cfg = cfg || DB.getConfig(guild.id);
+  const roleId = cfg?.level5_role_id;
+  if (!roleId || !member || member.user?.bot) return false;
+  if (member.roles.cache.has(roleId)) return false;
+  const snap = getMemberLevelSnapshot(guild.id, member.id);
+  if (snap.level < 5) return false;
+  return member.roles.add(roleId, 'Reached Level 5').then(() => true).catch(() => false);
+}
+
+async function backfillLevel5Role(guild) {
+  const cfg = DB.getConfig(guild.id);
+  const roleId = cfg?.level5_role_id;
+  if (!roleId) return 0;
+  await guild.members.fetch().catch(() => {});
+  let granted = 0;
+  for (const member of guild.members.cache.values()) {
+    if (member.user?.bot || member.roles.cache.has(roleId)) continue;
+    const snap = getMemberLevelSnapshot(guild.id, member.id);
+    if (snap.level >= 5) {
+      const ok = await member.roles.add(roleId, 'Reached Level 5').then(() => true).catch(() => false);
+      if (ok) granted++;
+    }
+  }
+  return granted;
+}
+
 async function handleLevelCardReply(target, targetUser, member = null) {
   const guild = target.guild;
   const resolvedMember = member || await guild.members.fetch(targetUser.id).catch(() => null);
+  await grantLevel5RoleIfEligible(guild, resolvedMember);
   const panel = buildLevelCardComponents(guild, targetUser, resolvedMember, DB.getConfig(guild.id));
   return replyV2(target, panel, { allowedMentions: { parse: [] }, guildId: guild.id });
 }
@@ -377,6 +413,8 @@ module.exports = {
   getMemberLevelSnapshot,
   getLevelLeaderboard,
   processLevelMessage,
+  grantLevel5RoleIfEligible,
+  backfillLevel5Role,
   buildLevelCardComponents,
   buildLevelLeaderboardComponents,
   handleLevelCardReply,

@@ -117,7 +117,7 @@ function buildDiceComponents(game) {
   } else if (isLobby) {
     subtitle = 'Waiting for Staff to Start';
     statusLine = `${st}   **Status** ⋮ Waiting for players — staff can press **Start Game** below!`;
-    footer = 'Roll the Dice • 5s cooldown per roll once started';
+    footer = 'Roll the Dice • 5 second cooldown between each roll';
     rows = [
       new ActionRowBuilder().addComponents(
         new ButtonBuilder()
@@ -133,7 +133,7 @@ function buildDiceComponents(game) {
   } else {
     subtitle = 'Tap below every 5s to hit the winning number';
     statusLine = `${st}   **Timer** ⋮ \`${clockStr}\` *(started <t:${startUnix}:R>)*`;
-    footer = '5s cooldown per player • Rolling 1 off alerts the chat';
+    footer = '5 second cooldown between each roll';
     const rollBtn = new ButtonBuilder()
       .setCustomId(`mg:dice:roll:${game.channelId}:${game.id}`)
       .setLabel('Roll the Dice')

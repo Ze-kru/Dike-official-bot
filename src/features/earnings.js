@@ -173,9 +173,37 @@ async function sendEarningsCard(target, targetUser) {
   return replyV2(target, panel, { allowedMentions: { parse: [] } });
 }
 
+function buildServerSpendingPanel(guild) {
+  const cfg = DB.getConfig(guild.id);
+  const summary = DB.getGuildEarningsSummary(guild.id);
+  const coin = getEmoji(cfg, 'cowoncy');
+  const k1 = getEmoji(cfg, 'kanna1');
+  const k2 = getEmoji(cfg, 'kanna2');
+  const k3 = getEmoji(cfg, 'kanna3');
+
+  const body =
+    `\u2003\u2003${coin}   **${fmt(summary.totalPaid)}**\n` +
+    `\u2003\u2003${k1}${k2}${k3}\n\n` +
+    `-# ${fmt(summary.count)} total payouts across ${fmt(summary.playerCount)} players`;
+
+  return v2Panel({
+    title: spacedTitle(cfg, 'BEHOLD', 'crown'),
+    subtitle: spacedSubtitle(cfg, `${guild.name} · Total Server Spending`),
+    body,
+    accentColor: getEmbedColor(cfg),
+  });
+}
+
+async function sendServerSpendingCard(target) {
+  const guild = target.guild;
+  return replyV2(target, buildServerSpendingPanel(guild), { allowedMentions: { parse: [] }, guildId: guild.id });
+}
+
 module.exports = {
   scanPayoutChannelsHistory,
   buildEarningsBody,
   buildEarningsPanel,
   sendEarningsCard,
+  buildServerSpendingPanel,
+  sendServerSpendingCard,
 };

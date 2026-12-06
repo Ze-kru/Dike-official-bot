@@ -27,7 +27,7 @@ const {
 const { sendPcStatus } = require('../features/prayCurse');
 const { sendMailBox } = require('../features/mail');
 const { sendDonationMeCard, sendDonationLeaderboardCard } = require('../features/donations');
-const { sendEarningsCard, scanPayoutChannelsHistory } = require('../features/earnings');
+const { sendEarningsCard, sendServerSpendingCard, scanPayoutChannelsHistory } = require('../features/earnings');
 const { handlePrivatePrefixCommand } = require('../features/privateRewards');
 const { handleModPrefixCommand } = require('../features/moderation');
 const {
@@ -351,6 +351,13 @@ async function handlePrefixCommand(client, message, cfg) {
     return statusMsg
       ? statusMsg.edit(v2Payload(panel, { allowedMentions: { parse: [] } })).catch(() => {})
       : sendV2(message.channel, panel, { allowedMentions: { parse: [] } });
+  }
+
+  if (command === 'spending' || command === 'spent') {
+    if (!hasCommandAccess(message.member, cfg, 'spending')) {
+      return sendV2(message.channel, v2Notice('❌ Only staff, admins, or authorized roles can view server spending.'));
+    }
+    return sendServerSpendingCard(message);
   }
 
   if (command === 'vouch') {

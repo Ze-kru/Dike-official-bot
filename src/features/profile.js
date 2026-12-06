@@ -11,7 +11,7 @@ const {
   v2Container, v2Text, v2Separator, v2Section, v2Thumbnail, v2Notice, v2Payload, replyV2,
 } = require('../v2');
 const { getDonationTiers } = require('./donations');
-const { getMemberLevelSnapshot, formatLevelProgressBar, MAX_LEVEL } = require('./leveling');
+const { getMemberLevelSnapshot, formatLevelProgressBar, grantLevel5RoleIfEligible, MAX_LEVEL } = require('./leveling');
 const { hasServerTag } = require('./vanityTag');
 const { getSelfRolesConfig, resolveButtonEmoji, resolveRoleEmojiString } = require('./selfRoles');
 
@@ -199,9 +199,13 @@ function buildProfileComponents(guild, user, member, activeTab = 'overview', dis
     : `${no} Not Equipped`;
   const earnings = DB.getUserEarnings(gid, user.id);
 
+  const levelHint = levelSnap.level < 5 && cfg?.level5_role_id
+    ? `\n-# Reach Level 5 to unlock <@&${cfg.level5_role_id}>`
+    : '';
+
   const levelLine = levelSnap.isMax
     ? `${cr}   **Level** ⋮ **${levelSnap.level} / ${MAX_LEVEL}** · **MAX**\n› ${progressBar}`
-    : `${cr}   **Level** ⋮ **${levelSnap.level} / ${MAX_LEVEL}**${levelSnap.rank ? ` *(Rank #${levelSnap.rank})*` : ''}\n› ${progressBar} *(${fmt(levelSnap.remaining)} to Lv.${levelSnap.level + 1})*`;
+    : `${cr}   **Level** ⋮ **${levelSnap.level} / ${MAX_LEVEL}**${levelSnap.rank ? ` *(Rank #${levelSnap.rank})*` : ''}\n› ${progressBar} *(${fmt(levelSnap.remaining)} to Lv.${levelSnap.level + 1})*${levelHint}`;
 
   const body =
     `${levelLine}\n\n` +
@@ -232,6 +236,7 @@ function buildProfileComponents(guild, user, member, activeTab = 'overview', dis
 async function sendProfileCard(target, user, member = null) {
   const guild = target.guild;
   const resolvedMember = member || await guild.members.fetch(user.id).catch(() => null);
+  await grantLevel5RoleIfEligible(guild, resolvedMember);
   const components = buildProfileComponents(guild, user, resolvedMember, 'overview', false);
   return replyV2(target, components, { allowedMentions: { parse: [] }, guildId: guild.id });
 }

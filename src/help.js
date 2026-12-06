@@ -110,6 +110,7 @@ const ADMIN_CATEGORIES = [
       { name: '/roles exclusive-add · /roles exclusive-remove', desc: 'Add or remove single-select exclusive roles (picking one swaps out the previous).' },
       { name: '/roles exclusive-req', desc: 'Add, remove, or clear roles required to pick from the exclusive section.' },
       { name: '/roles banner · /roles color', desc: 'Change the Self-Roles banner image or accent color.' },
+      { name: '/reaction-role add · remove · list · clear', desc: 'Bind one or multiple emoji reactions on any message to roles (defaults to Dike vouched emoji).' },
     ],
   },
   {
@@ -124,6 +125,7 @@ const ADMIN_CATEGORIES = [
       { name: `${PREFIX}paid @player @staff <amount>`, desc: 'Manually log a payment if auto-detection missed it.' },
       { name: `${PREFIX}vouched <message_id> @player [pending_id]`, desc: 'Manually clear a pending vouch on a specific vouch message.' },
       { name: '/vouch-clear', desc: 'Delete a pending vouch entry by ID and cancel its deadline timer.' },
+      { name: `/spending  (or ${PREFIX}spending)`, desc: 'View total server payout cowoncy spending across all tracked payouts (Staff+).' },
       { name: '/earnings-scan', desc: 'Scan all configured payout channels (one by one) to build player earnings totals (Admin+).' },
     ],
   },
