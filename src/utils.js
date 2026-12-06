@@ -176,6 +176,7 @@ const GRANTABLE_COMMANDS = Object.freeze({
   w:               { label: '-w / -winner', desc: 'Announce giveaway winners & ticket claim notice' },
   minigame:        { label: '/minigame', desc: 'Host Roll the Dice & Guess the Number minigames' },
   spending:        { label: '/spending · -spending', desc: 'View total server payout spending' },
+  whois:           { label: '/whois', desc: 'Inspect member info, roles & earnings' },
   'announce-test': { label: '/announce-test', desc: 'Preview Monday hunt payout announcement' },
   ahelp:           { label: '/ahelp · -ahelp', desc: 'View staff/admin command menu' },
 });

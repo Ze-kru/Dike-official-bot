@@ -6,6 +6,8 @@ const { updateDonationLeaderboard } = require('./donations');
 const { postBumpLeaderboard } = require('./bump');
 const { refreshLotteryBoard } = require('./lottery');
 const { postOrRefreshServerStats } = require('./serverStats');
+const { refreshBoosterPerksMessage } = require('./boosts');
+const { postOrRefreshStaticPanel } = require('./serverPanels');
 
 /**
  * Quietly edits every tracked live board in place to match the guild's
@@ -56,6 +58,28 @@ async function refreshAllLiveBoards(client, guild) {
     }
   } catch (err) {
     console.error('[StyleRefresh] Server Stats:', err.message);
+  }
+
+  try {
+    if (await refreshBoosterPerksMessage(guild)) {
+      results.push('Booster Perks');
+    }
+  } catch (err) {
+    console.error('[StyleRefresh] Booster Perks:', err.message);
+  }
+
+  try {
+    const rm = await postOrRefreshStaticPanel(guild, 'roadmap');
+    if (rm?.action === 'updated') results.push('Roadmap');
+  } catch (err) {
+    console.error('[StyleRefresh] Roadmap:', err.message);
+  }
+
+  try {
+    const ri = await postOrRefreshStaticPanel(guild, 'roleinfo');
+    if (ri?.action === 'updated') results.push('Role Info');
+  } catch (err) {
+    console.error('[StyleRefresh] Role Info:', err.message);
   }
 
   return results;

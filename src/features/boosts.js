@@ -6,7 +6,7 @@ const {
   getEmoji, getEmbedColor, spacedTitle, spacedSubtitle, loopDivider,
 } = require('../utils');
 const {
-  v2Container, v2Text, v2Separator, v2Panel, sendV2,
+  v2Container, v2Text, v2Separator, v2Panel, v2Payload, sendV2,
 } = require('../v2');
 const {
   MONTH, formatPrivateDuration, grantTwoBoostPerks, revokeBoostPerks,
@@ -77,6 +77,19 @@ async function postBoosterPerksMessage(guild, channel) {
   if (!sent) throw new Error('Could not send the Boost Benefits message in that channel (check bot permissions).');
   DB.setConfigField(guild.id, 'boost_perks_message_id', sent.id);
   return sent;
+}
+
+async function refreshBoosterPerksMessage(guild) {
+  const cfg = DB.getConfig(guild.id);
+  if (!cfg?.boost_perks_channel_id || !cfg?.boost_perks_message_id) return false;
+  const ch = guild.channels.cache.get(cfg.boost_perks_channel_id)
+    || await guild.channels.fetch(cfg.boost_perks_channel_id).catch(() => null);
+  if (!ch?.isTextBased?.()) return false;
+  const msg = await ch.messages.fetch(cfg.boost_perks_message_id).catch(() => null);
+  if (!msg) return false;
+  const payload = buildBoosterPerksComponents(guild, cfg);
+  await msg.edit(v2Payload(payload, { allowedMentions: { parse: [] }, guildId: guild.id })).catch(() => null);
+  return true;
 }
 
 function buildBoosterCongratsComponents(guild, userId, {
@@ -353,6 +366,7 @@ module.exports = {
   BOOST_MESSAGE_TYPES,
   buildBoosterPerksComponents,
   postBoosterPerksMessage,
+  refreshBoosterPerksMessage,
   buildBoosterCongratsComponents,
   handleBoostSystemMessage,
   handleMemberBoostUpdate,

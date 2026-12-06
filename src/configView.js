@@ -209,6 +209,8 @@ function buildConfigPage(guildId, tab = 'vouch_bump', disabled = false) {
       `${st}   **Exclusive Roles (${sr.exclusives?.length || 0})** ⋮ ${sr.exclusives?.length ? sr.exclusives.map(e => `<@&${e.roleId}>`).join(' ') : ''}\n` +
       `${st}   **Exclusive Allowed Roles** ⋮ ${sr.requiredRoleIds?.length ? sr.requiredRoleIds.map(id => `<@&${id}>`).join(' ') : ''}\n` +
       `${st}   **Reaction Role Messages** ⋮ \`${rrCount}\`\n` +
+      `${st}   **Roadmap Panel** ⋮ ${chLabel(cfg?.panel_roadmap_channel_id)}\n` +
+      `${st}   **Role Info Panel** ⋮ ${chLabel(cfg?.panel_roleinfo_channel_id)}\n` +
       `${st}   **Active Stickies (${stickyChannels.length})** ⋮ ${stickyChannels.length ? stickyChannels.map(id => `<#${id}>`).join(' ') : ''}\n` +
       `${st}   **Saved Templates (${templateKeys.length})** ⋮ ${templateKeys.length ? templateKeys.slice(0, 15).map(k => `\`${k}\``).join(' · ') + (templateKeys.length > 15 ? ` *+${templateKeys.length - 15}*` : '') : ''}\n` +
       `${st}   **Role Command Grants (${accessEntries.length})** ⋮ ${accessEntries.length ? accessEntries.map(([k, r]) => `\`${k}\` (${r.length})`).join(' · ') : ''}\n\n` +

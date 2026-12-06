@@ -82,8 +82,11 @@ const {
   buildMessageScanProgressPanel, handleMessageScanButton, scanGuildMessageHistory,
 } = require('../features/messages');
 const {
-  buildBoosterCongratsComponents, postBoosterPerksMessage, grantManualTwoBoost, revokeManualBoost,
+  buildBoosterCongratsComponents, postBoosterPerksMessage, refreshBoosterPerksMessage, grantManualTwoBoost, revokeManualBoost,
 } = require('../features/boosts');
+const {
+  postOrRefreshStaticPanel,
+} = require('../features/serverPanels');
 const {
   MONTH: PRV_MONTH, extendBoostGraceOrTime,
 } = require('../features/privateRewards');
@@ -761,7 +764,7 @@ function buildSlashCommands() {
 
   const whois = new SlashCommandBuilder()
     .setName('whois')
-    .setDescription('Inspect member info, account/join age, roles, donations & staff check')
+    .setDescription('Inspect member info, account/join age, roles, donations & staff check (Staff+)')
     .addUserOption(o => o.setName('user').setDescription('User to inspect (defaults to you)'));
 
   const bossLock = new SlashCommandBuilder()
@@ -1065,8 +1068,49 @@ function buildSlashCommands() {
       )
     );
 
+  const panelCmd = new SlashCommandBuilder()
+    .setName('panel')
+    .setDescription('Post & refresh organized Dike server info and utility panels (Admin+)')
+    .addSubcommand(s => s
+      .setName('roadmap')
+      .setDescription('Post the redesigned OwO Town Roadmap panel in a channel')
+      .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
+    )
+    .addSubcommand(s => s
+      .setName('role-info')
+      .setDescription('Post the redesigned Server Roles Info panel in a channel')
+      .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
+    )
+    .addSubcommand(s => s
+      .setName('booster-perks')
+      .setDescription('Post the Boost Benefits panel & link it to booster congrats')
+      .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
+    )
+    .addSubcommand(s => s
+      .setName('self-roles')
+      .setDescription('Post the Self-Roles panel in a channel')
+      .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
+    )
+    .addSubcommand(s => s
+      .setName('server-stats')
+      .setDescription('Post the live auto-updating Server Stats panel in a channel')
+      .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
+    )
+    .addSubcommand(s => s
+      .setName('refresh')
+      .setDescription('Refresh posted server panels in-place without pinging anyone')
+      .addStringOption(o => o.setName('target').setDescription('Which panel to refresh (defaults to all posted)').addChoices(
+        { name: 'All Posted Panels', value: 'all' },
+        { name: 'Roadmap', value: 'roadmap' },
+        { name: 'Role Info', value: 'role-info' },
+        { name: 'Booster Perks', value: 'booster-perks' },
+        { name: 'Self-Roles', value: 'self-roles' },
+        { name: 'Server Stats', value: 'server-stats' },
+      ))
+    );
+
   return [
-    help, ahelp, mail, profileCmd, levelCmd, accessCmd, minigameCmd, spendingCmd, reactionRoleCmd, donatelb, earnings, earningsScan, messageScan, dailyCheck, weeklyCheck, boostCmd, serverStats, say, whois, bossLock, template, setup, ignore, roles, donate, prv, pcEvent, pcAdd, pcWipe,
+    help, ahelp, mail, profileCmd, levelCmd, accessCmd, minigameCmd, spendingCmd, reactionRoleCmd, panelCmd, donatelb, earnings, earningsScan, messageScan, dailyCheck, weeklyCheck, boostCmd, serverStats, say, whois, bossLock, template, setup, ignore, roles, donate, prv, pcEvent, pcAdd, pcWipe,
     vouchClear, weeklyPaid, announceTest, ghost, vc,
     ...buildModSlashCommands(),
   ].map(c => c.toJSON());
@@ -2145,6 +2189,92 @@ async function handleSlashInteraction(client, interaction) {
     return handleReactionRoleSlash(interaction);
   }
 
+  if (cmd === 'panel') {
+    if (!isOwnerOrAdmin(interaction.member)) {
+      return replyV2(interaction, v2Notice('❌ Only admins or the server owner can post or refresh server panels.'), { ephemeral: true });
+    }
+    const sub = interaction.options.getSubcommand(true);
+    await interaction.deferReply({ ephemeral: true });
+
+    if (sub === 'roadmap' || sub === 'role-info') {
+      const ch = interaction.options.getChannel('channel') || interaction.channel;
+      if (!ch?.isTextBased?.()) {
+        return replyV2(interaction, v2Notice('❌ Select a valid text channel.'), { ephemeral: true });
+      }
+      const res = await postOrRefreshStaticPanel(interaction.guild, sub === 'roadmap' ? 'roadmap' : 'roleinfo', ch);
+      if (res.action !== 'posted') {
+        return replyV2(interaction, v2Notice('❌ Failed to post panel in that channel (check bot permissions).'), { ephemeral: true });
+      }
+      return replyV2(interaction, v2Notice(`✅ Posted **${sub === 'roadmap' ? 'OwO Town Roadmap' : 'Server Roles Info'}** panel in <#${ch.id}>.`), { ephemeral: true });
+    }
+
+    if (sub === 'booster-perks') {
+      const ch = interaction.options.getChannel('channel') || interaction.channel;
+      if (!ch?.isTextBased?.()) {
+        return replyV2(interaction, v2Notice('❌ Select a valid text channel.'), { ephemeral: true });
+      }
+      try {
+        await postBoosterPerksMessage(interaction.guild, ch);
+        return replyV2(interaction, v2Notice(`✅ Posted **Boost Benefits** panel in <#${ch.id}> and linked it in booster cards.`), { ephemeral: true });
+      } catch (err) {
+        return replyV2(interaction, v2Notice(`❌ ${err.message}`), { ephemeral: true });
+      }
+    }
+
+    if (sub === 'self-roles') {
+      const ch = interaction.options.getChannel('channel') || interaction.channel;
+      if (!ch?.isTextBased?.()) {
+        return replyV2(interaction, v2Notice('❌ Select a valid text channel.'), { ephemeral: true });
+      }
+      const res = await postOrRefreshSelfRoles(interaction.guild, ch);
+      return replyV2(interaction, v2Notice(`✅ Posted **Self-Roles** panel in <#${res.channelId}>.`), { ephemeral: true });
+    }
+
+    if (sub === 'server-stats') {
+      const ch = interaction.options.getChannel('channel') || interaction.channel;
+      if (!ch?.isTextBased?.()) {
+        return replyV2(interaction, v2Notice('❌ Select a valid text channel.'), { ephemeral: true });
+      }
+      const msg = await postOrRefreshServerStats(interaction.guild, ch.id);
+      if (!msg) {
+        return replyV2(interaction, v2Notice('❌ Failed to post Server Stats panel (check bot permissions).'), { ephemeral: true });
+      }
+      return replyV2(interaction, v2Notice(`✅ Posted live **Server Stats** panel in <#${ch.id}>.`), { ephemeral: true });
+    }
+
+    if (sub === 'refresh') {
+      const target = interaction.options.getString('target') || 'all';
+      const refreshed = [];
+      if (target === 'all' || target === 'roadmap') {
+        const r = await postOrRefreshStaticPanel(interaction.guild, 'roadmap');
+        if (r.action === 'updated') refreshed.push('Roadmap');
+      }
+      if (target === 'all' || target === 'role-info') {
+        const r = await postOrRefreshStaticPanel(interaction.guild, 'roleinfo');
+        if (r.action === 'updated') refreshed.push('Role Info');
+      }
+      if (target === 'all' || target === 'booster-perks') {
+        if (await refreshBoosterPerksMessage(interaction.guild)) refreshed.push('Booster Perks');
+      }
+      if (target === 'all' || target === 'self-roles') {
+        const r = await postOrRefreshSelfRoles(interaction.guild);
+        if (r.action === 'updated') refreshed.push('Self-Roles');
+      }
+      if (target === 'all' || target === 'server-stats') {
+        const cfgNow = DB.getConfig(gid);
+        if (cfgNow?.server_stats_channel_id && cfgNow?.server_stats_message_id) {
+          const m = await postOrRefreshServerStats(interaction.guild, cfgNow.server_stats_channel_id);
+          if (m) refreshed.push('Server Stats');
+        }
+      }
+      return replyV2(interaction, v2Notice(
+        refreshed.length
+          ? `✅ Refreshed **${refreshed.join(', ')}** in place with zero pings.`
+          : 'ℹ️ No posted matching panels found to refresh yet.'
+      ), { ephemeral: true });
+    }
+  }
+
   if (cmd === 'level') {
     const sub = interaction.options.getSubcommand(true);
     if (sub === 'view') {
@@ -2621,6 +2751,9 @@ async function handleSlashInteraction(client, interaction) {
   }
 
   if (cmd === 'whois') {
+    if (!hasCommandAccess(interaction.member, cfg, 'whois')) {
+      return replyV2(interaction, v2Notice('❌ Only staff, admins, or authorized roles can use `/whois`.'), { ephemeral: true });
+    }
     const targetUser = interaction.options.getUser('user') || interaction.user;
     return sendWhoisCard(interaction, targetUser);
   }
