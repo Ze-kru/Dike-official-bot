@@ -19,7 +19,7 @@ const {
 const { sendInteractiveBumpLeaderboard } = require('../features/bump');
 const {
   sendStatsCard, sendOwoLeaderboard, buildOwoHelpComponents,
-  runDailyOwoCheck, buildDailyCheckPanel, runWeeklyOwoCheck, buildWeeklyCheckPanel,
+  runDailyOwoCheck, buildDailyCheckPanel, runWeeklyOwoCheck, buildWeeklyCheckPanel, markWeeklyRewardPaid,
 } = require('../features/owo');
 const {
   scanGuildMessageHistory, buildMessageScanProgressPanel, requestStopMessageScan,
@@ -41,6 +41,7 @@ const {
 } = require('../features/lottery');
 const { handleStickyCommand } = require('../features/sticky');
 const { handleDividerCommand } = require('../features/utility');
+const { handleWinnerCommand } = require('../features/winner');
 const {
   syncGuildLevelsFromMessageStats, handleLevelCardReply, handleLevelLeaderboardReply,
 } = require('../features/leveling');
@@ -276,6 +277,35 @@ async function handlePrefixCommand(client, message, cfg) {
     return statusMsg
       ? statusMsg.edit(v2Payload(panel, { allowedMentions: { parse: [] } })).catch(() => {})
       : sendV2(message.channel, panel, { allowedMentions: { parse: [] } });
+  }
+
+  if (command === 'weeklypaid' || (command === 'weekly' && (args[0] || '').toLowerCase() === 'paid')) {
+    if (!hasCommandAccess(message.member, cfg, 'weekly-paid')) {
+      return sendV2(message.channel, v2Notice('❌ Only staff, admins, or authorized roles can mark weekly payouts as paid.'));
+    }
+    const restArgs = command === 'weekly' ? args.slice(1) : args;
+    let player = message.mentions.users.first() || null;
+    if (!player) {
+      const idTok = restArgs.find(a => /^<@!?\d{17,20}>$/.test(a) || /^\d{17,20}$/.test(a));
+      const uid = idTok?.match(/\d{17,20}/)?.[0];
+      if (uid) player = await client.users.fetch(uid).catch(() => null);
+    }
+    const nonMentionArgs = restArgs.filter(a => !/^<@!?\d{17,20}>$/.test(a) && !/^\d{17,20}$/.test(a));
+    const amountTok = nonMentionArgs.find(a => parseAmount(a) > 0);
+    const amount = amountTok ? parseAmount(amountTok) : null;
+    if (!player || !amount || amount <= 0) {
+      return sendV2(message.channel, v2Notice(`❌ Usage: \`${PREFIX}weekly paid @player <amount>\` (e.g. \`${PREFIX}weekly paid @User 500k\`)`));
+    }
+    await tryDelete(message);
+    await markWeeklyRewardPaid(message.guild, message.author, message.channel, player, amount);
+    return sendV2(message.channel, v2Notice(`✅ Marked <@${player.id}> as paid (**${fmt(amount)}**).`), { allowedMentions: { parse: [] } });
+  }
+
+  if (command === 'w' || command === 'winner') {
+    if (!hasCommandAccess(message.member, cfg, 'w')) {
+      return sendV2(message.channel, v2Notice('❌ Only staff, admins, or authorized roles can announce giveaway winners.'));
+    }
+    return handleWinnerCommand(message, args);
   }
 
   if (command === 'messagescan' || command === 'msgscan' || (command === 'message' && (args[0] || '').toLowerCase() === 'scan')) {

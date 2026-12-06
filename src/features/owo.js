@@ -4,7 +4,7 @@ const { ComponentType } = require('discord.js');
 const DB = require('../../db');
 const { COLOR_WEEKLY, COLOR_MUTED, COLOR_SUCCESS } = require('../constants');
 const {
-  nf, fmtDuration, longSetTimeout, getEmoji, getStyleEmoji, isSoftStyle, getBanner, getEmbedColor,
+  fmt, nf, fmtDuration, longSetTimeout, getEmoji, getStyleEmoji, isSoftStyle, getBanner, getEmbedColor,
   spacedTitle, spacedSubtitle, loopDivider, stripMarkdownEmphasis, reactWithCustomEmoji,
   getPTDateParts, dayKey, todayKey, weekKey, listDayKeys, getStatRangeKeys,
   getCurrentPTMonday, getNextOwoResetAt, isMondayInPT,
@@ -15,6 +15,7 @@ const {
 } = require('../v2');
 const { runHuntPayoutAnnouncements } = require('./huntAnnounce');
 const { postOrRefreshServerStats } = require('./serverStats');
+const { buildVouchPromptCard } = require('./vouch');
 
 const OWO_COOLDOWN_MS         = 10_000;
 const HUNT_STAT_COOLDOWN_MS   = 15_000;
@@ -552,7 +553,7 @@ async function sendOwoLeaderboard(message, mode = 'today', customKeys = null) {
       }
       page = Math.floor(idx / 8);
       highlightedUserId = i.user.id;
-      await i.update(v2Payload(buildLeaderboardComponents(message.guild.id, mode, rows, page, false, customKeys, highlightedUserId))).catch(() => {});
+      await i.update(v2Payload(buildLeaderboardComponents(message.guild.id, mode, rows, page, false, customKeys, highlightedUserId), { allowedMentions: { parse: [] } })).catch(() => {});
       return i.followUp({
         content: `You're **#${idx + 1}** of ${rows.length} — \`${nf(rows[idx].owo)}\` owo · \`${nf(rows[idx].hunt)}\` hunt · \`${nf(rows[idx].battle)}\` battle`,
         ephemeral: true,
@@ -565,11 +566,11 @@ async function sendOwoLeaderboard(message, mode = 'today', customKeys = null) {
     else if (i.customId === 'lb_prev') page = Math.max(0, page - 1);
     else if (i.customId === 'lb_next') page = Math.min(totalPages - 1, page + 1);
     else if (i.customId === 'lb_last') page = totalPages - 1;
-    await i.update(v2Payload(buildLeaderboardComponents(message.guild.id, mode, rows, page, false, customKeys, highlightedUserId))).catch(() => {});
+    await i.update(v2Payload(buildLeaderboardComponents(message.guild.id, mode, rows, page, false, customKeys, highlightedUserId), { allowedMentions: { parse: [] } })).catch(() => {});
   });
 
   collector.on('end', () => {
-    sent.edit(v2Payload(buildLeaderboardComponents(message.guild.id, mode, rows, page, true, customKeys, highlightedUserId))).catch(() => {});
+    sent.edit(v2Payload(buildLeaderboardComponents(message.guild.id, mode, rows, page, true, customKeys, highlightedUserId), { allowedMentions: { parse: [] } })).catch(() => {});
   });
 }
 
@@ -774,53 +775,51 @@ async function runWeeklyOwoCheck(client, guild) {
     }
   }
 
-  // Pass 2: Reward players who reached 500+ OwOs in the week and missed their role
+  // Pass 2: During Mon–Wed post-reset window ONLY, catch up missed qualifiers from LAST completed week.
+  // Never award the Weekly 500+ role for the current in-progress week before Monday reset!
   const durationMs = DB.getOwoWeeklyDuration(guild.id);
   const awarded = [];
   const awardedIds = new Set();
 
-  const tryAward = async (userId, count, wKey, periodLabel) => {
-    if (count < 500 || awardedIds.has(userId)) return;
-    if (DB.isOwoWeeklyHandled(guild.id, userId, wKey)) return;
-    const member = guild.members.cache.get(userId) || await guild.members.fetch(userId).catch(() => null);
-    if (!member || member.user?.bot) return;
-    if (member.roles.cache.has(role.id)) return;
-
-    const ok = await member.roles.add(role, `Weekly OwO check (${count} OwOs — ${periodLabel})`).then(() => true).catch(() => false);
-    if (!ok) return;
-
-    if (!DB.getOwoWeeklyPendingForPlayer(guild.id, userId)) {
-      const deadline = now + durationMs;
-      const id = DB.addOwoWeeklyPending({
-        guildId: guild.id,
-        userId,
-        userName: member.user.username,
-        deadline,
-      });
-      scheduleOwoWeeklyExpiry(client, {
-        id,
-        guild_id: guild.id,
-        user_id: userId,
-        user_name: member.user.username,
-        deadline,
-      });
-    }
-    awardedIds.add(userId);
-    awarded.push({ userId, count, period: periodLabel });
-  };
-
-  // Current week 500+ qualifiers
-  for (const [userId, count] of thisWeekCounts.entries()) {
-    await tryAward(userId, count, curWeek, 'This Week');
-  }
-  // During Mon–Wed ticket window, also catch up missed qualifiers from last week
   if (!isAfterWednesday) {
     for (const [userId, count] of prevWeekCounts.entries()) {
-      await tryAward(userId, count, prevWeek, 'Last Week');
+      if (count < 500 || awardedIds.has(userId)) continue;
+      if (DB.isOwoWeeklyHandled(guild.id, userId, prevWeek)) continue;
+      const member = guild.members.cache.get(userId) || await guild.members.fetch(userId).catch(() => null);
+      if (!member || member.user?.bot) continue;
+      if (member.roles.cache.has(role.id)) continue;
+
+      const ok = await member.roles.add(role, `Weekly OwO check (${count} OwOs — Last Week catch-up)`).then(() => true).catch(() => false);
+      if (!ok) continue;
+
+      if (!DB.getOwoWeeklyPendingForPlayer(guild.id, userId)) {
+        const deadline = now + durationMs;
+        const id = DB.addOwoWeeklyPending({
+          guildId: guild.id,
+          userId,
+          userName: member.user.username,
+          deadline,
+        });
+        scheduleOwoWeeklyExpiry(client, {
+          id,
+          guild_id: guild.id,
+          user_id: userId,
+          user_name: member.user.username,
+          deadline,
+        });
+      }
+      awardedIds.add(userId);
+      awarded.push({ userId, count, period: 'Last Week' });
     }
   }
 
   awarded.sort((a, b) => b.count - a.count);
+
+  // Preview only: show players who have reached 500+ OwOs so far this week (awarded on Monday reset)
+  const upcoming = [...thisWeekCounts.entries()]
+    .filter(([, count]) => count >= 500)
+    .map(([userId, count]) => ({ userId, count }))
+    .sort((a, b) => b.count - a.count);
 
   const dayNames = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
   return {
@@ -829,6 +828,7 @@ async function runWeeklyOwoCheck(client, guild) {
     ptDayName: dayNames[mon.daysSinceMon] || 'Today',
     isAfterWednesday,
     awarded,
+    upcoming,
     removed,
   };
 }
@@ -836,13 +836,21 @@ async function runWeeklyOwoCheck(client, guild) {
 function buildWeeklyCheckPanel(guildId, res) {
   const cfg = DB.getConfig(guildId);
   const windowLabel = res.isAfterWednesday
-    ? `${res.ptDayName} (PT) · After Wednesday — post-Wed cross-check active`
-    : `${res.ptDayName} (PT) · Mon–Wed weekly claim window`;
+    ? `${res.ptDayName} (PT) · Pre-reset preview & post-Wed cleanup`
+    : `${res.ptDayName} (PT) · Mon–Wed catch-up window & this week preview`;
 
-  const awardedText = res.awarded.length
-    ? res.awarded.slice(0, 25).map(a => `• <@${a.userId}> (**${nf(a.count)}** OwOs · ${a.period}) → <@&${res.roleId}>`).join('\n')
-      + (res.awarded.length > 25 ? `\n*...+${res.awarded.length - 25} more players*` : '')
-    : '*No missing Weekly 500+ role awards found.*';
+  const upcomingList = Array.isArray(res.upcoming) ? res.upcoming : [];
+  const upcomingText = upcomingList.length
+    ? upcomingList.slice(0, 25).map(u => `• <@${u.userId}> — **${nf(u.count)}** OwOs`).join('\n')
+      + (upcomingList.length > 25 ? `\n*...+${upcomingList.length - 25} more players*` : '')
+    : '*No players have reached 500+ OwOs yet this week.*';
+
+  const awardedText = res.isAfterWednesday
+    ? '*Mon–Wed missed-award window closed — upcoming qualifiers get the role at Monday reset.*'
+    : (res.awarded.length
+        ? res.awarded.slice(0, 25).map(a => `• <@${a.userId}> (**${nf(a.count)}** OwOs · ${a.period}) → <@&${res.roleId}>`).join('\n')
+          + (res.awarded.length > 25 ? `\n*...+${res.awarded.length - 25} more players*` : '')
+        : '*No missed Weekly 500+ role awards found from last week.*');
 
   const removedText = res.isAfterWednesday
     ? (res.removed.length
@@ -858,11 +866,64 @@ function buildWeeklyCheckPanel(guildId, res) {
     subtitle: spacedSubtitle(cfg, windowLabel),
     body:
       `**Weekly Role** ⋮ <@&${res.roleId}>\n\n` +
-      `**Awarded (${res.awarded.length})**\n${awardedText}\n\n` +
+      `**Upcoming Monday Reset Qualifiers (${upcomingList.length})** *(Preview only)*\n${upcomingText}\n\n` +
+      `**Missed Post-Reset Awards (${res.awarded.length})**\n${awardedText}\n\n` +
       `**Removed / Non-Lifted Check (${res.removed.length})**\n${removedText}`,
-    footer: 'Awards 500+ weekly qualifiers and cleans up non-lifted roles after Wednesday',
+    footer: 'Roles award on Monday reset · Mon–Wed catches missed awards · Preview only before reset',
     accentColor: COLOR_WEEKLY,
   });
+}
+
+async function markWeeklyRewardPaid(guild, actorUser, channel, playerUser, amount) {
+  const gid = guild.id;
+  const cfg = DB.getConfig(gid);
+
+  await sendV2(channel, buildVouchPromptCard(playerUser.id, cfg?.vouch_channel_id, cfg), {
+    allowedMentions: { users: [playerUser.id] },
+  });
+
+  let roleRemoved = false;
+  const pending = DB.getOwoWeeklyPendingForPlayer(gid, playerUser.id);
+  if (pending) {
+    DB.markOwoWeeklyHandled(gid, playerUser.id, weekKey(pending.granted_at || Date.now()), 'paid');
+    cancelOwoWeeklyExpiry(pending.id);
+    DB.deleteOwoWeeklyPending(pending.id);
+  }
+  const nowMon = getCurrentPTMonday();
+  DB.markOwoWeeklyHandled(gid, playerUser.id, weekKey(), 'paid');
+  if (nowMon.daysSinceMon <= 2) {
+    const prevMon = new Date(Date.UTC(nowMon.y, nowMon.m - 1, nowMon.d - 7));
+    const prevWk = dayKey({ y: prevMon.getUTCFullYear(), m: prevMon.getUTCMonth() + 1, d: prevMon.getUTCDate() });
+    DB.markOwoWeeklyHandled(gid, playerUser.id, prevWk, 'paid');
+  }
+  if (cfg?.owoweekly_role_id) {
+    const member = await guild.members.fetch(playerUser.id).catch(() => null);
+    const role = guild.roles.cache.get(cfg.owoweekly_role_id)
+      || await guild.roles.fetch(cfg.owoweekly_role_id).catch(() => null);
+    if (member && role && member.roles.cache.has(role.id)) {
+      await member.roles.remove(role, 'Weekly 500+ reward paid').catch(() => {});
+      roleRemoved = true;
+    }
+  }
+
+  if (cfg?.owoweekly_log_channel_id) {
+    const ch = guild.channels.cache.get(cfg.owoweekly_log_channel_id)
+      || await guild.channels.fetch(cfg.owoweekly_log_channel_id).catch(() => null);
+    if (ch) {
+      await sendV2(ch, v2Panel({
+        title: '💰 Weekly 500+ Reward Paid',
+        body:
+          `**Player:** <@${playerUser.id}>\n` +
+          `**Amount:** ${fmt(amount)}\n` +
+          `**Paid by:** <@${actorUser.id}>\n` +
+          `**Role removed:** ${roleRemoved ? 'Yes' : 'No (player didn\'t have it)'}`,
+        footer: `Logged <t:${Math.floor(Date.now() / 1000)}:f>`,
+        accentColor: COLOR_SUCCESS,
+      }), { allowedMentions: { parse: [] } });
+    }
+  }
+
+  return { roleRemoved, amount };
 }
 
 module.exports = {
@@ -887,4 +948,5 @@ module.exports = {
   buildDailyCheckPanel,
   runWeeklyOwoCheck,
   buildWeeklyCheckPanel,
+  markWeeklyRewardPaid,
 };

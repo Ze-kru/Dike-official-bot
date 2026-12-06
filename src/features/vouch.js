@@ -343,7 +343,9 @@ function buildVouchStatusComponents(guildId, userId, disabled = false) {
 async function sendVouchStatus(message) {
   const guildId = message.guild.id;
   const userId  = message.author.id;
-  const sent = await sendV2(message.channel, buildVouchStatusComponents(guildId, userId));
+  const sent = await sendV2(message.channel, buildVouchStatusComponents(guildId, userId), {
+    allowedMentions: { parse: [] },
+  });
   if (!sent) return;
 
   const collector = sent.createMessageComponentCollector({ componentType: ComponentType.Button, time: 5 * 60 * 1000 });
@@ -353,10 +355,10 @@ async function sendVouchStatus(message) {
     }
     const newState = !DB.getVouchReminder(guildId, userId);
     DB.setVouchReminder(guildId, userId, newState);
-    await i.update(v2Payload(buildVouchStatusComponents(guildId, userId))).catch(() => {});
+    await i.update(v2Payload(buildVouchStatusComponents(guildId, userId), { allowedMentions: { parse: [] } })).catch(() => {});
   });
   collector.on('end', () => {
-    sent.edit(v2Payload(buildVouchStatusComponents(guildId, userId, true))).catch(() => {});
+    sent.edit(v2Payload(buildVouchStatusComponents(guildId, userId, true), { allowedMentions: { parse: [] } })).catch(() => {});
   });
 }
 

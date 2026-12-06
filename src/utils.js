@@ -172,7 +172,8 @@ const GRANTABLE_COMMANDS = Object.freeze({
   'vouch-clear':   { label: '/vouch-clear', desc: 'Clear a pending vouch entry' },
   'daily-check':   { label: '/daily-check · -dailycheck', desc: 'Run daily OwO role check' },
   'weekly-check':  { label: '/weekly-check · -weeklycheck', desc: 'Run weekly 500+ OwO check' },
-  'weekly-paid':   { label: '/weekly-paid', desc: 'Mark weekly 500+ reward paid' },
+  'weekly-paid':   { label: '/weekly-paid · -weekly paid', desc: 'Mark weekly 500+ reward paid' },
+  w:               { label: '-w / -winner', desc: 'Announce giveaway winners & ticket claim notice' },
   'announce-test': { label: '/announce-test', desc: 'Preview Monday hunt payout announcement' },
   ahelp:           { label: '/ahelp · -ahelp', desc: 'View staff/admin command menu' },
 });

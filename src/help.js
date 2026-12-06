@@ -133,10 +133,10 @@ const ADMIN_CATEGORIES = [
     emojiKey: 'milestone',
     summary: 'Weekly payouts, announcements & lookups',
     commands: [
-      { name: '/weekly-paid', desc: 'Send a weekly 500+ vouch prompt, remove the weekly role, and log the payout.' },
+      { name: `/weekly-paid  (or ${PREFIX}weekly paid @player <amount>)`, desc: 'Send a weekly 500+ vouch prompt, remove the weekly role, and log the payout.' },
       { name: '/announce-test', desc: 'Preview next Monday\'s hunt payout announcement here (no pings).' },
       { name: `/daily-check  (or ${PREFIX}dailycheck)`, desc: 'Check today\'s OwO stats across all players and award missed Daily 50 / 100 / 500 roles.' },
-      { name: `/weekly-check  (or ${PREFIX}weeklycheck)`, desc: 'Award missed Weekly 500+ roles and lift non-lifted roles after Wednesday.' },
+      { name: `/weekly-check  (or ${PREFIX}weeklycheck)`, desc: 'Preview upcoming Monday 500+ qualifiers, catch missed Mon–Wed awards, and lift post-Wed roles.' },
       { name: `${PREFIX}s @player [w|m]`, desc: 'Inspect another player\'s stats (includes Prev Month button).' },
       { name: `${PREFIX}lb lm`, desc: 'View last month\'s OwO • Hunt • Battle leaderboard (Admin/Owner).' },
     ],
@@ -211,6 +211,7 @@ const ADMIN_CATEGORIES = [
     summary: 'Dividers, stickies, ghost pings & VC',
     commands: [
       { name: `${PREFIX}d [number]`, desc: 'Send a random or numbered divider image and delete your command.' },
+      { name: `${PREFIX}w [@users]  (or reply to bot message with ${PREFIX}w)`, desc: 'Announce giveaway winners and tell them to open a claim ticket within 12 hours (`-w claim #ch` sets ticket channel).' },
       { name: `${PREFIX}sticky [-e]  ·  ${PREFIX}sticky off`, desc: 'Reply (or pass text) to stick a plain message, or add `-e` at the end for an embed (Staff+).' },
       { name: `/say  ·  /whois  ·  /template  ·  /message-scan`, desc: 'Send messages as Dike, inspect members, manage templates, or scan server message history (Admin+).' },
       { name: `/server-stats post · color · refresh · staff-roles · disable`, desc: 'Post & customize the live auto-updating Server Stats V2 embed (Admin+).' },

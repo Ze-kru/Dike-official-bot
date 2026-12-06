@@ -24,7 +24,7 @@ const {
   clearGuildGrindSessions, setGrindLogChannel,
 } = require('../features/grinding');
 const {
-  cancelOwoWeeklyExpiry, runDailyOwoCheck, buildDailyCheckPanel, runWeeklyOwoCheck, buildWeeklyCheckPanel,
+  cancelOwoWeeklyExpiry, runDailyOwoCheck, buildDailyCheckPanel, runWeeklyOwoCheck, buildWeeklyCheckPanel, markWeeklyRewardPaid,
 } = require('../features/owo');
 const {
   sendPcCongrats, confirmPcEventInteraction,
@@ -2723,50 +2723,7 @@ async function handleSlashInteraction(client, interaction) {
       return replyV2(interaction, v2Notice('❌ Invalid amount. Examples: `250000`, `250k`, `1m`.'), { ephemeral: true });
     }
 
-    await sendV2(interaction.channel, buildVouchPromptCard(player.id, cfg?.vouch_channel_id, cfg), {
-      allowedMentions: { users: [player.id] },
-    });
-
-    let roleRemoved = false;
-    const pending = DB.getOwoWeeklyPendingForPlayer(gid, player.id);
-    if (pending) {
-      DB.markOwoWeeklyHandled(gid, player.id, weekKey(pending.granted_at || Date.now()), 'paid');
-      cancelOwoWeeklyExpiry(pending.id);
-      DB.deleteOwoWeeklyPending(pending.id);
-    }
-    const nowMon = getCurrentPTMonday();
-    DB.markOwoWeeklyHandled(gid, player.id, weekKey(), 'paid');
-    if (nowMon.daysSinceMon <= 2) {
-      const prevMon = new Date(Date.UTC(nowMon.y, nowMon.m - 1, nowMon.d - 7));
-      const prevWk = dayKey({ y: prevMon.getUTCFullYear(), m: prevMon.getUTCMonth() + 1, d: prevMon.getUTCDate() });
-      DB.markOwoWeeklyHandled(gid, player.id, prevWk, 'paid');
-    }
-    if (cfg?.owoweekly_role_id) {
-      const member = await interaction.guild.members.fetch(player.id).catch(() => null);
-      const role   = interaction.guild.roles.cache.get(cfg.owoweekly_role_id);
-      if (member && role && member.roles.cache.has(role.id)) {
-        await member.roles.remove(role, 'Weekly 500+ reward paid').catch(() => {});
-        roleRemoved = true;
-      }
-    }
-
-    if (cfg?.owoweekly_log_channel_id) {
-      const ch = interaction.guild.channels.cache.get(cfg.owoweekly_log_channel_id)
-        || await interaction.guild.channels.fetch(cfg.owoweekly_log_channel_id).catch(() => null);
-      if (ch) {
-        await sendV2(ch, v2Panel({
-          title: '💰 Weekly 500+ Reward Paid',
-          body:
-            `**Player:** <@${player.id}>\n` +
-            `**Amount:** ${fmt(amount)}\n` +
-            `**Paid by:** <@${interaction.user.id}>\n` +
-            `**Role removed:** ${roleRemoved ? 'Yes' : 'No (player didn\'t have it)'}`,
-          footer: `Logged <t:${Math.floor(Date.now() / 1000)}:f>`,
-          accentColor: COLOR_SUCCESS,
-        }), { allowedMentions: { parse: [] } });
-      }
-    }
-
+    await markWeeklyRewardPaid(interaction.guild, interaction.user, interaction.channel, player, amount);
     return replyV2(interaction, v2Notice(`✅ Marked <@${player.id}> as paid (**${fmt(amount)}**).`), { ephemeral: true });
   }
 
