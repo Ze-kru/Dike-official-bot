@@ -92,6 +92,9 @@ const {
   sendProfileCard, handleProfileButtonInteraction,
 } = require('../features/profile');
 const {
+  handleMinigameSlash, handleMinigameButton,
+} = require('../features/minigames');
+const {
   postOrRefreshServerStats, parseServerStatsColor,
 } = require('../features/serverStats');
 
@@ -986,8 +989,47 @@ function buildSlashCommands() {
       .setDescription('Disable automatic Server Stats updates')
     );
 
+  const minigameCmd = new SlashCommandBuilder()
+    .setName('minigame')
+    .setDescription('Host interactive Roll the Dice & Guess the Number minigames (Staff+)')
+    .addSubcommandGroup(g => g
+      .setName('dice')
+      .setDescription('Roll the Dice button minigame for read-only channels')
+      .addSubcommand(s => s
+        .setName('start')
+        .setDescription('Start a Roll the Dice game with a live timer and 5s player roll button')
+        .addStringOption(o => o.setName('range').setDescription('Number range e.g. 1-100 or 1-5999').setRequired(true))
+        .addStringOption(o => o.setName('prize').setDescription('Prize for the winner (compulsory)').setRequired(true).setMaxLength(150))
+        .addIntegerOption(o => o.setName('winning_number').setDescription('Optional specific winning number inside the range'))
+        .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
+      )
+      .addSubcommand(s => s
+        .setName('stop')
+        .setDescription('Stop the active Roll the Dice game in a channel')
+        .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
+      )
+    )
+    .addSubcommandGroup(g => g
+      .setName('guess')
+      .setDescription('Guess the Number (auto-unlocks channel on start & locks on win)')
+      .addSubcommand(s => s
+        .setName('start')
+        .setDescription('Configure Guess the Number & press Start to unlock the channel')
+        .addStringOption(o => o.setName('range').setDescription('Number range e.g. 1-500 or 1-2000').setRequired(true))
+        .addStringOption(o => o.setName('prize').setDescription('Prize for the winner (compulsory)').setRequired(true).setMaxLength(150))
+        .addIntegerOption(o => o.setName('winning_number').setDescription('Optional secret winning number (auto-picked if blank)'))
+        .addStringOption(o => o.setName('slowmode').setDescription('Slowmode while active (e.g. 5s, 10s, 1m, or 0)'))
+        .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
+      )
+      .addSubcommand(s => s
+        .setName('stop')
+        .setDescription('Stop Guess the Number early and lock the channel')
+        .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
+      )
+    );
+
   return [
-    help, ahelp, mail, profileCmd, levelCmd, accessCmd, donatelb, earnings, earningsScan, messageScan, dailyCheck, weeklyCheck, boostCmd, serverStats, say, whois, bossLock, template, setup, ignore, roles, donate, prv, pcEvent, pcAdd, pcWipe,
+    help, ahelp, mail, profileCmd, levelCmd, accessCmd, minigameCmd, donatelb, earnings, earningsScan, messageScan, dailyCheck, weeklyCheck, boostCmd, serverStats, say, whois, bossLock, template, setup, ignore, roles, donate, prv, pcEvent, pcAdd, pcWipe,
     vouchClear, weeklyPaid, announceTest, ghost, vc,
     ...buildModSlashCommands(),
   ].map(c => c.toJSON());
@@ -2028,6 +2070,9 @@ async function handleSlashInteraction(client, interaction) {
     if (interaction.customId.startsWith('prof:')) {
       return handleProfileButtonInteraction(interaction);
     }
+    if (interaction.customId.startsWith('mg:')) {
+      return handleMinigameButton(interaction);
+    }
   }
 
   if (!interaction.isChatInputCommand() || !interaction.guild) return;
@@ -2043,6 +2088,10 @@ async function handleSlashInteraction(client, interaction) {
   if (cmd === 'profile') {
     // Personal profile only — never allow viewing another member's profile
     return sendProfileCard(interaction, interaction.user, interaction.member);
+  }
+
+  if (cmd === 'minigame') {
+    return handleMinigameSlash(interaction);
   }
 
   if (cmd === 'level') {

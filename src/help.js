@@ -211,7 +211,9 @@ const ADMIN_CATEGORIES = [
     summary: 'Dividers, stickies, ghost pings & VC',
     commands: [
       { name: `${PREFIX}d [number]`, desc: 'Send a random or numbered divider image and delete your command.' },
-      { name: `${PREFIX}w [@users]  (or reply to bot message with ${PREFIX}w)`, desc: 'Announce giveaway winners and tell them to open a claim ticket within 12 hours (`-w claim #ch` sets ticket channel).' },
+      { name: `${PREFIX}w [@users]  (or reply to bot message with ${PREFIX}w)`, desc: 'Announce giveaway winners in Dike style with claim ticket channel & deadline (`-w claim #ch` sets channel).' },
+      { name: `/minigame dice start · stop`, desc: 'Host a Roll the Dice button game (range, compulsory prize, optional number, 5s cooldown & ±1 close alerts).' },
+      { name: `/minigame guess start · stop`, desc: 'Configure & start Guess the Number (auto-unlocks channel with slowmode, auto-locks & celebrates winner).' },
       { name: `${PREFIX}sticky [-e]  ·  ${PREFIX}sticky off`, desc: 'Reply (or pass text) to stick a plain message, or add `-e` at the end for an embed (Staff+).' },
       { name: `/say  ·  /whois  ·  /template  ·  /message-scan`, desc: 'Send messages as Dike, inspect members, manage templates, or scan server message history (Admin+).' },
       { name: `/server-stats post · color · refresh · staff-roles · disable`, desc: 'Post & customize the live auto-updating Server Stats V2 embed (Admin+).' },

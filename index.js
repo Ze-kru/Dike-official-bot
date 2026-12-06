@@ -28,6 +28,7 @@ const { restoreBossLockTimers, handleOwOBossMessage } = require('./src/features/
 const { syncMemberVanityTag, handleUserVanityUpdate } = require('./src/features/vanityTag');
 const { recordLiveUserMessage } = require('./src/features/messages');
 const { syncGuildLevelsFromMessageStats, processLevelMessage } = require('./src/features/leveling');
+const { processGuessNumberMessage } = require('./src/features/minigames');
 const { handleBoostSystemMessage, handleMemberBoostUpdate } = require('./src/features/boosts');
 const { startServerStatsUpdater } = require('./src/features/serverStats');
 const {
@@ -157,6 +158,9 @@ client.on('messageCreate', async (message) => {
     recordLiveUserMessage(gid, message.author.id, message.createdTimestamp || Date.now());
     void processLevelMessage(client, message, cfg).catch(err =>
       console.error('[Leveling] message error:', err.message)
+    );
+    void processGuessNumberMessage(message).catch(err =>
+      console.error('[Minigame] GTN message error:', err.message)
     );
   }
 

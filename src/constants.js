@@ -78,6 +78,10 @@ const EMOJIS = {
   whiteBoost:      '<:white_boost:1578699442565947482>',
   utilityBoosting: '<a:utility_boosting:1578699439378534501>',
 
+  // Giveaways & Tickets
+  giveaway:   '<:giveaway:1579133275371216916>',
+  ticket:     '<:ticket:1579133272401903796>',
+
   // Role Embed Icons
   shop:       '<:dike_shop:1578147540430495794>',
   bell:       '<:dike_bell:1578147403385675917>',
