@@ -119,6 +119,7 @@ const EMOJIS = {
   tierHidden:   '<a:h_:1578462903076528230>',
   tierDistorted:'<a:d_:1578462898034835570>',
   tierBot:      '<a:b_:1578462893660184729>',
+  tierCP:       '<a:cp:1579253183954423930>',
 
   // Soft-White Style (rabbits, white bows, ribbons, bears, hearts from 3-softwhite-portal-emojis/)
   softBunnyHeart:  '<:soft_bunny_heart:1578336686688182355>',

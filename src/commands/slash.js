@@ -85,7 +85,7 @@ const {
   buildBoosterCongratsComponents, postBoosterPerksMessage, refreshBoosterPerksMessage, grantManualTwoBoost, revokeManualBoost,
 } = require('../features/boosts');
 const {
-  postOrRefreshStaticPanel,
+  postOrRefreshStaticPanel, handleHuntPanelButton,
 } = require('../features/serverPanels');
 const {
   MONTH: PRV_MONTH, extendBoostGraceOrTime,
@@ -1087,6 +1087,11 @@ function buildSlashCommands() {
       .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
     )
     .addSubcommand(s => s
+      .setName('hunt-event')
+      .setDescription('Post the Weekly Hunt Event panel with interactive Note & Requirement buttons')
+      .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
+    )
+    .addSubcommand(s => s
       .setName('booster-perks')
       .setDescription('Post the Boost Benefits panel & link it to booster congrats')
       .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
@@ -1109,6 +1114,7 @@ function buildSlashCommands() {
         { name: 'Roadmap', value: 'roadmap' },
         { name: 'Role Info', value: 'role-info' },
         { name: 'Rules', value: 'rules' },
+        { name: 'Hunt Event', value: 'hunt-event' },
         { name: 'Booster Perks', value: 'booster-perks' },
         { name: 'Self-Roles', value: 'self-roles' },
         { name: 'Server Stats', value: 'server-stats' },
@@ -2160,6 +2166,9 @@ async function handleSlashInteraction(client, interaction) {
     if (interaction.customId.startsWith('mg:')) {
       return handleMinigameButton(interaction);
     }
+    if (interaction.customId.startsWith('huntpanel:')) {
+      return handleHuntPanelButton(interaction);
+    }
   }
 
   if (!interaction.isChatInputCommand() || !interaction.guild) return;
@@ -2206,6 +2215,7 @@ async function handleSlashInteraction(client, interaction) {
       roadmap: { type: 'roadmap', label: 'OwO Town Roadmap' },
       'role-info': { type: 'roleinfo', label: 'Server Roles Info' },
       rules: { type: 'rules', label: 'Server Rules' },
+      'hunt-event': { type: 'hunt', label: 'Weekly Hunt Event' },
     };
 
     if (STATIC_PANEL_SUBS[sub]) {
@@ -2258,17 +2268,16 @@ async function handleSlashInteraction(client, interaction) {
     if (sub === 'refresh') {
       const target = interaction.options.getString('target') || 'all';
       const refreshed = [];
-      if (target === 'all' || target === 'roadmap') {
-        const r = await postOrRefreshStaticPanel(interaction.guild, 'roadmap');
-        if (r.action === 'updated') refreshed.push('Roadmap');
-      }
-      if (target === 'all' || target === 'role-info') {
-        const r = await postOrRefreshStaticPanel(interaction.guild, 'roleinfo');
-        if (r.action === 'updated') refreshed.push('Role Info');
-      }
-      if (target === 'all' || target === 'rules') {
-        const r = await postOrRefreshStaticPanel(interaction.guild, 'rules');
-        if (r.action === 'updated') refreshed.push('Rules');
+      for (const [subKey, panelType, label] of [
+        ['roadmap', 'roadmap', 'Roadmap'],
+        ['role-info', 'roleinfo', 'Role Info'],
+        ['rules', 'rules', 'Rules'],
+        ['hunt-event', 'hunt', 'Hunt Event'],
+      ]) {
+        if (target === 'all' || target === subKey) {
+          const r = await postOrRefreshStaticPanel(interaction.guild, panelType);
+          if (r.action === 'updated') refreshed.push(label);
+        }
       }
       if (target === 'all' || target === 'booster-perks') {
         if (await refreshBoosterPerksMessage(interaction.guild)) refreshed.push('Booster Perks');

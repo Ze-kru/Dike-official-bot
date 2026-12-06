@@ -7,8 +7,19 @@ const {
 } = require('../utils');
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle,
-  v2Panel, sendV2, v2Payload,
+  v2Panel, sendV2, replyV2, v2Payload,
 } = require('../v2');
+
+function makePanelButton({ style, label, customId = null, url = null, emojiStr = null }) {
+  const btn = new ButtonBuilder().setStyle(style).setLabel(label);
+  if (customId) btn.setCustomId(customId);
+  if (url) btn.setURL(url);
+  if (emojiStr) {
+    const emojiObj = parseEmojiObject(emojiStr);
+    if (emojiObj) btn.setEmoji(emojiObj);
+  }
+  return btn;
+}
 const { getSelfRolesConfig } = require('./selfRoles');
 
 const DONOR_INFO_TIERS = [
@@ -161,19 +172,18 @@ function buildRulesComponents(guild, cfg = null) {
     `${sp}   **Note** ⋮ *You can only get unbanned **once**.*\n\n` +
     `${loopDivider(cfg)}`;
 
-  const owoBtn = new ButtonBuilder()
-    .setStyle(ButtonStyle.Link)
-    .setLabel('OwO TOS')
-    .setURL('https://owobot.com/terms-of-service');
-  const scrollEmoji = parseEmojiObject(scroll);
-  if (scrollEmoji) owoBtn.setEmoji(scrollEmoji);
-
-  const discordBtn = new ButtonBuilder()
-    .setStyle(ButtonStyle.Link)
-    .setLabel('Discord TOS')
-    .setURL('https://discord.com/terms');
-  const notedEmoji = parseEmojiObject(noted);
-  if (notedEmoji) discordBtn.setEmoji(notedEmoji);
+  const owoBtn = makePanelButton({
+    style: ButtonStyle.Link,
+    label: 'OwO TOS',
+    url: 'https://owobot.com/terms-of-service',
+    emojiStr: scroll,
+  });
+  const discordBtn = makePanelButton({
+    style: ButtonStyle.Link,
+    label: 'Discord TOS',
+    url: 'https://discord.com/terms',
+    emojiStr: noted,
+  });
 
   return v2Panel({
     title: spacedTitle(cfg, `${guild.name} Rules`, 'scroll'),
@@ -182,6 +192,117 @@ function buildRulesComponents(guild, cfg = null) {
     innerRows: [new ActionRowBuilder().addComponents(owoBtn, discordBtn)],
     footer: `Use the buttons below to review OwO TOS and Discord Terms of Service`,
     accentColor: typeof cfg?.embed_color === 'number' ? cfg.embed_color : COLOR_WEEKLY,
+  });
+}
+
+function buildHuntNoteComponents(guild, cfg = null) {
+  cfg = cfg || DB.getConfig(guild.id);
+  const yey = getEmoji(cfg, 'yey');
+  const sp  = getStyleEmoji(cfg, 'sparkle', 'softFlare');
+
+  const body =
+    `• Catches **without gems** earn **2x reward**.\n` +
+    `• A ticket must be created within **6 hours** to claim your **HuntBot** drops.\n` +
+    `• Rewards will be **half** for players with **Radar Lv. 40+**.\n` +
+    `• Tickets can be opened in <#1518260962711572480>.\n` +
+    `• Hunts must be done in **${guild.name}**.\n` +
+    `• Do **not** ping staff inside tickets.\n\n` +
+    `${sp}   **Still confused?** *Ask your doubts in <#1521930164597035088>.*\n\n` +
+    `${loopDivider(cfg)}`;
+
+  const helpBtn = makePanelButton({
+    style: ButtonStyle.Link,
+    label: 'Help Channel',
+    url: 'https://discord.com/channels/1517873528190402794/1521930164597035088',
+    emojiStr: yey,
+  });
+
+  return v2Panel({
+    title: spacedTitle(cfg, 'Hunt Event Notes', 'noted'),
+    subtitle: spacedSubtitle(cfg, 'Multipliers, Claim Deadlines & Ticket Rules'),
+    body,
+    innerRows: [new ActionRowBuilder().addComponents(helpBtn)],
+    accentColor: typeof cfg?.embed_color === 'number' ? cfg.embed_color : COLOR_WEEKLY,
+  });
+}
+
+function buildHuntReqComponents(guild, cfg = null) {
+  cfg = cfg || DB.getConfig(guild.id);
+
+  const body =
+    `• Players must enable **Neon Catchlist** to participate — run the pinned command in <#1544005665448665128>.\n` +
+    `• You need to earn the <@&1544212965098786846> role to claim the hunt rewards.\n` +
+    `• You do **not** have to create a ticket for every single catch — tier payments are only done **weekly**.\n\n` +
+    `${loopDivider(cfg)}`;
+
+  return v2Panel({
+    title: spacedTitle(cfg, 'Hunt Event Requirements', 'modWarn'),
+    subtitle: spacedSubtitle(cfg, 'Eligibility & Payout Schedule'),
+    body,
+    accentColor: typeof cfg?.embed_color === 'number' ? cfg.embed_color : COLOR_WEEKLY,
+  });
+}
+
+function buildHuntEventPanelComponents(guild, cfg = null) {
+  cfg = cfg || DB.getConfig(guild.id);
+  const sword  = getEmoji(cfg, 'sword');
+  const dragon = getEmoji(cfg, 'dragon');
+  const coin   = getEmoji(cfg, 'cowoncy');
+  const noted  = getEmoji(cfg, 'noted');
+  const warn   = getEmoji(cfg, 'modWarn');
+
+  const manualSection =
+    `### ${sword}   ·   ***Manual Hunt***\n\n` +
+    `${getEmoji(cfg, 'tierLegend')}   *Legendary*  ⋮  **6,000** ${coin} / pet\n` +
+    `${getEmoji(cfg, 'tierGem')}   *Gem*  ⋮  **12,000** ${coin} / pet\n` +
+    `${getEmoji(cfg, 'tierCP')}   *Custom Patreon*  ⋮  **60,000** ${coin} / pet\n` +
+    `${getEmoji(cfg, 'tierFabled')}   *Fabled*  ⋮  **250,000** ${coin} / pet\n` +
+    `${getEmoji(cfg, 'tierHidden')}   *Hidden*  ⋮  **650,000** ${coin} / pet\n` +
+    `${getEmoji(cfg, 'tierDistorted')}   *Distorted*  ⋮  **1,000,000** ${coin} / pet`;
+
+  const huntBotSection =
+    `### ${dragon}   ·   ***HuntBot***\n\n` +
+    `${getEmoji(cfg, 'tierCP')}   *Custom Patreon (CP)*  ⋮  **30,000** ${coin} / pet\n` +
+    `${getEmoji(cfg, 'tierFabled')}   *Fabled*  ⋮  **120,000** ${coin} / pet\n` +
+    `${getEmoji(cfg, 'tierBot')}   *Bot*  ⋮  **300,000** ${coin} / pet\n` +
+    `${getEmoji(cfg, 'tierHidden')}   *Hidden*  ⋮  **500,000** ${coin} / pet\n\n` +
+    `${warn}   *Players participating must read **Note** and **Requirement** before joining.*\n\n` +
+    `${loopDivider(cfg)}`;
+
+  const noteBtn = makePanelButton({
+    style: ButtonStyle.Secondary,
+    label: 'Note',
+    customId: 'huntpanel:note',
+    emojiStr: noted,
+  });
+  const reqBtn = makePanelButton({
+    style: ButtonStyle.Secondary,
+    label: 'Requirement',
+    customId: 'huntpanel:req',
+    emojiStr: warn,
+  });
+
+  return v2Panel({
+    title: spacedTitle(cfg, 'Weekly Hunt Event', 'sword'),
+    subtitle: spacedSubtitle(cfg, 'Manual Hunt & HuntBot Tier Bounties • OwO Cash'),
+    sections: [manualSection, huntBotSection],
+    innerRows: [new ActionRowBuilder().addComponents(noteBtn, reqBtn)],
+    footer: `Tap Note & Requirement below before participating · Claims tracked weekly`,
+    accentColor: typeof cfg?.embed_color === 'number' ? cfg.embed_color : COLOR_WEEKLY,
+  });
+}
+
+async function handleHuntPanelButton(interaction) {
+  if (!interaction.guild) return;
+  const action = interaction.customId.split(':')[1];
+  const cfg = DB.getConfig(interaction.guild.id);
+  const components = action === 'note'
+    ? buildHuntNoteComponents(interaction.guild, cfg)
+    : buildHuntReqComponents(interaction.guild, cfg);
+  return replyV2(interaction, components, {
+    ephemeral: true,
+    allowedMentions: { parse: [] },
+    guildId: interaction.guild.id,
   });
 }
 
@@ -200,6 +321,11 @@ const STATIC_PANELS = {
     chField: 'panel_rules_channel_id',
     msgField: 'panel_rules_message_id',
     build: buildRulesComponents,
+  },
+  hunt: {
+    chField: 'panel_hunt_channel_id',
+    msgField: 'panel_hunt_message_id',
+    build: buildHuntEventPanelComponents,
   },
 };
 
@@ -237,5 +363,7 @@ module.exports = {
   buildRoadmapComponents,
   buildRoleInfoComponents,
   buildRulesComponents,
+  buildHuntEventPanelComponents,
+  handleHuntPanelButton,
   postOrRefreshStaticPanel,
 };

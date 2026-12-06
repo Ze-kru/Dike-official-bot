@@ -68,25 +68,18 @@ async function refreshAllLiveBoards(client, guild) {
     console.error('[StyleRefresh] Booster Perks:', err.message);
   }
 
-  try {
-    const rm = await postOrRefreshStaticPanel(guild, 'roadmap');
-    if (rm?.action === 'updated') results.push('Roadmap');
-  } catch (err) {
-    console.error('[StyleRefresh] Roadmap:', err.message);
-  }
-
-  try {
-    const ri = await postOrRefreshStaticPanel(guild, 'roleinfo');
-    if (ri?.action === 'updated') results.push('Role Info');
-  } catch (err) {
-    console.error('[StyleRefresh] Role Info:', err.message);
-  }
-
-  try {
-    const rl = await postOrRefreshStaticPanel(guild, 'rules');
-    if (rl?.action === 'updated') results.push('Rules');
-  } catch (err) {
-    console.error('[StyleRefresh] Rules:', err.message);
+  for (const [panelType, label] of [
+    ['roadmap', 'Roadmap'],
+    ['roleinfo', 'Role Info'],
+    ['rules', 'Rules'],
+    ['hunt', 'Hunt Event'],
+  ]) {
+    try {
+      const res = await postOrRefreshStaticPanel(guild, panelType);
+      if (res?.action === 'updated') results.push(label);
+    } catch (err) {
+      console.error(`[StyleRefresh] ${label}:`, err.message);
+    }
   }
 
   return results;
