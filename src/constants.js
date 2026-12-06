@@ -102,11 +102,12 @@ const EMOJIS = {
   updates:    '<:dike_updates:1578147581488402513>',
   minigame:   '<:dike_minigame:1578147511368163468>',
 
-  // Hunt Event
-  sword:      '<:dike_sword:1578147570507710474>',
-  huntSpam:   '<:dike_hunt_spam:1578147479298244690>',
-  lock:       '<:dike_lock:1578147483530567762>',
-  unlock:     '<:dike_unlock:1578147577868718090>',
+  // Hunt Event & Monthly Event
+  sword:        '<:dike_sword:1578147570507710474>',
+  huntSpam:     '<:dike_hunt_spam:1578147479298244690>',
+  huntbot:      '<:huntbot:1579256615570505900>',
+  lock:         '<:dike_lock:1578147483530567762>',
+  unlock:       '<:dike_unlock:1578147577868718090>',
   dragon:       '<:dike_dragon:1578147457555112046>',
   tierMytic:    '<:m_:1578462940519080086>',
   tierLegend:   '<a:l_:1578462910710026310>',
@@ -120,6 +121,11 @@ const EMOJIS = {
   tierDistorted:'<a:d_:1578462898034835570>',
   tierBot:      '<a:b_:1578462893660184729>',
   tierCP:       '<a:cp:1579253183954423930>',
+  tierSpecial:  '<:s_:1579260625488580638>',
+  fabledBox:    '<a:flb:1579260369665523742>',
+  fabledStar:   '<a:fstar:1579260181714436237>',
+  weaponShards: '<:ws:1579260174735253646>',
+  cookieRep:    '<a:rep:1579260170691940573>',
 
   // Soft-White Style (rabbits, white bows, ribbons, bears, hearts from 3-softwhite-portal-emojis/)
   softBunnyHeart:  '<:soft_bunny_heart:1578336686688182355>',

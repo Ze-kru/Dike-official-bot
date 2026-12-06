@@ -213,6 +213,7 @@ function buildConfigPage(guildId, tab = 'vouch_bump', disabled = false) {
       `${st}   **Role Info Panel** ⋮ ${chLabel(cfg?.panel_roleinfo_channel_id)}\n` +
       `${st}   **Rules Panel** ⋮ ${chLabel(cfg?.panel_rules_channel_id)}\n` +
       `${st}   **Hunt Event Panel** ⋮ ${chLabel(cfg?.panel_hunt_channel_id)}\n` +
+      `${st}   **Monthly Event Panel** ⋮ ${chLabel(cfg?.panel_monthly_channel_id)}\n` +
       `${st}   **Active Stickies (${stickyChannels.length})** ⋮ ${stickyChannels.length ? stickyChannels.map(id => `<#${id}>`).join(' ') : ''}\n` +
       `${st}   **Saved Templates (${templateKeys.length})** ⋮ ${templateKeys.length ? templateKeys.slice(0, 15).map(k => `\`${k}\``).join(' · ') + (templateKeys.length > 15 ? ` *+${templateKeys.length - 15}*` : '') : ''}\n` +
       `${st}   **Role Command Grants (${accessEntries.length})** ⋮ ${accessEntries.length ? accessEntries.map(([k, r]) => `\`${k}\` (${r.length})`).join(' · ') : ''}\n\n` +

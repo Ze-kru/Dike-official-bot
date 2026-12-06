@@ -1092,6 +1092,11 @@ function buildSlashCommands() {
       .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
     )
     .addSubcommand(s => s
+      .setName('monthly-event')
+      .setDescription('Post the Monthly Special Event & Drop Rewards panel in a channel')
+      .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
+    )
+    .addSubcommand(s => s
       .setName('booster-perks')
       .setDescription('Post the Boost Benefits panel & link it to booster congrats')
       .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
@@ -1115,6 +1120,7 @@ function buildSlashCommands() {
         { name: 'Role Info', value: 'role-info' },
         { name: 'Rules', value: 'rules' },
         { name: 'Hunt Event', value: 'hunt-event' },
+        { name: 'Monthly Event', value: 'monthly-event' },
         { name: 'Booster Perks', value: 'booster-perks' },
         { name: 'Self-Roles', value: 'self-roles' },
         { name: 'Server Stats', value: 'server-stats' },
@@ -2216,6 +2222,7 @@ async function handleSlashInteraction(client, interaction) {
       'role-info': { type: 'roleinfo', label: 'Server Roles Info' },
       rules: { type: 'rules', label: 'Server Rules' },
       'hunt-event': { type: 'hunt', label: 'Weekly Hunt Event' },
+      'monthly-event': { type: 'monthly', label: 'Monthly Special Event' },
     };
 
     if (STATIC_PANEL_SUBS[sub]) {
@@ -2273,6 +2280,7 @@ async function handleSlashInteraction(client, interaction) {
         ['role-info', 'roleinfo', 'Role Info'],
         ['rules', 'rules', 'Rules'],
         ['hunt-event', 'hunt', 'Hunt Event'],
+        ['monthly-event', 'monthly', 'Monthly Event'],
       ]) {
         if (target === 'all' || target === subKey) {
           const r = await postOrRefreshStaticPanel(interaction.guild, panelType);

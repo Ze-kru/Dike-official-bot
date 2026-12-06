@@ -232,6 +232,7 @@ function buildHuntReqComponents(guild, cfg = null) {
   const body =
     `• Players must enable **Neon Catchlist** to participate — run the pinned command in <#1544005665448665128>.\n` +
     `• You need to earn the <@&1544212965098786846> role to claim the hunt rewards.\n` +
+    `• You need to earn the <@&1541783756786901012> role to claim **HuntBot** rewards.\n` +
     `• You do **not** have to create a ticket for every single catch — tier payments are only done **weekly**.\n\n` +
     `${loopDivider(cfg)}`;
 
@@ -245,11 +246,11 @@ function buildHuntReqComponents(guild, cfg = null) {
 
 function buildHuntEventPanelComponents(guild, cfg = null) {
   cfg = cfg || DB.getConfig(guild.id);
-  const sword  = getEmoji(cfg, 'sword');
-  const dragon = getEmoji(cfg, 'dragon');
-  const coin   = getEmoji(cfg, 'cowoncy');
-  const noted  = getEmoji(cfg, 'noted');
-  const warn   = getEmoji(cfg, 'modWarn');
+  const sword   = getEmoji(cfg, 'sword');
+  const huntbot = getEmoji(cfg, 'huntbot');
+  const coin    = getEmoji(cfg, 'cowoncy');
+  const noted   = getEmoji(cfg, 'noted');
+  const warn    = getEmoji(cfg, 'modWarn');
 
   const manualSection =
     `### ${sword}   ·   ***Manual Hunt***\n\n` +
@@ -261,7 +262,7 @@ function buildHuntEventPanelComponents(guild, cfg = null) {
     `${getEmoji(cfg, 'tierDistorted')}   *Distorted*  ⋮  **1,000,000** ${coin} / pet`;
 
   const huntBotSection =
-    `### ${dragon}   ·   ***HuntBot***\n\n` +
+    `### ${huntbot}   ·   ***HuntBot***\n\n` +
     `${getEmoji(cfg, 'tierCP')}   *Custom Patreon (CP)*  ⋮  **30,000** ${coin} / pet\n` +
     `${getEmoji(cfg, 'tierFabled')}   *Fabled*  ⋮  **120,000** ${coin} / pet\n` +
     `${getEmoji(cfg, 'tierBot')}   *Bot*  ⋮  **300,000** ${coin} / pet\n` +
@@ -306,6 +307,51 @@ async function handleHuntPanelButton(interaction) {
   });
 }
 
+function buildMonthlyEventComponents(guild, cfg = null) {
+  cfg = cfg || DB.getConfig(guild.id);
+  const sTier = getEmoji(cfg, 'tierSpecial');
+  const flb   = getEmoji(cfg, 'fabledBox');
+  const fstar = getEmoji(cfg, 'fabledStar');
+  const ws    = getEmoji(cfg, 'weaponShards');
+  const rep   = getEmoji(cfg, 'cookieRep');
+  const event = getEmoji(cfg, 'event');
+  const noted = getEmoji(cfg, 'noted');
+  const coin  = getEmoji(cfg, 'cowoncy');
+  const sp    = getStyleEmoji(cfg, 'sparkle', 'softFlare');
+
+  const specialSection =
+    `### ${sTier}   ·   ***Monthly Special Event***\n\n` +
+    `*Catch S-tier pets during the event and earn bonus rewards based on the day:*\n\n` +
+    `${sp}   **Day 1**  ⋮  **30,000** ${coin} / pet\n` +
+    `${sp}   **Day 2**  ⋮  **15,000** ${coin} / pet\n` +
+    `${sp}   **Day 3**  ⋮  **10,000** ${coin} / pet\n` +
+    `${sp}   **Day 4+** *(Rest of Event)*  ⋮  **4,000** ${coin} / pet\n\n` +
+    `${noted}   **How To Claim Monthly S-Tier Drops**\n` +
+    `• ${sTier}-tier pets are paid alongside weekly hunt payouts — check requirements in <#1518628251482980485>.\n` +
+    `• Players must enable **Neon Catchlist** from <#1544005665448665128>.`;
+
+  const dropsSection =
+    `### ${event}   ·   ***Event Drop Rewards***\n\n` +
+    `*For any of these drops you can earn bonus rewards:*\n\n` +
+    `${ws}   **900+ Weapon Shards**  ⋮  **25,000** ${coin}\n` +
+    `${flb}   **Fabled Lootbox**  ⋮  **20,000** ${coin}\n` +
+    `${fstar}   **Fabled Special Gem**  ⋮  **15,000** ${coin}\n` +
+    `${rep}   **Cookie**  ⋮  **10,000** ${coin}\n\n` +
+    `${noted}   **How To Claim Event Drops**\n` +
+    `• Create a **Monthly Event Drops** ticket from <#1557279811209138256> and send the valid OwO drop message in that ticket.\n` +
+    `• You need the <@&1541783260785287258> role to open a ticket.\n` +
+    `• Payments for event drops are processed **daily before reset time**.\n\n` +
+    `${loopDivider(cfg)}`;
+
+  return v2Panel({
+    title: spacedTitle(cfg, 'Monthly Special Event', 'tierSpecial'),
+    subtitle: spacedSubtitle(cfg, 'S-Tier Pet Bounties & Event Drop Rewards • OwO Cash'),
+    sections: [specialSection, dropsSection],
+    footer: `Track your daily OwOs & drops anytime with -s, /profile (-p), or /level (-lvl)`,
+    accentColor: typeof cfg?.embed_color === 'number' ? cfg.embed_color : COLOR_WEEKLY,
+  });
+}
+
 const STATIC_PANELS = {
   roadmap: {
     chField: 'panel_roadmap_channel_id',
@@ -326,6 +372,11 @@ const STATIC_PANELS = {
     chField: 'panel_hunt_channel_id',
     msgField: 'panel_hunt_message_id',
     build: buildHuntEventPanelComponents,
+  },
+  monthly: {
+    chField: 'panel_monthly_channel_id',
+    msgField: 'panel_monthly_message_id',
+    build: buildMonthlyEventComponents,
   },
 };
 
@@ -364,6 +415,7 @@ module.exports = {
   buildRoleInfoComponents,
   buildRulesComponents,
   buildHuntEventPanelComponents,
+  buildMonthlyEventComponents,
   handleHuntPanelButton,
   postOrRefreshStaticPanel,
 };

@@ -73,6 +73,7 @@ async function refreshAllLiveBoards(client, guild) {
     ['roleinfo', 'Role Info'],
     ['rules', 'Rules'],
     ['hunt', 'Hunt Event'],
+    ['monthly', 'Monthly Event'],
   ]) {
     try {
       const res = await postOrRefreshStaticPanel(guild, panelType);
