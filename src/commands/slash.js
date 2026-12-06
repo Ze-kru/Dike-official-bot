@@ -1082,6 +1082,11 @@ function buildSlashCommands() {
       .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
     )
     .addSubcommand(s => s
+      .setName('rules')
+      .setDescription('Post the redesigned Server Rules panel in a channel')
+      .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
+    )
+    .addSubcommand(s => s
       .setName('booster-perks')
       .setDescription('Post the Boost Benefits panel & link it to booster congrats')
       .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
@@ -1103,6 +1108,7 @@ function buildSlashCommands() {
         { name: 'All Posted Panels', value: 'all' },
         { name: 'Roadmap', value: 'roadmap' },
         { name: 'Role Info', value: 'role-info' },
+        { name: 'Rules', value: 'rules' },
         { name: 'Booster Perks', value: 'booster-perks' },
         { name: 'Self-Roles', value: 'self-roles' },
         { name: 'Server Stats', value: 'server-stats' },
@@ -2196,16 +2202,23 @@ async function handleSlashInteraction(client, interaction) {
     const sub = interaction.options.getSubcommand(true);
     await interaction.deferReply({ ephemeral: true });
 
-    if (sub === 'roadmap' || sub === 'role-info') {
+    const STATIC_PANEL_SUBS = {
+      roadmap: { type: 'roadmap', label: 'OwO Town Roadmap' },
+      'role-info': { type: 'roleinfo', label: 'Server Roles Info' },
+      rules: { type: 'rules', label: 'Server Rules' },
+    };
+
+    if (STATIC_PANEL_SUBS[sub]) {
       const ch = interaction.options.getChannel('channel') || interaction.channel;
       if (!ch?.isTextBased?.()) {
         return replyV2(interaction, v2Notice('❌ Select a valid text channel.'), { ephemeral: true });
       }
-      const res = await postOrRefreshStaticPanel(interaction.guild, sub === 'roadmap' ? 'roadmap' : 'roleinfo', ch);
+      const spec = STATIC_PANEL_SUBS[sub];
+      const res = await postOrRefreshStaticPanel(interaction.guild, spec.type, ch);
       if (res.action !== 'posted') {
         return replyV2(interaction, v2Notice('❌ Failed to post panel in that channel (check bot permissions).'), { ephemeral: true });
       }
-      return replyV2(interaction, v2Notice(`✅ Posted **${sub === 'roadmap' ? 'OwO Town Roadmap' : 'Server Roles Info'}** panel in <#${ch.id}>.`), { ephemeral: true });
+      return replyV2(interaction, v2Notice(`✅ Posted **${spec.label}** panel in <#${ch.id}>.`), { ephemeral: true });
     }
 
     if (sub === 'booster-perks') {
@@ -2252,6 +2265,10 @@ async function handleSlashInteraction(client, interaction) {
       if (target === 'all' || target === 'role-info') {
         const r = await postOrRefreshStaticPanel(interaction.guild, 'roleinfo');
         if (r.action === 'updated') refreshed.push('Role Info');
+      }
+      if (target === 'all' || target === 'rules') {
+        const r = await postOrRefreshStaticPanel(interaction.guild, 'rules');
+        if (r.action === 'updated') refreshed.push('Rules');
       }
       if (target === 'all' || target === 'booster-perks') {
         if (await refreshBoosterPerksMessage(interaction.guild)) refreshed.push('Booster Perks');

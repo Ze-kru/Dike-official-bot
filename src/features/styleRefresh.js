@@ -82,6 +82,13 @@ async function refreshAllLiveBoards(client, guild) {
     console.error('[StyleRefresh] Role Info:', err.message);
   }
 
+  try {
+    const rl = await postOrRefreshStaticPanel(guild, 'rules');
+    if (rl?.action === 'updated') results.push('Rules');
+  } catch (err) {
+    console.error('[StyleRefresh] Rules:', err.message);
+  }
+
   return results;
 }
 

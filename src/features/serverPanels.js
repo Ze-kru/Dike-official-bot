@@ -3,9 +3,12 @@
 const DB = require('../../db');
 const { COLOR_WEEKLY } = require('../constants');
 const {
-  getEmoji, getStyleEmoji, getEmbedColor, spacedTitle, spacedSubtitle, loopDivider,
+  getEmoji, getStyleEmoji, spacedTitle, spacedSubtitle, loopDivider, parseEmojiObject,
 } = require('../utils');
-const { v2Panel, sendV2, v2Payload } = require('../v2');
+const {
+  ActionRowBuilder, ButtonBuilder, ButtonStyle,
+  v2Panel, sendV2, v2Payload,
+} = require('../v2');
 const { getSelfRolesConfig } = require('./selfRoles');
 
 const DONOR_INFO_TIERS = [
@@ -113,12 +116,99 @@ function buildRoleInfoComponents(guild, cfg = null) {
   });
 }
 
+function buildRulesComponents(guild, cfg = null) {
+  cfg = cfg || DB.getConfig(guild.id);
+  const scroll = getEmoji(cfg, 'scroll');
+  const noted  = getEmoji(cfg, 'noted');
+  const ticket = getEmoji(cfg, 'ticket');
+  const lock   = getEmoji(cfg, 'lock');
+  const sp     = getStyleEmoji(cfg, 'sparkle', 'softFlare');
+
+  const generalSection =
+    `### ${scroll}   ·   ***General Rules***\n\n` +
+    `• **1.** Keep all communication as much English as possible.\n` +
+    `• **2.** No hate, toxic behavior, sexism, or racism of any kind.\n` +
+    `• **3.** Don't spam in help, flood chat with CAPS, or line-split.\n` +
+    `• **4.** Starting drama of any kind is strictly forbidden.\n` +
+    `• **5.** Disrespecting other members or servers is not allowed.\n` +
+    `• **6.** Don't promote cruelty, self-harm, suicide & pornography.\n` +
+    `• **7.** Begging, lending, stalking, or threatening is not allowed.\n` +
+    `• **8.** Raiding or planning raids is strictly forbidden.\n` +
+    `• **9.** Keep things in the correct channels.\n` +
+    `• **10.** DM advertising of Discord servers is strictly forbidden.\n\n` +
+    `${sp}   **Note** ⋮ *OwO rules & Discord TOS must be strictly followed.*`;
+
+  const claimSection =
+    `### ${ticket}   ·   ***Claim Rules***\n\n` +
+    `• **1.** Reach **Level 5+** in **OwO** to claim any prizes.\n` +
+    `• **2.** Send at least **50 messages** in the server (\`/profile\` or \`/level\`).\n` +
+    `• **3.** Your server join age must be at least **3 days**.\n` +
+    `• **4.** Alt or duplicate accounts are not allowed to enter.\n` +
+    `• **5.** Winners must create a ticket in <#1518260962711572480> within **12 hours** to claim.\n` +
+    `• **6.** Failing any requirement *(invite, level, message count, etc.)* chooses a new winner.\n` +
+    `• **7.** Prizes are non-transferable, cannot be shared, and cannot be exchanged for cash.\n` +
+    `• **8.** Staff reserve the right to adjust or cancel events at any time.\n` +
+    `• **9.** Prizes can only be claimed if requirements are completed in **${guild.name}**.\n` +
+    `• **10.** If someone has reached their cowoncy receive limit, they cannot receive more than their limit.\n\n` +
+    `${sp}   **Note** ⋮ *Server rules apply at all times during events.*`;
+
+  const accountSection =
+    `### ${lock}   ·   ***Account Related Rules***\n\n` +
+    `• If you don't agree with a decision made by a staff member, contact an Admin.\n` +
+    `• Don't use self-bots, macros, or automated scripts.\n` +
+    `• NSFW profile pictures or offensive usernames are strictly forbidden.\n` +
+    `• You may only have **one account** in the server — if any alternate account is discovered, both the alt and main account will be banned.\n\n` +
+    `${sp}   **Note** ⋮ *You can only get unbanned **once**.*\n\n` +
+    `${loopDivider(cfg)}`;
+
+  const owoBtn = new ButtonBuilder()
+    .setStyle(ButtonStyle.Link)
+    .setLabel('OwO TOS')
+    .setURL('https://owobot.com/terms-of-service');
+  const scrollEmoji = parseEmojiObject(scroll);
+  if (scrollEmoji) owoBtn.setEmoji(scrollEmoji);
+
+  const discordBtn = new ButtonBuilder()
+    .setStyle(ButtonStyle.Link)
+    .setLabel('Discord TOS')
+    .setURL('https://discord.com/terms');
+  const notedEmoji = parseEmojiObject(noted);
+  if (notedEmoji) discordBtn.setEmoji(notedEmoji);
+
+  return v2Panel({
+    title: spacedTitle(cfg, `${guild.name} Rules`, 'scroll'),
+    subtitle: spacedSubtitle(cfg, 'Community Guidelines, Claim Requirements & Account Policy'),
+    sections: [generalSection, claimSection, accountSection],
+    innerRows: [new ActionRowBuilder().addComponents(owoBtn, discordBtn)],
+    footer: `Use the buttons below to review OwO TOS and Discord Terms of Service`,
+    accentColor: typeof cfg?.embed_color === 'number' ? cfg.embed_color : COLOR_WEEKLY,
+  });
+}
+
+const STATIC_PANELS = {
+  roadmap: {
+    chField: 'panel_roadmap_channel_id',
+    msgField: 'panel_roadmap_message_id',
+    build: buildRoadmapComponents,
+  },
+  roleinfo: {
+    chField: 'panel_roleinfo_channel_id',
+    msgField: 'panel_roleinfo_message_id',
+    build: buildRoleInfoComponents,
+  },
+  rules: {
+    chField: 'panel_rules_channel_id',
+    msgField: 'panel_rules_message_id',
+    build: buildRulesComponents,
+  },
+};
+
 async function postOrRefreshStaticPanel(guild, type, targetChannel = null) {
   const cfg = DB.getConfig(guild.id);
-  const isRoadmap = type === 'roadmap';
-  const chField = isRoadmap ? 'panel_roadmap_channel_id' : 'panel_roleinfo_channel_id';
-  const msgField = isRoadmap ? 'panel_roadmap_message_id' : 'panel_roleinfo_message_id';
-  const components = isRoadmap ? buildRoadmapComponents(guild, cfg) : buildRoleInfoComponents(guild, cfg);
+  const spec = STATIC_PANELS[type];
+  if (!spec) return { action: 'unknown_type' };
+  const { chField, msgField } = spec;
+  const components = spec.build(guild, cfg);
 
   if (targetChannel) {
     const sent = await sendV2(targetChannel, components, { allowedMentions: { parse: [] }, guildId: guild.id });
@@ -146,5 +236,6 @@ async function postOrRefreshStaticPanel(guild, type, targetChannel = null) {
 module.exports = {
   buildRoadmapComponents,
   buildRoleInfoComponents,
+  buildRulesComponents,
   postOrRefreshStaticPanel,
 };
