@@ -76,7 +76,7 @@ const EMOJIS = {
 
   // Server Boosts
   whiteBoost:      '<:white_boost:1578699442565947482>',
-  utilityBoosting: '<:utility_boosting:1578699439378534501>',
+  utilityBoosting: '<a:utility_boosting:1578699439378534501>',
 
   // Role Embed Icons
   shop:       '<:dike_shop:1578147540430495794>',
@@ -226,6 +226,7 @@ const IGNORE_CATEGORIES = {
   huntevent:   { label: 'Hunt Events',         description: 'Hunt bounty detection in channel' },
   lottery:     { label: 'Lottery Tracking',    description: 'Lottery cowoncy entry tracking' },
   sticky:      { label: 'Sticky Messages',     description: 'Automatic sticky message reposting' },
+  leveling:    { label: 'Leveling',            description: 'Live message counting for member levels' },
 };
 
 module.exports = {

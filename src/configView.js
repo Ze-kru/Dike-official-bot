@@ -193,20 +193,23 @@ function buildConfigPage(guildId, tab = 'vouch_bump', disabled = false) {
     const sr = getSelfRolesConfig(guildId);
     const stickyChannels = Object.keys(cfg?.stickies || {});
     const templateKeys = Object.keys(cfg?.templates || {});
+    const accessEntries = Object.entries(cfg?.command_access || {}).filter(([, r]) => Array.isArray(r) && r.length);
     const ignoreLines = Object.entries(IGNORE_CATEGORIES).map(([key, meta]) => {
       const ids = ignored[key] || [];
       return `${sp}   **${meta.label}** (\`${key}\`) ⋮ ${ids.length ? ids.map(id => `<#${id}>`).join(', ') : ''}`;
     }).join('\n');
 
     body =
+      `${st}   **Leveling Status** ⋮ ${cfg?.level_enabled === false ? `${offIcon} Paused` : `${onIcon} Active`}${cfg?.level_channel_id ? ` · Announce: <#${cfg.level_channel_id}>` : ''}\n` +
       `${st}   **Self-Roles Channel** ⋮ ${chLabel(sr.channelId)}\n` +
       `${st}   **Self-Roles Color** ⋮ ${typeof sr.accentColor === 'number' ? `\`${formatHexColor(sr.accentColor)}\`` : ''}\n` +
       `${st}   **Self-Roles Banner** ⋮ ${sr.bannerUrl ? 'Configured' : ''}\n` +
       `${st}   **Ping Roles (${sr.pings?.length || 0})** ⋮ ${sr.pings?.length ? sr.pings.map(p => `<@&${p.roleId}>`).join(' ') : ''}\n` +
       `${st}   **Exclusive Roles (${sr.exclusives?.length || 0})** ⋮ ${sr.exclusives?.length ? sr.exclusives.map(e => `<@&${e.roleId}>`).join(' ') : ''}\n` +
-      `${st}   **Exclusive Allowed Roles** ⋮ ${sr.exclusiveReqRoleIds?.length ? sr.exclusiveReqRoleIds.map(id => `<@&${id}>`).join(' ') : ''}\n` +
+      `${st}   **Exclusive Allowed Roles** ⋮ ${sr.requiredRoleIds?.length ? sr.requiredRoleIds.map(id => `<@&${id}>`).join(' ') : ''}\n` +
       `${st}   **Active Stickies (${stickyChannels.length})** ⋮ ${stickyChannels.length ? stickyChannels.map(id => `<#${id}>`).join(' ') : ''}\n` +
-      `${st}   **Saved Templates (${templateKeys.length})** ⋮ ${templateKeys.length ? templateKeys.slice(0, 15).map(k => `\`${k}\``).join(' · ') + (templateKeys.length > 15 ? ` *+${templateKeys.length - 15}*` : '') : ''}\n\n` +
+      `${st}   **Saved Templates (${templateKeys.length})** ⋮ ${templateKeys.length ? templateKeys.slice(0, 15).map(k => `\`${k}\``).join(' · ') + (templateKeys.length > 15 ? ` *+${templateKeys.length - 15}*` : '') : ''}\n` +
+      `${st}   **Role Command Grants (${accessEntries.length})** ⋮ ${accessEntries.length ? accessEntries.map(([k, r]) => `\`${k}\` (${r.length})`).join(' · ') : ''}\n\n` +
       `${loopDivider(cfg)}\n\n` +
       ignoreLines;
   }

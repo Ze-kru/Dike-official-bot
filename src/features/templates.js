@@ -3,7 +3,7 @@
 const { ModalBuilder, LabelBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
 const DB = require('../../db');
 const { COMPONENTS_V2_FLAG } = require('../constants');
-const { parseHexColor, formatHexColor, getEmbedColor, isAuthorized, isOwnerOrAdmin } = require('../utils');
+const { parseHexColor, formatHexColor, getEmbedColor, hasCommandAccess, isOwnerOrAdmin } = require('../utils');
 const { v2Container, v2Text, v2Separator, v2Panel, v2Notice, replyV2 } = require('../v2');
 
 const pendingTemplateForms = new Map(); // token -> { guildId, key, name, mode, presetTitle, presetColor, isEdit, expiresAt }
@@ -27,6 +27,10 @@ function saveGuildTemplate(guildId, key, tpl) {
   DB.setConfigField(guildId, 'templates', all);
 }
 
+function decodeTemplateEscapes(text) {
+  return String(text || '').replace(/\\n/g, '\n');
+}
+
 function buildTemplateMessagePayload(tpl, guildId, { allowPings = false, replyTo = null } = {}) {
   const cfg = DB.getConfig(guildId);
   const allowedMentions = allowPings ? { parse: ['users', 'roles'] } : { parse: [] };
@@ -41,7 +45,7 @@ function buildTemplateMessagePayload(tpl, guildId, { allowPings = false, replyTo
       inner.push(v2Text(`### ${tpl.title}`));
       inner.push(v2Separator(true, 1));
     }
-    inner.push(v2Text(tpl.content));
+    inner.push(v2Text(String(tpl.content || '').slice(0, 3900)));
     return {
       components: [v2Container(inner, color)],
       flags: COMPONENTS_V2_FLAG,
@@ -141,8 +145,8 @@ async function handleTemplateModalSubmit(interaction) {
 
   const gid = meta.guildId;
   const cfg = DB.getConfig(gid);
-  if (!isAuthorized(interaction.member, cfg)) {
-    await replyV2(interaction, v2Notice('❌ Only staff, admins, or the owner can manage templates.'), { ephemeral: true });
+  if (!hasCommandAccess(interaction.member, cfg, 'template')) {
+    await replyV2(interaction, v2Notice('❌ You don\'t have permission to manage templates.'), { ephemeral: true });
     return true;
   }
 
@@ -221,8 +225,8 @@ function handleTemplateAutocomplete(interaction) {
 async function handleTemplateSlash(interaction) {
   const gid = interaction.guild.id;
   const cfg = DB.getConfig(gid);
-  if (!isAuthorized(interaction.member, cfg)) {
-    return replyV2(interaction, v2Notice('❌ Only staff, admins, or the owner can use `/template`.'), { ephemeral: true });
+  if (!hasCommandAccess(interaction.member, cfg, 'template')) {
+    return replyV2(interaction, v2Notice('❌ You don\'t have permission to use `/template`.'), { ephemeral: true });
   }
 
   const sub = interaction.options.getSubcommand(true);
@@ -256,7 +260,8 @@ async function handleTemplateSlash(interaction) {
     }
 
     const mode = interaction.options.getString('format', true);
-    const inlineMsg = interaction.options.getString('message');
+    const inlineMsgRaw = interaction.options.getString('message');
+    const inlineMsg = inlineMsgRaw !== null ? decodeTemplateEscapes(inlineMsgRaw) : null;
     const inlineTitle = interaction.options.getString('title')?.trim() || null;
     const inlineColorRaw = interaction.options.getString('color')?.trim() || null;
 
@@ -314,7 +319,11 @@ async function handleTemplateSlash(interaction) {
   if (sub === 'preview') {
     const payload = buildTemplateMessagePayload(tpl, gid, { allowPings: false });
     if (tpl.mode === 'embed') {
-      return interaction.reply({ ...payload, ephemeral: true }).catch(() => {});
+      return replyV2(interaction, payload.components, {
+        ephemeral: true,
+        allowedMentions: { parse: [] },
+        guildId: gid,
+      });
     }
     return interaction.reply({
       content: `**Preview — ${tpl.name}** (\`Plain Text\`)\n${'─'.repeat(24)}\n${payload.content}`,
@@ -325,7 +334,8 @@ async function handleTemplateSlash(interaction) {
 
   if (sub === 'edit') {
     const newMode = interaction.options.getString('format') || tpl.mode;
-    const inlineMsg = interaction.options.getString('message');
+    const inlineMsgRaw = interaction.options.getString('message');
+    const inlineMsg = inlineMsgRaw !== null ? decodeTemplateEscapes(inlineMsgRaw) : null;
     const inlineTitle = interaction.options.getString('title');
     const inlineColorRaw = interaction.options.getString('color')?.trim();
 
@@ -384,13 +394,20 @@ async function handleTemplateSlash(interaction) {
 
   if (sub === 'send') {
     const ch = interaction.options.getChannel('channel') || interaction.channel;
+    if (!ch?.isTextBased?.()) {
+      return replyV2(interaction, v2Notice('❌ Pick a valid text channel to send the template into.'), { ephemeral: true });
+    }
     const replyTo = interaction.options.getString('reply_to')?.trim() || null;
     const allowPings = (interaction.options.getBoolean('allow_pings') ?? false) && isOwnerOrAdmin(interaction.member);
 
     const payload = buildTemplateMessagePayload(tpl, gid, { allowPings, replyTo });
-    const sent = await ch.send(payload).catch(() => null);
+    let sendError = null;
+    const sent = await ch.send(payload).catch(err => {
+      sendError = err?.message || 'Missing permissions or invalid channel.';
+      return null;
+    });
     if (!sent) {
-      return replyV2(interaction, v2Notice('❌ Failed to send template in that channel (check bot permissions).'), { ephemeral: true });
+      return replyV2(interaction, v2Notice(`❌ Failed to send template in <#${ch.id}>: ${sendError}`), { ephemeral: true });
     }
     return replyV2(interaction, v2Notice(
       `✅ Sent template **${tpl.name}** (\`${tpl.mode === 'embed' ? 'Embed' : 'Plain Text'}\`) in <#${ch.id}>.`

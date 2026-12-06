@@ -21,6 +21,8 @@ const PLAYER_CATEGORIES = [
     summary: 'Core commands open to everyone',
     commands: [
       { name: `${PREFIX}help`, desc: 'Open this interactive command list (also `/help`).' },
+      { name: `/profile  (or ${PREFIX}profile · ${PREFIX}p)`, desc: 'View your personal Level, 60-day OwOs, donor/boost status, and toggle Ping & Perk gradient roles.' },
+      { name: `/level view · /level leaderboard  (or ${PREFIX}lvl · ${PREFIX}lvl lb)`, desc: 'Check 100-level message progress, dot progress bar, or server level rankings.' },
       { name: '/whois [user]', desc: 'Inspect member info, messages sent, roles, staff checks, and server payout earnings.' },
       { name: `/earnings [user]  (or ${PREFIX}earnings)`, desc: 'Check how much cowoncy you have earned from server payout channels.' },
       { name: `${PREFIX}mail`, desc: 'Open your Mail inbox for Pray/Curse claims and Private rewards (also `-mailbox`, `/mail`).' },
@@ -212,7 +214,8 @@ const ADMIN_CATEGORIES = [
       { name: `${PREFIX}sticky [-e]  ·  ${PREFIX}sticky off`, desc: 'Reply (or pass text) to stick a plain message, or add `-e` at the end for an embed (Staff+).' },
       { name: `/say  ·  /whois  ·  /template  ·  /message-scan`, desc: 'Send messages as Dike, inspect members, manage templates, or scan server message history (Admin+).' },
       { name: `/server-stats post · color · refresh · staff-roles · disable`, desc: 'Post & customize the live auto-updating Server Stats V2 embed (Admin+).' },
-      { name: `/boost channel · perks-channel · role · notice-channel · extend-duration · test · grant · status`, desc: 'Configure custom booster congrats, 2-boost channel/role perks & donor time extensions (Admin+).' },
+      { name: `/boost perks · channel · test · grant · revoke · extend · status`, desc: 'Post Boost Benefits panel, congrats channel, 7d grace period & 2-boost management (Admin+).' },
+      { name: `/level channel · /level config  ·  /access grant · revoke · list · clear`, desc: 'Configure message leveling and grant specific roles access to commands like sticky or template (Admin+).' },
       { name: `/boss-lock  (or ${PREFIX}bl / ${PREFIX}bu)`, desc: 'Server-wide OwO Guild Boss lock, auto-timer sync, `/boss-lock setup` (unlock channel) & `/boss-lock role`.' },
       { name: '/ghost add · /ghost list · /ghost remove', desc: 'Schedule, list, or remove recurring ghost role pings (Admin/Owner).' },
       { name: '/vc join', desc: 'Join a voice channel and stay connected while Dike is online (Owner only).' },

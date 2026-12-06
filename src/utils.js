@@ -152,6 +152,38 @@ function isBossLockAuthorized(member, cfg) {
   if (!member) return false;
   if (isAuthorized(member, cfg)) return true;
   if (cfg?.boss_role_id && member.roles?.cache?.has(cfg.boss_role_id)) return true;
+  const extra = cfg?.command_access?.['boss-lock'];
+  if (Array.isArray(extra) && extra.some(rid => member.roles?.cache?.has(rid))) return true;
+  return false;
+}
+
+const GRANTABLE_COMMANDS = Object.freeze({
+  sticky:          { label: '-sticky', desc: 'Create/remove sticky messages' },
+  template:        { label: '/template', desc: 'Create, edit, preview, send & delete templates' },
+  say:             { label: '/say', desc: 'Send a message as Dike' },
+  'boss-lock':     { label: '/boss-lock · -bl/-bu', desc: 'Lock/unlock server for Guild Boss' },
+  d:               { label: '-d', desc: 'Post divider image' },
+  hunt:            { label: '-hunt', desc: 'Start/unlock/stop hunt events' },
+  v:               { label: '-v', desc: 'Send vouch reminder cards' },
+  pending:         { label: '-pending / -vs', desc: 'List pending vouches' },
+  banned:          { label: '-banned', desc: 'List active reward-banned players' },
+  paid:            { label: '-paid', desc: 'Manually log vouch payment' },
+  vouched:         { label: '-vouched', desc: 'Manually mark pending vouch done' },
+  'vouch-clear':   { label: '/vouch-clear', desc: 'Clear a pending vouch entry' },
+  'daily-check':   { label: '/daily-check · -dailycheck', desc: 'Run daily OwO role check' },
+  'weekly-check':  { label: '/weekly-check · -weeklycheck', desc: 'Run weekly 500+ OwO check' },
+  'weekly-paid':   { label: '/weekly-paid', desc: 'Mark weekly 500+ reward paid' },
+  'announce-test': { label: '/announce-test', desc: 'Preview Monday hunt payout announcement' },
+  ahelp:           { label: '/ahelp · -ahelp', desc: 'View staff/admin command menu' },
+});
+
+function hasCommandAccess(member, cfg, cmdKey) {
+  if (!member) return false;
+  if (isAuthorized(member, cfg)) return true;
+  const key = String(cmdKey || '').toLowerCase();
+  if (key === 'boss-lock' && cfg?.boss_role_id && member.roles?.cache?.has(cfg.boss_role_id)) return true;
+  const allowedRoles = cfg?.command_access?.[key];
+  if (Array.isArray(allowedRoles) && allowedRoles.some(rid => member.roles?.cache?.has(rid))) return true;
   return false;
 }
 
@@ -430,7 +462,7 @@ async function reactWithCustomEmoji(message, cfg, emojiKey, fallbackEmoji = null
 module.exports = {
   fmt, nf, getEmoji, getStyle, isSoftStyle, getStyleEmoji, isCustomEmojiBound, parseEmojiObject, swordDivider, loopDivider, spacedTitle, spacedSubtitle, getBanner,
   parseHexColor, formatHexColor, getEmbedColor, getWelcomeColor,
-  isOwner, isOwnerOrAdmin, isAuthorized, isBossLockAuthorized, tryDelete, reactWithCustomEmoji,
+  isOwner, isOwnerOrAdmin, isAuthorized, isBossLockAuthorized, GRANTABLE_COMMANDS, hasCommandAccess, tryDelete, reactWithCustomEmoji,
   AMOUNT_TOKEN_REGEX, stripMarkup, stripMarkdownEmphasis,
   parseAmount, parseDuration, fmtDuration, longSetTimeout,
   getPTDateParts, dayKey, todayKey, weekKey, listDayKeys, getStatRangeKeys,

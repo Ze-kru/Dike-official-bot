@@ -9,7 +9,7 @@ const {
 const DB = require('../../db');
 const { COLOR_SUCCESS, COLOR_DANGER, COLOR_WARNING } = require('../constants');
 const {
-  getStyleEmoji, getEmbedColor, spacedTitle, spacedSubtitle, loopDivider, formatHexColor, isOwner, isOwnerOrAdmin,
+  getEmoji, getStyleEmoji, getEmbedColor, spacedTitle, spacedSubtitle, loopDivider, formatHexColor, isOwner, isOwnerOrAdmin,
 } = require('../utils');
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle,
@@ -21,6 +21,7 @@ const HOUR = 3_600_000;
 const MONTH = 30 * DAY;
 const MAX_DURATION = 3650 * DAY;
 const EDIT_COOLDOWN_MS = 7 * DAY;
+const BOOST_GRACE_MS = 7 * DAY;
 const KINDS = ['channel', 'role'];
 
 const NAMED_COLORS = Object.freeze({
@@ -163,21 +164,28 @@ async function withMemberLock(guildId, userId, fn) {
   }
 }
 
-function channelTopic(resource) {
+function channelTopic(resource, graceUntil = null) {
   const start = Math.floor(resource.startedAt / 1000);
+  if (resource.boostBound && graceUntil && graceUntil > Date.now()) {
+    const gEnd = Math.floor(graceUntil / 1000);
+    return `Dike:${resource.token} · Boost Grace (7d) · Re-boost 2x before <t:${gEnd}:R>`;
+  }
   if (resource.boostBound && resource.expiresAt && resource.expiresAt > Date.now()) {
     const end = Math.floor(resource.expiresAt / 1000);
     return `Dike:${resource.token} · Boost + Donor perk · Start <t:${start}:R> · Donor ends <t:${end}:R>`;
   }
   if (resource.boostBound) {
-    return `Dike:${resource.token} · Server Booster perk · Start <t:${start}:R> · Active while boosting`;
+    return `Dike:${resource.token} · Server Booster perk · Start <t:${start}:R> · Active while boosting (2x)`;
   }
   const end = Math.floor(resource.expiresAt / 1000);
   return `Dike:${resource.token} · Private reward · Start <t:${start}:R> · End <t:${end}:R>`;
 }
 
-function formatExpiryLabel(resource) {
+function formatExpiryLabel(resource, graceUntil = null) {
   if (!resource) return 'Expired';
+  if (resource.boostBound && graceUntil && graceUntil > Date.now()) {
+    return `Grace Period ends <t:${Math.ceil(graceUntil / 1000)}:R> *(re-boost 2x to keep)*`;
+  }
   if (resource.boostBound && (!resource.expiresAt || resource.expiresAt <= Date.now())) {
     return 'While Boosting';
   }
@@ -299,29 +307,78 @@ async function notifyPrivateGrant(guild, userId, items, { skipChannel = false, s
   }
 }
 
+async function notifyBoostGraceStarted(guild, userId, graceUntil) {
+  const cfg = DB.getConfig(guild.id);
+  const ub = getEmoji(cfg, 'utilityBoosting');
+  const unix = Math.ceil(graceUntil / 1000);
+  const user = await guild.client.users.fetch(userId).catch(() => null);
+  if (user) {
+    await sendV2(user, v2Panel({
+      title: spacedTitle(cfg, 'Boost Grace Period (1 Week)', 'warn'),
+      subtitle: spacedSubtitle(cfg, guild.name),
+      body:
+        `${ub}   Your server boost ended or dropped below **2 boosts** in **${guild.name}**.\n\n` +
+        `• **Grace Period Ends** ⋮ <t:${unix}:F> (<t:${unix}:R>)\n` +
+        `• **What happens next** ⋮ Re-boost the server with **2 boosts** within **7 days** to keep your Custom Channel & Custom Role.\n` +
+        `• If not re-boosted before <t:${unix}:R>, both your custom channel and custom role will be deleted *(any paid donor time is preserved)*.`,
+      footer: guild.name,
+      accentColor: COLOR_WARNING,
+    })).catch(() => {});
+  }
+  await sendPrivateLog(
+    guild,
+    'Boost Grace Period Started',
+    `**Member** ⋮ <@${userId}>\n**Grace Expires** ⋮ <t:${unix}:F> (<t:${unix}:R>)`,
+    COLOR_WARNING
+  );
+}
+
 async function reconcileMember(guild, userId) {
   const now = Date.now();
   const state = DB.getPrivateMember(guild.id, userId);
   state.boostBank ||= { channel: false, role: false };
 
   const hasAnyBoostTracked = Boolean(
-    KINDS.some(k => state.resources[k]?.boostBound || state.boostBank[k])
+    KINDS.some(k => state.resources[k]?.boostBound || state.boostBank[k]) || state.boostGraceUntil
   );
-  let stillBoosting = true;
+  let boostQualified = true;
   if (hasAnyBoostTracked) {
     const member = await guild.members.fetch(userId).catch(() => null);
-    stillBoosting = Boolean(member?.premiumSinceTimestamp);
-    if (!stillBoosting) {
-      let bankCleared = false;
-      for (const k of KINDS) {
-        if (state.boostBank[k]) {
-          state.boostBank[k] = false;
-          bankCleared = true;
-        }
-      }
-      if (bankCleared) {
+    const boostSt = DB.getBoostMemberState(guild.id, userId);
+    const hasManualGrant = Boolean(boostSt?.manual_grant && (boostSt.count || 0) >= 2);
+    const hasBoostPresence = Boolean(member?.premiumSinceTimestamp) || hasManualGrant;
+    const belowTwoTracked = Boolean(boostSt && typeof boostSt.count === 'number' && boostSt.count < 2 && !hasManualGrant);
+    boostQualified = hasBoostPresence && !belowTwoTracked;
+
+    if (boostQualified) {
+      if (state.boostGraceUntil) {
+        state.boostGraceUntil = null;
         state.revision++;
         DB.savePrivateMember(guild.id, userId, state);
+      }
+    } else {
+      if (!state.boostGraceUntil) {
+        state.boostGraceUntil = now + BOOST_GRACE_MS;
+        state.revision++;
+        DB.savePrivateMember(guild.id, userId, state);
+        await notifyBoostGraceStarted(guild, userId, state.boostGraceUntil);
+      }
+      if (now >= state.boostGraceUntil) {
+        let clearedAny = false;
+        for (const k of KINDS) {
+          if (state.boostBank[k]) {
+            state.boostBank[k] = false;
+            clearedAny = true;
+          }
+          if (state.resources[k]?.boostBound) {
+            state.resources[k].boostBound = false;
+            clearedAny = true;
+          }
+        }
+        state.boostGraceUntil = null;
+        if (clearedAny) state.revision++;
+        DB.savePrivateMember(guild.id, userId, state);
+        DB.saveBoostMemberState(guild.id, userId, null);
       }
     }
   }
@@ -330,20 +387,15 @@ async function reconcileMember(guild, userId) {
     const res = state.resources[kind];
     if (!res) continue;
 
-    if (res.boostBound && !stillBoosting) {
-      res.boostBound = false;
-      state.revision++;
-      DB.savePrivateMember(guild.id, userId, state);
-    }
-
-    const boostProtects = Boolean(res.boostBound && stillBoosting);
+    const inGrace = Boolean(res.boostBound && state.boostGraceUntil && now < state.boostGraceUntil);
+    const boostProtects = Boolean(res.boostBound && (boostQualified || inGrace));
     const expired = !boostProtects && (res.status === 'deleting' || !res.expiresAt || res.expiresAt <= now);
 
     if (expired) {
       const item = res.id
         ? await (kind === 'channel' ? guild.channels : guild.roles).fetch(res.id).catch(() => null)
         : null;
-      if (item) await item.delete('Dike private reward expired or boost withdrawn').catch(() => {});
+      if (item) await item.delete('Dike private reward expired or boost grace ended').catch(() => {});
       delete state.resources[kind];
       state.revision++;
       DB.savePrivateMember(guild.id, userId, state);
@@ -356,8 +408,8 @@ async function reconcileMember(guild, userId) {
         delete state.resources[kind];
         state.revision++;
         DB.savePrivateMember(guild.id, userId, state);
-      } else if (kind === 'channel' && item.topic !== channelTopic(res)) {
-        await item.edit({ topic: channelTopic(res) }).catch(() => {});
+      } else if (kind === 'channel' && item.topic !== channelTopic(res, state.boostGraceUntil)) {
+        await item.edit({ topic: channelTopic(res, state.boostGraceUntil) }).catch(() => {});
       }
     }
   }
@@ -483,9 +535,10 @@ async function claimPrivateItem(guild, userId, kind, input, expectedRevision) {
       });
       resObj.id = created.id;
       state.resources.channel = resObj;
+      const ubEmoji = getEmoji(DB.getConfig(guild.id), 'utilityBoosting');
       await created.send({
         content: hasBoostPerk
-          ? `**<:utility_boosting:1578699439378534501> |** <@${userId}> claimed their Server Booster custom channel!`
+          ? `**${ubEmoji} |** <@${userId}> claimed their Server Booster custom channel!`
           : `**🎉 |** <@${userId}> claimed this channel!`,
         allowedMentions: { users: [userId] },
       }).catch(() => {});
@@ -599,6 +652,10 @@ async function grantTwoBoostPerks(guild, userId, extendMs = MONTH) {
     await reconcileMember(guild, userId);
     const state = DB.getPrivateMember(guild.id, userId);
     state.boostBank ||= { channel: false, role: false };
+    if (state.boostGraceUntil) {
+      state.boostGraceUntil = null;
+      state.revision++;
+    }
     const now = Date.now();
     const results = [];
     let extendedChannelTopic = false;
@@ -660,14 +717,33 @@ async function grantTwoBoostPerks(guild, userId, extendMs = MONTH) {
   });
 }
 
-async function revokeBoostPerks(guild, userId) {
+async function revokeBoostPerks(guild, userId, { immediate = false, reason = 'Boost withdrawn' } = {}) {
   return withMemberLock(guild.id, userId, async () => {
     const state = DB.getPrivateMember(guild.id, userId);
     state.boostBank ||= { channel: false, role: false };
     const now = Date.now();
     const removedKinds = [];
     const keptKinds = [];
+    const hasBoostPerks = KINDS.some(k => state.boostBank[k] || state.resources[k]?.boostBound);
 
+    if (!immediate && hasBoostPerks) {
+      if (!state.boostGraceUntil || state.boostGraceUntil <= now) {
+        state.boostGraceUntil = now + BOOST_GRACE_MS;
+        state.revision++;
+        DB.savePrivateMember(guild.id, userId, state);
+        await notifyBoostGraceStarted(guild, userId, state.boostGraceUntil);
+      }
+      for (const kind of KINDS) {
+        const res = state.resources[kind];
+        if (kind === 'channel' && res?.boostBound && res.id) {
+          const ch = await guild.channels.fetch(res.id).catch(() => null);
+          if (ch) await ch.edit({ topic: channelTopic(res, state.boostGraceUntil) }).catch(() => {});
+        }
+      }
+      return { graceUntil: state.boostGraceUntil, removedKinds, keptKinds };
+    }
+
+    state.boostGraceUntil = null;
     for (const kind of KINDS) {
       if (state.boostBank[kind]) {
         state.boostBank[kind] = false;
@@ -681,12 +757,12 @@ async function revokeBoostPerks(guild, userId) {
         keptKinds.push(kind);
         if (kind === 'channel' && res.id) {
           const ch = await guild.channels.fetch(res.id).catch(() => null);
-          if (ch) await ch.edit({ topic: channelTopic(res) }).catch(() => {});
+          if (ch) await ch.edit({ topic: channelTopic(res, null) }).catch(() => {});
         }
       } else {
         if (res.id) {
           const item = await (kind === 'channel' ? guild.channels : guild.roles).fetch(res.id).catch(() => null);
-          if (item) await item.delete('Server boost withdrawn — boost perk ended').catch(() => {});
+          if (item) await item.delete(`Dike boost perks ended (${reason})`).catch(() => {});
         }
         delete state.resources[kind];
         removedKinds.push(kind);
@@ -695,16 +771,62 @@ async function revokeBoostPerks(guild, userId) {
     }
 
     DB.savePrivateMember(guild.id, userId, state);
+    if (immediate) DB.saveBoostMemberState(guild.id, userId, null);
 
     if (removedKinds.length) {
       await sendPrivateLog(
         guild,
         'Boost Perks Removed',
-        `**Member** ⋮ <@${userId}>\n**Removed** ⋮ ${removedKinds.join(', ')}\n**Reason** ⋮ Boost withdrawn`,
+        `**Member** ⋮ <@${userId}>\n**Removed** ⋮ ${removedKinds.join(', ')}\n**Reason** ⋮ ${reason}`,
         COLOR_WARNING
       );
     }
-    return { removedKinds, keptKinds };
+    return { graceUntil: null, removedKinds, keptKinds };
+  });
+}
+
+async function extendBoostGraceOrTime(guild, userId, amountMs) {
+  return withMemberLock(guild.id, userId, async () => {
+    const state = DB.getPrivateMember(guild.id, userId);
+    const now = Date.now();
+    const notes = [];
+
+    if (state.boostGraceUntil && state.boostGraceUntil > now) {
+      state.boostGraceUntil += amountMs;
+      notes.push(`Boost grace period extended → ends <t:${Math.ceil(state.boostGraceUntil / 1000)}:R>`);
+    }
+
+    for (const kind of KINDS) {
+      const res = state.resources[kind];
+      if (!res || res.status !== 'active') continue;
+      if (res.boostBound && (!res.expiresAt || res.expiresAt <= now)) {
+        res.expiresAt = now + amountMs;
+        notes.push(`**${kind}** protected with **+${formatPrivateDuration(amountMs)}** timed buffer (ends <t:${Math.ceil(res.expiresAt / 1000)}:R>)`);
+      } else if (res.expiresAt && res.expiresAt > now) {
+        res.expiresAt += amountMs;
+        notes.push(`**${kind}** expiry extended → <t:${Math.ceil(res.expiresAt / 1000)}:R>`);
+      }
+      if (kind === 'channel' && res.id) {
+        const ch = await guild.channels.fetch(res.id).catch(() => null);
+        if (ch) await ch.edit({ topic: channelTopic(res, state.boostGraceUntil) }).catch(() => {});
+      }
+    }
+
+    if (!notes.length) {
+      const hasBank = KINDS.some(k => state.boostBank?.[k] || (state.bank?.[k] || 0) > 0);
+      if (hasBank) {
+        for (const kind of KINDS) {
+          state.bank[kind] = (state.bank[kind] || 0) + amountMs;
+        }
+        notes.push(`Added **+${formatPrivateDuration(amountMs)}** to Mail balance for channel & role`);
+      }
+    }
+
+    if (notes.length) {
+      state.revision++;
+      DB.savePrivateMember(guild.id, userId, state);
+    }
+    return notes;
   });
 }
 
@@ -832,7 +954,7 @@ async function sendPrivateMeCard(target, guildId, userId) {
   const lines = active.length
     ? active.map(k => {
         const it = state.resources[k];
-        return `${sp}   **${k === 'channel' ? 'Channel' : 'Custom Role'}** ⋮ ${k === 'channel' ? `<#${it.id}>` : `<@&${it.id}>`}\n› **Duration** ⋮ ${formatExpiryLabel(it)}`;
+        return `${sp}   **${k === 'channel' ? 'Channel' : 'Custom Role'}** ⋮ ${k === 'channel' ? `<#${it.id}>` : `<@&${it.id}>`}\n› **Duration** ⋮ ${formatExpiryLabel(it, state.boostGraceUntil)}`;
       })
     : [`${sp}   No active private channel or custom role right now.`];
 
@@ -1003,7 +1125,7 @@ async function handlePrivateInteraction(client, interaction) {
         const mention = pv.kind === 'channel' ? `<#${res.id}>` : `<@&${res.id}>`;
         await interaction.editReply(v2Payload(v2Panel({
           title: spacedTitle(DB.getConfig(guildId), `${pv.kind === 'channel' ? 'Channel' : 'Custom Role'} Claimed!`, 'vouched'),
-          body: `**Item** ⋮ ${mention}\n**Duration** ⋮ ${formatExpiryLabel(res)}`,
+          body: `**Item** ⋮ ${mention}\n**Duration** ⋮ ${formatExpiryLabel(res, DB.getPrivateMember(guildId, userId).boostGraceUntil)}`,
           accentColor: COLOR_SUCCESS,
         }), { allowedMentions: { parse: [] }, guildId }));
       } else if (pv.action === 'edit') {
@@ -1354,6 +1476,7 @@ async function handlePrivatePrefixCommand(message, args, cfg) {
 module.exports = {
   KINDS,
   MONTH,
+  BOOST_GRACE_MS,
   EDIT_COOLDOWN_MS,
   parsePrivateDuration,
   formatPrivateDuration,
@@ -1363,6 +1486,7 @@ module.exports = {
   giftOrExtendPrivate,
   grantTwoBoostPerks,
   revokeBoostPerks,
+  extendBoostGraceOrTime,
   revokeAllPrivateRewards,
   sendPrivateMeCard,
   sendPrivateEditPrompt,

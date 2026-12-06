@@ -27,6 +27,7 @@ const { reconcileAllModTimers, enforceActiveMuteOnJoin, startModSweeper } = requ
 const { restoreBossLockTimers, handleOwOBossMessage } = require('./src/features/bossLock');
 const { syncMemberVanityTag, handleUserVanityUpdate } = require('./src/features/vanityTag');
 const { recordLiveUserMessage } = require('./src/features/messages');
+const { syncGuildLevelsFromMessageStats, processLevelMessage } = require('./src/features/leveling');
 const { handleBoostSystemMessage, handleMemberBoostUpdate } = require('./src/features/boosts');
 const { startServerStatsUpdater } = require('./src/features/serverStats');
 const {
@@ -101,9 +102,10 @@ client.once('ready', async () => {
   restoreVoiceAndStartWatchdog(client);
   startServerStatsUpdater(client);
 
-  // Warm member caches in background so guildMemberUpdate sees accurate oldMember roles
+  // Warm member caches in background & sync level progression from stored message stats
   for (const guild of client.guilds.cache.values()) {
     guild.members.fetch().catch(() => {});
+    try { syncGuildLevelsFromMessageStats(guild.id); } catch (_) {}
   }
 });
 
@@ -153,6 +155,9 @@ client.on('messageCreate', async (message) => {
 
   if (!message.system && !message.author?.bot && message.author?.id) {
     recordLiveUserMessage(gid, message.author.id, message.createdTimestamp || Date.now());
+    void processLevelMessage(client, message, cfg).catch(err =>
+      console.error('[Leveling] message error:', err.message)
+    );
   }
 
   bumpSticky(client, message);

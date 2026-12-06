@@ -6,13 +6,12 @@ const {
   getEmoji, getEmbedColor, spacedTitle, spacedSubtitle, loopDivider,
 } = require('../utils');
 const {
-  ActionRowBuilder, ButtonBuilder, ButtonStyle,
-  v2Container, v2Text, v2Separator, v2Panel, v2Notice, v2Payload, sendV2,
+  v2Container, v2Text, v2Separator, v2Panel, sendV2,
 } = require('../v2');
 const {
   MONTH, formatPrivateDuration, grantTwoBoostPerks, revokeBoostPerks,
 } = require('./privateRewards');
-const { sendMailBox } = require('./mail');
+const { getSelfRolesConfig } = require('./selfRoles');
 
 // Discord Gateway MessageType values for Server Boost system messages:
 // 8 = USER_PREMIUM_GUILD_SUBSCRIPTION, 9/10/11 = Tier 1/2/3 achievements.
@@ -35,7 +34,59 @@ function summarizeBoostGrantResults(results = [], extendMs = MONTH) {
   return { unlockedKinds, extendedItems, durText };
 }
 
-function buildBoosterCongratsComponents(guild, userId, { boostCount = 1, results = [], cfg = null, isTest = false } = {}) {
+function buildBoosterPerksComponents(guild, cfg = null) {
+  cfg = cfg || DB.getConfig(guild.id);
+  const ub = getEmoji(cfg, 'utilityBoosting');
+  const boosterRole = resolveBoosterRoleMention(guild, cfg);
+  const sr = getSelfRolesConfig(guild.id);
+  const selfRolesRef = sr?.channelId ? `<#${sr.channelId}>` : '#self-roles';
+
+  const body =
+    `**1 boost** ${ub}\n` +
+    `• You will have Exclusive special ${boosterRole} role\n` +
+    `• Your name will appear at the top of the server list\n` +
+    `• You can change your server nickname\n` +
+    `• Access to booster Category\n` +
+    `• You can send gifs and pics.\n` +
+    `• You can choose gradient colour roles from ${selfRolesRef}\n` +
+    `• Entry in booster specific giveaways [ less entries higher chances of winning]\n\n` +
+    `**2 boost** ${ub} ${ub}\n` +
+    `• Previous Boost Perks\n` +
+    `• Claim Private/Public Custom Channel\n` +
+    `• Custom role\n\n` +
+    `**Note :**\n` +
+    `All the above perks stay active as long as the boost is not withdrawn *(2-boost custom channel & role get a **1-week grace period** before deletion if boosts end)*.`;
+
+  const accent = typeof cfg?.embed_color === 'number' ? cfg.embed_color : COLOR_WEEKLY;
+  return [
+    v2Container([
+      v2Text(`## Boost Benefits ${ub}\n> ${spacedSubtitle(cfg, guild.name)}`),
+      v2Separator(true, 1),
+      v2Text(body),
+      v2Separator(true, 1),
+      v2Text(`-# ${ub} Server Boost Perks • ${guild.name}`),
+    ], accent),
+  ];
+}
+
+async function postBoosterPerksMessage(guild, channel) {
+  const cfg = DB.getConfig(guild.id);
+  DB.setConfigField(guild.id, 'boost_perks_channel_id', channel.id);
+  const payload = buildBoosterPerksComponents(guild, DB.getConfig(guild.id));
+  const sent = await sendV2(channel, payload, { allowedMentions: { parse: [] }, guildId: guild.id });
+  if (!sent) throw new Error('Could not send the Boost Benefits message in that channel (check bot permissions).');
+  DB.setConfigField(guild.id, 'boost_perks_message_id', sent.id);
+  return sent;
+}
+
+function buildBoosterCongratsComponents(guild, userId, {
+  boostCount = 1,
+  results = [],
+  cfg = null,
+  isTest = false,
+  dmSent = false,
+  dmFailed = false,
+} = {}) {
   cfg = cfg || DB.getConfig(guild.id);
   const ub = getEmoji(cfg, 'utilityBoosting');
   const wb = getEmoji(cfg, 'whiteBoost');
@@ -52,6 +103,8 @@ function buildBoosterCongratsComponents(guild, userId, { boostCount = 1, results
     ? spacedTitle(cfg, `Thank You for ${boostCount}x Boosting!`, 'whiteBoost')
     : spacedTitle(cfg, `Thank You for Boosting ${guild.name}!`, 'utilityBoosting');
 
+  // Always ping the booster directly in both 1-boost and 2-boost congrats cards.
+  // Never attach buttons here because the announcement/congrats channel is read-only.
   const lines = [
     `${wb}   <@${userId}>`,
     '',
@@ -59,60 +112,60 @@ function buildBoosterCongratsComponents(guild, userId, { boostCount = 1, results
   ];
 
   if (isDoublePlus) {
-    lines.push(`${sp}   **2+ Boost Perks** ⋮ Active as long as your boost stays on the server!`);
+    lines.push(`${sp}   **2 boost** = Private/Public Custom Channel & Custom Role *(while boosting)*`);
     if (unlockedKinds.length) {
-      const labels = unlockedKinds.map(k => (k === 'channel' ? '**Private/Public Custom Channel**' : '**Custom Role**')).join(' & ');
-      lines.push(`${ub}   **Unlocked:** ${labels} — claim & customize via \`-mail\` (or the button below)!`);
+      const labels = unlockedKinds
+        .map(k => (k === 'channel' ? '**Private/Public Custom Channel**' : '**Custom Role**'))
+        .join(' & ');
+      if (dmFailed) {
+        lines.push(`${ub}   Unlocked ${labels} — your DMs are closed, so run \`-mail\` in the server to claim & customize!`);
+      } else if (dmSent) {
+        lines.push(`${ub}   Unlocked ${labels} — check your DMs or run \`-mail\` to claim & customize!`);
+      } else {
+        lines.push(`${ub}   Unlocked ${labels} — run \`-mail\` in the server to claim & customize!`);
+      }
     }
     if (extendedItems.length) {
       const labels = extendedItems.map(r => (r.kind === 'channel' ? 'Private Channel' : 'Custom Role')).join(' & ');
       lines.push(`${ub}   **Donor Time Increased:** Your existing ${labels} got **+${durText}**!`);
     }
   } else {
-    lines.push(`${sp}   **2 Boosts** = Private/Public Custom Channel & Custom Role *(while boosting)*`);
+    lines.push(`${sp}   **2 boost** = Custom role / channel *(while boosting)*`);
   }
 
   lines.push(`${sp}   Check ${perksRef} for all booster perks & gradient color roles.`);
 
   const accent = typeof cfg?.embed_color === 'number' ? cfg.embed_color : COLOR_WEEKLY;
-  const inner = [
-    v2Text(`## ${titleText}\n> ${spacedSubtitle(cfg, `${tierText}${isTest ? ' · Preview' : ''}`)}`),
-    v2Separator(true, 1),
-    v2Text(lines.join('\n')),
-    v2Separator(true, 1),
-    v2Text(`${loopDivider(cfg)}\n-# ${ub} Thank you for supporting ${guild.name}!`),
+  return [
+    v2Container([
+      v2Text(`## ${titleText}\n> ${spacedSubtitle(cfg, `${tierText}${isTest ? ' · Preview' : ''}`)}`),
+      v2Separator(true, 1),
+      v2Text(lines.join('\n')),
+      v2Separator(true, 1),
+      v2Text(`${loopDivider(cfg)}\n-# ${ub} Thank you for supporting ${guild.name}!`),
+    ], accent),
   ];
-
-  if (unlockedKinds.length) {
-    const row = new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId(`boost_mail:${guild.id}:${userId}`)
-        .setLabel('Claim Channel & Role (-mail)')
-        .setStyle(ButtonStyle.Primary)
-    );
-    inner.push(v2Separator(true, 1), row.toJSON());
-  }
-
-  return [v2Container(inner, accent)];
 }
 
-async function sendAutomatedBoostChannelAndRoleNotices(guild, userId, results, cfg) {
+async function sendTwoBoostDirectDM(guild, userId, results, cfg) {
   const extendMs = getBoostExtendMs(cfg);
   const { unlockedKinds, extendedItems, durText } = summarizeBoostGrantResults(results, extendMs);
-  if (!unlockedKinds.length && !extendedItems.length) return;
+  if (!unlockedKinds.length && !extendedItems.length) {
+    return { dmSent: false, dmFailed: false };
+  }
 
   const ub = getEmoji(cfg, 'utilityBoosting');
   const wb = getEmoji(cfg, 'whiteBoost');
   const sp = getEmoji(cfg, 'sparkle');
-  const settings = DB.getPrivateSettings(guild.id);
-  const noticeChannelId = cfg?.boost_notice_channel_id || settings.noticeChannelId || null;
-
   const parts = [];
+
   if (unlockedKinds.length) {
-    const labels = unlockedKinds.map(k => (k === 'channel' ? '**Private/Public Custom Channel**' : '**Custom Role**')).join(' & ');
+    const labels = unlockedKinds
+      .map(k => (k === 'channel' ? '**Private/Public Custom Channel**' : '**Custom Role**'))
+      .join(' & ');
     parts.push(
-      `${ub}   ${labels} unlocked for as long as you keep your boost on **${guild.name}**!\n` +
-      `› Click **Claim Channel & Role** below or type \`-mail\` to set your channel name, visibility, friends, reactions & role color.`
+      `${ub}   Your ${labels} ${unlockedKinds.length > 1 ? 'are' : 'is'} unlocked for as long as you keep **2 boosts** on **${guild.name}**!\n` +
+      `› Run \`-mail\` inside the server to set your channel name, visibility, friends, reactions & role color.`
     );
   }
   if (extendedItems.length) {
@@ -122,50 +175,29 @@ async function sendAutomatedBoostChannelAndRoleNotices(guild, userId, results, c
         ? `• **${label}** extended by **+${durText}** (New expiry <t:${Math.ceil(r.expiresAt / 1000)}:F>)`
         : `• **${label}** Mail balance increased by **+${durText}**`;
     });
-    parts.push(`${wb}   Because you already have a donation item, your duration increased:\n${lines.join('\n')}`);
+    parts.push(`${wb}   Because you already hold a donation item, your duration increased:\n${lines.join('\n')}`);
   }
 
-  // Post automated Channel & Role notice in configured notice channel (if distinct from boost congrats channel)
-  if (noticeChannelId && noticeChannelId !== cfg?.boost_channel_id) {
-    const ch = guild.channels.cache.get(noticeChannelId)
-      || await guild.channels.fetch(noticeChannelId).catch(() => null);
-    if (ch?.isTextBased?.()) {
-      const rows = unlockedKinds.length
-        ? [new ActionRowBuilder().addComponents(
-            new ButtonBuilder()
-              .setCustomId(`boost_mail:${guild.id}:${userId}`)
-              .setLabel('Open Mailbox (-mail)')
-              .setStyle(ButtonStyle.Primary)
-          )]
-        : [];
-      await sendV2(ch, v2Panel({
-        title: spacedTitle(cfg, '2-Boost Custom Channel & Role Perks', 'utilityBoosting'),
-        subtitle: spacedSubtitle(cfg, guild.name),
-        body: `${wb}   <@${userId}>\n\n${parts.join('\n\n')}`,
-        innerRows: rows,
-        footer: 'Perks stay active while your boost remains on the server',
-        accentColor: COLOR_SUCCESS,
-      }), { allowedMentions: { users: [userId] }, guildId: guild.id });
-    }
-  }
-
-  // Send Booster DM notice cleanly
   const user = await guild.client.users.fetch(userId).catch(() => null);
-  if (user) {
-    await sendV2(user, v2Panel({
-      title: spacedTitle(cfg, '2-Boost Perks Unlocked!', 'whiteBoost'),
-      subtitle: spacedSubtitle(cfg, guild.name),
-      body: `${sp}   Thank you for **2+ Server Boosts** in **${guild.name}**!\n\n${parts.join('\n\n')}`,
-      footer: 'Active while your boost stays on the server',
-      accentColor: COLOR_SUCCESS,
-    })).catch(() => {});
-  }
+  if (!user) return { dmSent: false, dmFailed: true };
+
+  const dmSentMsg = await sendV2(user, v2Panel({
+    title: spacedTitle(cfg, '2-Boost Perks Unlocked!', 'whiteBoost'),
+    subtitle: spacedSubtitle(cfg, guild.name),
+    body: `${sp}   Thank you for **2+ Server Boosts** in **${guild.name}**!\n\n${parts.join('\n\n')}`,
+    footer: 'Keep 2 boosts active (7-day grace period applies if ended)',
+    accentColor: COLOR_SUCCESS,
+  })).catch(() => null);
+
+  return { dmSent: Boolean(dmSentMsg), dmFailed: !dmSentMsg };
 }
 
 async function applyTwoBoostGrantIfEligible(guild, userId, boostCount, cfg) {
-  if (boostCount < 2) return [];
+  if (boostCount < 2) return { results: [], dmSent: false, dmFailed: false };
   const prev = DB.getBoostMemberState(guild.id, userId);
-  if (prev?.two_boost_credited) return [];
+  if (prev?.two_boost_credited) {
+    return { results: [], dmSent: false, dmFailed: false };
+  }
 
   const extendMs = getBoostExtendMs(cfg);
   const results = await grantTwoBoostPerks(guild, userId, extendMs);
@@ -178,8 +210,8 @@ async function applyTwoBoostGrantIfEligible(guild, userId, boostCount, cfg) {
     credited_at: Date.now(),
   });
 
-  await sendAutomatedBoostChannelAndRoleNotices(guild, userId, results, cfg);
-  return results;
+  const dmStatus = await sendTwoBoostDirectDM(guild, userId, results, cfg);
+  return { results, ...dmStatus };
 }
 
 async function handleBoostSystemMessage(client, message) {
@@ -216,9 +248,9 @@ async function handleBoostSystemMessage(client, message) {
     initial_msg_id: existing?.initial_msg_id || message.id,
   });
 
-  let grantResults = [];
+  let grantOutcome = { results: [], dmSent: false, dmFailed: false };
   if (newCount >= 2) {
-    grantResults = await applyTwoBoostGrantIfEligible(guild, userId, newCount, cfg);
+    grantOutcome = await applyTwoBoostGrantIfEligible(guild, userId, newCount, cfg);
   }
 
   if (cfg?.boost_channel_id) {
@@ -227,7 +259,13 @@ async function handleBoostSystemMessage(client, message) {
     if (ch?.isTextBased?.()) {
       await sendV2(
         ch,
-        buildBoosterCongratsComponents(guild, userId, { boostCount: newCount, results: grantResults, cfg }),
+        buildBoosterCongratsComponents(guild, userId, {
+          boostCount: newCount,
+          results: grantOutcome.results,
+          cfg,
+          dmSent: grantOutcome.dmSent,
+          dmFailed: grantOutcome.dmFailed,
+        }),
         { allowedMentions: { users: [userId] }, guildId: guild.id }
       );
     }
@@ -251,28 +289,34 @@ async function handleMemberBoostUpdate(oldMember, newMember) {
       started_at: newMember.premiumSinceTimestamp,
       last_boost_at: existing?.last_boost_at || Date.now(),
     });
+    // Clear any active 7-day grace period if they returned with >= 2 tracked boosts
+    const prv = DB.getPrivateMember(guild.id, userId);
+    if (prv?.boostGraceUntil) {
+      const updatedBoost = DB.getBoostMemberState(guild.id, userId);
+      if ((updatedBoost?.count || 0) >= 2) {
+        prv.boostGraceUntil = null;
+        prv.revision++;
+        DB.savePrivateMember(guild.id, userId, prv);
+      }
+    }
     return;
   }
 
   if (wasBoosting && !isBoosting) {
-    // Boost withdrawn: clear boost count and remove pure boost-bound perks (keeping any remaining donor time)
-    DB.saveBoostMemberState(guild.id, userId, null);
-    await revokeBoostPerks(guild, userId).catch(err =>
-      console.error(`[Boost] Failed revoking boost perks for ${userId}:`, err.message)
+    // Boost withdrawn: start 7-day grace period (channel & role removed if not re-boosted within 1 week)
+    const existing = DB.getBoostMemberState(guild.id, userId);
+    if (existing) {
+      DB.saveBoostMemberState(guild.id, userId, {
+        ...existing,
+        count: 0,
+        two_boost_credited: false,
+        ended_at: Date.now(),
+      });
+    }
+    await revokeBoostPerks(guild, userId, { immediate: false }).catch(err =>
+      console.error(`[Boost] Failed starting boost grace for ${userId}:`, err.message)
     );
   }
-}
-
-async function handleBoostButtonInteraction(interaction) {
-  if (!interaction.isButton()) return false;
-  if (!interaction.customId?.startsWith('boost_mail:')) return false;
-  const [, guildId] = interaction.customId.split(':');
-  if (!interaction.guild || interaction.guildId !== guildId) {
-    await interaction.reply({ content: 'Run `-mail` inside the server to view your Mailbox.', ephemeral: true }).catch(() => {});
-    return true;
-  }
-  await sendMailBox(interaction, interaction.user.id);
-  return true;
 }
 
 async function grantManualTwoBoost(guild, userId, count = 2) {
@@ -284,6 +328,7 @@ async function grantManualTwoBoost(guild, userId, count = 2) {
   DB.saveBoostMemberState(guild.id, userId, {
     ...existing,
     count: safeCount,
+    manual_grant: safeCount >= 2,
     started_at: member.premiumSinceTimestamp || existing.started_at || Date.now(),
     last_boost_at: Date.now(),
     two_boost_credited: false,
@@ -292,14 +337,25 @@ async function grantManualTwoBoost(guild, userId, count = 2) {
   if (safeCount >= 2) {
     return applyTwoBoostGrantIfEligible(guild, userId, safeCount, cfg);
   }
-  return [];
+  return { results: [], dmSent: false, dmFailed: false };
+}
+
+async function revokeManualBoost(guild, userId) {
+  const res = await revokeBoostPerks(guild, userId, {
+    immediate: true,
+    reason: 'Manually revoked via /boost revoke',
+  });
+  DB.saveBoostMemberState(guild.id, userId, null);
+  return res;
 }
 
 module.exports = {
   BOOST_MESSAGE_TYPES,
+  buildBoosterPerksComponents,
+  postBoosterPerksMessage,
   buildBoosterCongratsComponents,
   handleBoostSystemMessage,
   handleMemberBoostUpdate,
-  handleBoostButtonInteraction,
   grantManualTwoBoost,
+  revokeManualBoost,
 };

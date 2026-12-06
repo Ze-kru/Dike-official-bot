@@ -8,7 +8,7 @@ const {
 const {
   fmt, parseAmount, parseDuration, fmtDuration,
   parseHexColor, formatHexColor, getStyle,
-  isOwner, isOwnerOrAdmin, isAuthorized, isBossLockAuthorized,
+  isOwner, isOwnerOrAdmin, isAuthorized, isBossLockAuthorized, GRANTABLE_COMMANDS, hasCommandAccess,
   dayKey, weekKey, getCurrentPTMonday, buildNclDates, getNextMondayResetAt, getPTDateParts,
 } = require('../utils');
 const {
@@ -79,8 +79,18 @@ const {
   buildMessageScanProgressPanel, handleMessageScanButton, scanGuildMessageHistory,
 } = require('../features/messages');
 const {
-  buildBoosterCongratsComponents, handleBoostButtonInteraction, grantManualTwoBoost,
+  buildBoosterCongratsComponents, postBoosterPerksMessage, grantManualTwoBoost, revokeManualBoost,
 } = require('../features/boosts');
+const {
+  MONTH: PRV_MONTH, extendBoostGraceOrTime,
+} = require('../features/privateRewards');
+const {
+  DEFAULT_LEVEL_COOLDOWN_MS, syncGuildLevelsFromMessageStats,
+  handleLevelCardReply, handleLevelLeaderboardReply,
+} = require('../features/leveling');
+const {
+  sendProfileCard, handleProfileButtonInteraction,
+} = require('../features/profile');
 const {
   postOrRefreshServerStats, parseServerStatsColor,
 } = require('../features/serverStats');
@@ -845,33 +855,17 @@ function buildSlashCommands() {
 
   const boostCmd = new SlashCommandBuilder()
     .setName('boost')
-    .setDescription('Configure booster congrats, perks & manage 2-boost rewards (Admin+)')
+    .setDescription('Configure booster perks, congrats channel & manage 2-boost rewards (Admin+)')
+    .addSubcommand(s => s
+      .setName('perks')
+      .setDescription('Post the Boost Benefits panel & set the #booster-perks channel link')
+      .addChannelOption(o => o.setName('channel').setDescription('Channel to post Boost Benefits in').setRequired(true).addChannelTypes(...TEXT_CH))
+    )
     .addSubcommand(s => s
       .setName('channel')
       .setDescription('Set the channel for custom booster congratulations messages')
       .addChannelOption(o => o.setName('channel').setDescription('Booster congrats channel').addChannelTypes(...TEXT_CH))
       .addBooleanOption(o => o.setName('disable').setDescription('Disable booster congrats posts'))
-    )
-    .addSubcommand(s => s
-      .setName('perks-channel')
-      .setDescription('Set the booster perks channel linked in congrats cards')
-      .addChannelOption(o => o.setName('channel').setDescription('Booster perks channel').setRequired(true).addChannelTypes(...TEXT_CH))
-    )
-    .addSubcommand(s => s
-      .setName('role')
-      .setDescription('Set the Server Booster role mentioned in congrats cards')
-      .addRoleOption(o => o.setName('role').setDescription('Server Booster role').setRequired(true))
-    )
-    .addSubcommand(s => s
-      .setName('notice-channel')
-      .setDescription('Optional separate channel for automated 2-boost unlock notices')
-      .addChannelOption(o => o.setName('channel').setDescription('Notice channel').addChannelTypes(...TEXT_CH))
-      .addBooleanOption(o => o.setName('disable').setDescription('Disable separate boost notice channel'))
-    )
-    .addSubcommand(s => s
-      .setName('extend-duration')
-      .setDescription('Time added by 2 boosts to an existing donation channel/role (default 30d)')
-      .addStringOption(o => o.setName('duration').setDescription('Duration (e.g. 30d, 1m, 14d)').setRequired(true))
     )
     .addSubcommand(s => s
       .setName('test')
@@ -881,14 +875,82 @@ function buildSlashCommands() {
     )
     .addSubcommand(s => s
       .setName('grant')
-      .setDescription('Manually credit 2-boost perks or extend existing donation time')
+      .setDescription('Manually grant 2-boost custom channel/role perks or extend donor time')
       .addUserOption(o => o.setName('user').setDescription('Member to grant 2-boost perks').setRequired(true))
       .addIntegerOption(o => o.setName('boosts').setDescription('Boost count (defaults to 2)').setMinValue(1).setMaxValue(10))
     )
     .addSubcommand(s => s
+      .setName('revoke')
+      .setDescription('Take back granted boost perks & delete boost-bound channel/role')
+      .addUserOption(o => o.setName('user').setDescription('Member to revoke boost perks from').setRequired(true))
+    )
+    .addSubcommand(s => s
+      .setName('extend')
+      .setDescription('Extend a member boost/grace time, or set default 2-boost donor extension')
+      .addStringOption(o => o.setName('duration').setDescription('Duration (e.g. 7d, 30d, 1m)').setRequired(true))
+      .addUserOption(o => o.setName('user').setDescription('Optional member to extend (omit to set default donor extension)'))
+    )
+    .addSubcommand(s => s
       .setName('status')
-      .setDescription('Check a member\'s tracked boost state and boost-bound perks')
+      .setDescription('Check a member\'s boost count, 1-week grace deadline & custom perks')
       .addUserOption(o => o.setName('user').setDescription('Member to inspect').setRequired(true))
+    );
+
+  const profileCmd = new SlashCommandBuilder()
+    .setName('profile')
+    .setDescription('View your personal level, 60-day OwOs, donor/boost perks & ping settings');
+
+  const levelCmd = new SlashCommandBuilder()
+    .setName('level')
+    .setDescription('Message-based 100-level progression, progress bars & settings')
+    .addSubcommand(s => s
+      .setName('view')
+      .setDescription('View your (or another member\'s) level and message progress')
+      .addUserOption(o => o.setName('user').setDescription('Member to inspect (defaults to you)'))
+    )
+    .addSubcommand(s => s
+      .setName('leaderboard')
+      .setDescription('View the top members by message level')
+    )
+    .addSubcommand(s => s
+      .setName('channel')
+      .setDescription('Set or disable the level-up announcement channel (Admin+)')
+      .addChannelOption(o => o.setName('channel').setDescription('Announcement channel').addChannelTypes(...TEXT_CH))
+      .addBooleanOption(o => o.setName('disable').setDescription('Disable level-up announcements'))
+    )
+    .addSubcommand(s => s
+      .setName('config')
+      .setDescription('Configure leveling cooldown, command exclusion, or sync from message scan (Admin+)')
+      .addIntegerOption(o => o.setName('cooldown').setDescription('Seconds between counted messages per user (0-300, default 5)').setMinValue(0).setMaxValue(300))
+      .addBooleanOption(o => o.setName('ignore_commands').setDescription('Exclude prefix (-) commands from leveling count'))
+      .addBooleanOption(o => o.setName('enabled').setDescription('Enable or pause live message leveling'))
+      .addBooleanOption(o => o.setName('sync').setDescription('Sync all levels from scanned message totals now'))
+    );
+
+  const accessCmd = new SlashCommandBuilder()
+    .setName('access')
+    .setDescription('Grant or revoke specific role access to slash & prefix commands (Admin+)')
+    .addSubcommand(s => s
+      .setName('grant')
+      .setDescription('Allow a role to use a specific command')
+      .addStringOption(o => o.setName('command').setDescription('Command key (e.g. sticky, template, say)').setRequired(true).setAutocomplete(true))
+      .addRoleOption(o => o.setName('role').setDescription('Role to grant access to').setRequired(true))
+    )
+    .addSubcommand(s => s
+      .setName('revoke')
+      .setDescription('Remove a role\'s access from a specific command')
+      .addStringOption(o => o.setName('command').setDescription('Command key').setRequired(true).setAutocomplete(true))
+      .addRoleOption(o => o.setName('role').setDescription('Role to remove').setRequired(true))
+    )
+    .addSubcommand(s => s
+      .setName('list')
+      .setDescription('List all role-based command access grants')
+      .addStringOption(o => o.setName('command').setDescription('Filter by command key').setAutocomplete(true))
+    )
+    .addSubcommand(s => s
+      .setName('clear')
+      .setDescription('Clear role overrides for one command or all commands')
+      .addStringOption(o => o.setName('command').setDescription('Command key to clear (omit to clear ALL overrides)').setAutocomplete(true))
     );
 
   const serverStats = new SlashCommandBuilder()
@@ -925,7 +987,7 @@ function buildSlashCommands() {
     );
 
   return [
-    help, ahelp, mail, donatelb, earnings, earningsScan, messageScan, dailyCheck, weeklyCheck, boostCmd, serverStats, say, whois, bossLock, template, setup, ignore, roles, donate, prv, pcEvent, pcAdd, pcWipe,
+    help, ahelp, mail, profileCmd, levelCmd, accessCmd, donatelb, earnings, earningsScan, messageScan, dailyCheck, weeklyCheck, boostCmd, serverStats, say, whois, bossLock, template, setup, ignore, roles, donate, prv, pcEvent, pcAdd, pcWipe,
     vouchClear, weeklyPaid, announceTest, ghost, vc,
     ...buildModSlashCommands(),
   ].map(c => c.toJSON());
@@ -1906,6 +1968,17 @@ async function handleSlashInteraction(client, interaction) {
       return;
     }
     const focused = interaction.options.getFocused(true);
+    if (interaction.commandName === 'access' && focused?.name === 'command') {
+      const q = String(focused.value || '').toLowerCase();
+      const matches = Object.entries(GRANTABLE_COMMANDS)
+        .filter(([k, meta]) => k.includes(q) || meta.label.toLowerCase().includes(q) || meta.desc.toLowerCase().includes(q))
+        .slice(0, 25)
+        .map(([k, meta]) => ({
+          name: `${k} (${meta.label}) — ${meta.desc}`.slice(0, 100),
+          value: k,
+        }));
+      return interaction.respond(matches).catch(() => {});
+    }
     if (focused?.name === 'slot') {
       const q = String(focused.value || '').toLowerCase();
       const matches = Object.keys(EMOJIS)
@@ -1952,8 +2025,8 @@ async function handleSlashInteraction(client, interaction) {
     if (interaction.customId.startsWith('msgscan:')) {
       return handleMessageScanButton(interaction);
     }
-    if (interaction.customId.startsWith('boost_mail:')) {
-      return handleBoostButtonInteraction(interaction);
+    if (interaction.customId.startsWith('prof:')) {
+      return handleProfileButtonInteraction(interaction);
     }
   }
 
@@ -1965,6 +2038,146 @@ async function handleSlashInteraction(client, interaction) {
 
   if (cmd === 'mail') {
     return sendMailBox(interaction, interaction.user.id);
+  }
+
+  if (cmd === 'profile') {
+    // Personal profile only — never allow viewing another member's profile
+    return sendProfileCard(interaction, interaction.user, interaction.member);
+  }
+
+  if (cmd === 'level') {
+    const sub = interaction.options.getSubcommand(true);
+    if (sub === 'view') {
+      const targetUser = interaction.options.getUser('user') || interaction.user;
+      const targetMember = targetUser.id === interaction.user.id
+        ? interaction.member
+        : await interaction.guild.members.fetch(targetUser.id).catch(() => null);
+      return handleLevelCardReply(interaction, targetUser, targetMember);
+    }
+    if (sub === 'leaderboard') {
+      return handleLevelLeaderboardReply(interaction);
+    }
+    if (!isOwnerOrAdmin(interaction.member)) {
+      return replyV2(interaction, v2Notice('❌ Only admins or the server owner can configure leveling.'), { ephemeral: true });
+    }
+    if (sub === 'channel') {
+      const disable = interaction.options.getBoolean('disable');
+      const ch = interaction.options.getChannel('channel');
+      if (disable) {
+        DB.setConfigField(gid, 'level_channel_id', undefined);
+        return replyV2(interaction, v2Notice('✅ Level-up announcements disabled.'), { ephemeral: true });
+      }
+      if (!ch) return replyV2(interaction, v2Notice('❌ Pick a `channel` or set `disable: True`.'), { ephemeral: true });
+      DB.setConfigField(gid, 'level_channel_id', ch.id);
+      return replyV2(interaction, v2Notice(`✅ Level-up announcements will be posted in <#${ch.id}>.`), { ephemeral: true });
+    }
+    if (sub === 'config') {
+      const cd = interaction.options.getInteger('cooldown');
+      const ignoreCmds = interaction.options.getBoolean('ignore_commands');
+      const enabled = interaction.options.getBoolean('enabled');
+      const doSync = interaction.options.getBoolean('sync');
+      const notes = [];
+
+      if (cd !== null) {
+        DB.setConfigField(gid, 'level_cooldown_ms', cd * 1000);
+        notes.push(`• **Cooldown** ⋮ \`${cd}s\``);
+      }
+      if (ignoreCmds !== null) {
+        DB.setConfigField(gid, 'level_ignore_commands', ignoreCmds);
+        notes.push(`• **Ignore Prefix Commands** ⋮ ${ignoreCmds ? 'Yes' : 'No'}`);
+      }
+      if (enabled !== null) {
+        DB.setConfigField(gid, 'level_enabled', enabled);
+        notes.push(`• **Live Leveling** ⋮ ${enabled ? 'Enabled' : 'Paused'}`);
+      }
+      if (doSync) {
+        const res = syncGuildLevelsFromMessageStats(gid);
+        notes.push(`• **Synced Historical Stats** ⋮ **${fmt(res.syncedUsers)}** members (**${fmt(res.updatedCount)}** updated)`);
+      }
+
+      const freshCfg = DB.getConfig(gid);
+      if (!notes.length) {
+        const curCd = Math.round((typeof freshCfg?.level_cooldown_ms === 'number' ? freshCfg.level_cooldown_ms : DEFAULT_LEVEL_COOLDOWN_MS) / 1000);
+        notes.push(
+          `• **Status** ⋮ ${freshCfg?.level_enabled === false ? 'Paused' : 'Active'}`,
+          `• **Announcements** ⋮ ${freshCfg?.level_channel_id ? `<#${freshCfg.level_channel_id}>` : '*Disabled*'}`,
+          `• **Cooldown** ⋮ \`${curCd}s\``,
+          `• **Ignore Prefix Commands** ⋮ ${freshCfg?.level_ignore_commands ? 'Yes' : 'No'}`
+        );
+      }
+      return replyV2(interaction, v2Panel({
+        title: '⚙️ Leveling Configuration',
+        body: notes.join('\n'),
+        accentColor: COLOR_SUCCESS,
+      }), { ephemeral: true });
+    }
+  }
+
+  if (cmd === 'access') {
+    if (!isOwnerOrAdmin(interaction.member)) {
+      return replyV2(interaction, v2Notice('❌ Only admins or the server owner can manage role command access.'), { ephemeral: true });
+    }
+    const sub = interaction.options.getSubcommand(true);
+
+    if (sub === 'list') {
+      const filterCmd = interaction.options.getString('command')?.trim().toLowerCase();
+      if (filterCmd && !GRANTABLE_COMMANDS[filterCmd]) {
+        return replyV2(interaction, v2Notice(`❌ Unknown command key \`${filterCmd}\`. Pick one from autocomplete.`), { ephemeral: true });
+      }
+      const map = DB.getCommandAccessMap(gid);
+      const entries = Object.entries(map).filter(([k, rids]) => (!filterCmd || k === filterCmd) && Array.isArray(rids) && rids.length);
+      const body = entries.length
+        ? entries.map(([k, rids]) => {
+            const meta = GRANTABLE_COMMANDS[k];
+            const label = meta ? `**${k}** (${meta.label})` : `**${k}**`;
+            return `• ${label} → ${rids.map(id => `<@&${id}>`).join(', ')}`;
+          }).join('\n')
+        : '*No custom role command grants configured.*\n\nUse `/access grant command:sticky role:@Boss Helper` to grant a role access to a specific command.';
+      return replyV2(interaction, v2Panel({
+        title: '🔐 Role Command Access',
+        body,
+        footer: 'Staff, Admins, and the Owner always have access to staff commands.',
+        accentColor: COLOR_SUCCESS,
+      }), { ephemeral: true, allowedMentions: { parse: [] } });
+    }
+
+    if (sub === 'clear') {
+      const targetCmd = interaction.options.getString('command')?.trim().toLowerCase() || null;
+      if (targetCmd && !GRANTABLE_COMMANDS[targetCmd]) {
+        return replyV2(interaction, v2Notice(`❌ Unknown command key \`${targetCmd}\`. Pick one from autocomplete.`), { ephemeral: true });
+      }
+      DB.clearCommandAccess(gid, targetCmd);
+      return replyV2(interaction, v2Notice(
+        targetCmd
+          ? `✅ Cleared all role access overrides for \`${targetCmd}\`.`
+          : '✅ Cleared all custom role command access overrides.'
+      ), { ephemeral: true });
+    }
+
+    const cmdKey = interaction.options.getString('command', true).trim().toLowerCase();
+    const role = interaction.options.getRole('role', true);
+    if (!GRANTABLE_COMMANDS[cmdKey]) {
+      return replyV2(interaction, v2Notice(`❌ Unknown command key \`${cmdKey}\`. Select a valid command from autocomplete.`), { ephemeral: true });
+    }
+    if (role.id === gid || role.managed) {
+      return replyV2(interaction, v2Notice('❌ Pick a regular role (not `@everyone` or a bot/integration role).'), { ephemeral: true });
+    }
+
+    if (sub === 'grant') {
+      const rolesAfter = DB.grantCommandAccessRole(gid, cmdKey, role.id);
+      return replyV2(interaction, v2Notice(
+        `✅ Granted <@&${role.id}> access to **${cmdKey}** (\`${GRANTABLE_COMMANDS[cmdKey].label}\`).\n` +
+        `Allowed roles: ${rolesAfter.map(id => `<@&${id}>`).join(', ')}`
+      ), { ephemeral: true, allowedMentions: { parse: [] } });
+    }
+
+    if (sub === 'revoke') {
+      const rolesAfter = DB.revokeCommandAccessRole(gid, cmdKey, role.id);
+      return replyV2(interaction, v2Notice(
+        `✅ Revoked <@&${role.id}> access from **${cmdKey}** (\`${GRANTABLE_COMMANDS[cmdKey].label}\`).\n` +
+        (rolesAfter.length ? `Remaining roles: ${rolesAfter.map(id => `<@&${id}>`).join(', ')}` : 'No extra roles remain on this command.')
+      ), { ephemeral: true, allowedMentions: { parse: [] } });
+    }
   }
 
   if (cmd === 'donatelb') {
@@ -2009,6 +2222,9 @@ async function handleSlashInteraction(client, interaction) {
     const res = await scanGuildMessageHistory(interaction.guild, {
       onProgress: (snapshot) => editStatus(buildMessageScanProgressPanel(snapshot)),
     });
+    if (res.ok && (!res.stopped || res.savedPartial)) {
+      syncGuildLevelsFromMessageStats(gid);
+    }
     if (!res.ok) {
       if (res.alreadyRunning && res.active) {
         return finish(buildMessageScanProgressPanel(res.active));
@@ -2045,8 +2261,8 @@ async function handleSlashInteraction(client, interaction) {
   }
 
   if (cmd === 'daily-check') {
-    if (!isAuthorized(interaction.member, cfg)) {
-      return replyV2(interaction, v2Notice('❌ Only staff, admins, or the owner can run `/daily-check`.'), { ephemeral: true });
+    if (!hasCommandAccess(interaction.member, cfg, 'daily-check')) {
+      return replyV2(interaction, v2Notice('❌ You don\'t have permission to run `/daily-check`.'), { ephemeral: true });
     }
     await interaction.deferReply();
     const res = await runDailyOwoCheck(interaction.guild);
@@ -2057,8 +2273,8 @@ async function handleSlashInteraction(client, interaction) {
   }
 
   if (cmd === 'weekly-check') {
-    if (!isAuthorized(interaction.member, cfg)) {
-      return replyV2(interaction, v2Notice('❌ Only staff, admins, or the owner can run `/weekly-check`.'), { ephemeral: true });
+    if (!hasCommandAccess(interaction.member, cfg, 'weekly-check')) {
+      return replyV2(interaction, v2Notice('❌ You don\'t have permission to run `/weekly-check`.'), { ephemeral: true });
     }
     await interaction.deferReply();
     const res = await runWeeklyOwoCheck(client, interaction.guild);
@@ -2074,6 +2290,16 @@ async function handleSlashInteraction(client, interaction) {
     }
     const sub = interaction.options.getSubcommand(true);
 
+    if (sub === 'perks') {
+      const ch = interaction.options.getChannel('channel', true);
+      await interaction.deferReply({ ephemeral: true });
+      try {
+        await postBoosterPerksMessage(interaction.guild, ch);
+        return replyV2(interaction, v2Notice(`✅ Posted the **Boost Benefits** panel in <#${ch.id}> and linked it in congrats cards.`), { ephemeral: true });
+      } catch (err) {
+        return replyV2(interaction, v2Notice(`❌ ${err.message}`), { ephemeral: true });
+      }
+    }
     if (sub === 'channel') {
       const disable = interaction.options.getBoolean('disable');
       const ch = interaction.options.getChannel('channel');
@@ -2085,45 +2311,42 @@ async function handleSlashInteraction(client, interaction) {
       DB.setConfigField(gid, 'boost_channel_id', ch.id);
       return replyV2(interaction, v2Notice(`✅ Booster congratulations messages will be posted in <#${ch.id}>.`));
     }
-    if (sub === 'perks-channel') {
-      const ch = interaction.options.getChannel('channel', true);
-      DB.setConfigField(gid, 'boost_perks_channel_id', ch.id);
-      return replyV2(interaction, v2Notice(`✅ Booster perks channel set to <#${ch.id}>.`));
-    }
-    if (sub === 'role') {
-      const role = interaction.options.getRole('role', true);
-      DB.setConfigField(gid, 'boost_role_id', role.id);
-      return replyV2(interaction, v2Notice(`✅ Server Booster role set to <@&${role.id}>.`), { allowedMentions: { parse: [] } });
-    }
-    if (sub === 'notice-channel') {
-      const disable = interaction.options.getBoolean('disable');
-      const ch = interaction.options.getChannel('channel');
-      if (disable) {
-        DB.setConfigField(gid, 'boost_notice_channel_id', undefined);
-        return replyV2(interaction, v2Notice('✅ Separate 2-boost notice channel disabled.'));
-      }
-      if (!ch) return replyV2(interaction, v2Notice('❌ Pick a `channel` or set `disable: True`.'), { ephemeral: true });
-      DB.setConfigField(gid, 'boost_notice_channel_id', ch.id);
-      return replyV2(interaction, v2Notice(`✅ Automated 2-boost channel/role unlock notices will also be sent in <#${ch.id}>.`));
-    }
-    if (sub === 'extend-duration') {
-      const raw = interaction.options.getString('duration', true);
-      let ms;
-      try { ms = parsePrivateDuration(raw, false); } catch (err) {
-        return replyV2(interaction, v2Notice(`❌ ${err.message}`), { ephemeral: true });
-      }
-      DB.setConfigField(gid, 'boost_extend_ms', ms);
-      return replyV2(interaction, v2Notice(`✅ 2-boost donor extension duration set to **${formatPrivateDuration(ms)}**.`));
-    }
     if (sub === 'test') {
       const boosts = interaction.options.getInteger('boosts') || 2;
       const user = interaction.options.getUser('user') || interaction.user;
       const mockResults = boosts >= 2 ? [{ kind: 'channel', mode: 'boost_mailbox' }, { kind: 'role', mode: 'boost_mailbox' }] : [];
       return replyV2(
         interaction,
-        buildBoosterCongratsComponents(interaction.guild, user.id, { boostCount: boosts, results: mockResults, cfg: DB.getConfig(gid), isTest: true }),
+        buildBoosterCongratsComponents(interaction.guild, user.id, {
+          boostCount: boosts,
+          results: mockResults,
+          cfg: DB.getConfig(gid),
+          isTest: true,
+          dmSent: boosts >= 2,
+        }),
         { allowedMentions: { parse: [] } }
       );
+    }
+    if (sub === 'extend') {
+      const raw = interaction.options.getString('duration', true);
+      const targetUser = interaction.options.getUser('user');
+      let ms;
+      try { ms = parsePrivateDuration(raw, false); } catch (err) {
+        return replyV2(interaction, v2Notice(`❌ ${err.message}`), { ephemeral: true });
+      }
+      if (!targetUser) {
+        DB.setConfigField(gid, 'boost_extend_ms', ms);
+        return replyV2(interaction, v2Notice(`✅ Default 2-boost donor extension set to **${formatPrivateDuration(ms)}**.`), { ephemeral: true });
+      }
+      await interaction.deferReply({ ephemeral: true });
+      const notes = await extendBoostGraceOrTime(interaction.guild, targetUser.id, ms);
+      return replyV2(interaction, v2Panel({
+        title: notes.length ? '✅ Boost / Private Time Extended' : 'ℹ️ Nothing to Extend',
+        body: notes.length
+          ? `**Member** ⋮ <@${targetUser.id}> (**+${formatPrivateDuration(ms)}**)\n\n${notes.map(n => `• ${n}`).join('\n')}`
+          : `<@${targetUser.id}> has no active boost grace period, boost-bound item, or private perk to extend.`,
+        accentColor: notes.length ? COLOR_SUCCESS : COLOR_WARNING,
+      }), { ephemeral: true, allowedMentions: { parse: [] } });
     }
 
     const targetUser = interaction.options.getUser('user', true);
@@ -2132,13 +2355,16 @@ async function handleSlashInteraction(client, interaction) {
       const member = await interaction.guild.members.fetch(targetUser.id).catch(() => null);
       const prv = DB.getPrivateMember(gid, targetUser.id);
       const boostSummary = st
-        ? `**Tracked Boosts** ⋮ \`${st.count || 0}\`\n**2-Boost Credited** ⋮ ${st.two_boost_credited ? 'Yes' : 'No'}`
+        ? `**Tracked Boosts** ⋮ \`${st.count || 0}\` · **Credited (2+)** ⋮ ${st.two_boost_credited ? 'Yes' : 'No'}${st.manual_grant ? ' *(Manual Grant)*' : ''}`
         : '**Tracked Boosts** ⋮ `0` *(no boost tracked yet)*';
+      const graceLine = prv.boostGraceUntil && prv.boostGraceUntil > Date.now()
+        ? `**Grace Period (1 Week)** ⋮ Ends <t:${Math.ceil(prv.boostGraceUntil / 1000)}:F> (<t:${Math.ceil(prv.boostGraceUntil / 1000)}:R>)\n`
+        : '';
       const activeCh = prv.resources?.channel?.status === 'active'
-        ? `<#${prv.resources.channel.id}> (${prv.resources.channel.boostBound ? 'Boost-bound' : 'Timed'})`
+        ? `<#${prv.resources.channel.id}> (${prv.resources.channel.boostBound ? (prv.boostGraceUntil ? 'In 7d Grace' : 'Boost-bound') : 'Timed'})`
         : prv.boostBank?.channel ? 'Ready in `-mail` (While Boosting)' : 'None';
       const activeRole = prv.resources?.role?.status === 'active'
-        ? `<@&${prv.resources.role.id}> (${prv.resources.role.boostBound ? 'Boost-bound' : 'Timed'})`
+        ? `<@&${prv.resources.role.id}> (${prv.resources.role.boostBound ? (prv.boostGraceUntil ? 'In 7d Grace' : 'Boost-bound') : 'Timed'})`
         : prv.boostBank?.role ? 'Ready in `-mail` (While Boosting)' : 'None';
       return replyV2(interaction, v2Panel({
         title: 'Booster Perk Status',
@@ -2146,6 +2372,7 @@ async function handleSlashInteraction(client, interaction) {
           `**Member** ⋮ <@${targetUser.id}>\n` +
           `**Currently Boosting** ⋮ ${member?.premiumSinceTimestamp ? `Yes (since <t:${Math.floor(member.premiumSinceTimestamp / 1000)}:R>)` : 'No'}\n` +
           `${boostSummary}\n` +
+          graceLine +
           `**Custom Channel** ⋮ ${activeCh}\n` +
           `**Custom Role** ⋮ ${activeRole}`,
       }), { ephemeral: true, allowedMentions: { parse: [] } });
@@ -2154,22 +2381,37 @@ async function handleSlashInteraction(client, interaction) {
       const count = interaction.options.getInteger('boosts') || 2;
       await interaction.deferReply();
       try {
-        const results = await grantManualTwoBoost(interaction.guild, targetUser.id, count);
-        const extendMs = DB.getConfig(gid)?.boost_extend_ms || MONTH;
+        const outcome = await grantManualTwoBoost(interaction.guild, targetUser.id, count);
+        const extendMs = DB.getConfig(gid)?.boost_extend_ms || PRV_MONTH;
+        const results = outcome?.results || [];
         const lines = results.map(r => {
           if (r.mode === 'boost_mailbox') return `• **${r.kind}** unlocked in \`-mail\` *(While Boosting)*`;
           if (r.mode === 'extended_donation') return `• **${r.kind}** extended by **+${formatPrivateDuration(extendMs)}**`;
           if (r.mode === 'extended_bank') return `• **${r.kind}** Mail balance increased by **+${formatPrivateDuration(extendMs)}**`;
           return `• **${r.kind}** already active (${r.mode})`;
         }).join('\n') || 'No changes required.';
+        const dmLine = outcome?.dmSent
+          ? '\n\n📩 Direct DM sent to member with `-mail` claim info.'
+          : outcome?.dmFailed
+            ? '\n\nℹ️ Member has DMs disabled — they can claim directly via `-mail`.'
+            : '';
         return replyV2(interaction, v2Panel({
           title: '✅ 2-Boost Perks Processed',
-          body: `**Member** ⋮ <@${targetUser.id}> (\`${count}\` boosts)\n\n${lines}`,
+          body: `**Member** ⋮ <@${targetUser.id}> (\`${count}\` boosts)\n\n${lines}${dmLine}`,
           accentColor: COLOR_SUCCESS,
         }), { allowedMentions: { parse: [] } });
       } catch (err) {
         return replyV2(interaction, v2Notice(`❌ ${err.message}`));
       }
+    }
+    if (sub === 'revoke') {
+      await interaction.deferReply({ ephemeral: true });
+      const res = await revokeManualBoost(interaction.guild, targetUser.id);
+      const removed = res.removedKinds?.length ? res.removedKinds.join(', ') : 'none';
+      const kept = res.keptKinds?.length ? `\n• Kept paid donor time for: **${res.keptKinds.join(', ')}**` : '';
+      return replyV2(interaction, v2Notice(
+        `✅ Revoked granted boost perks for <@${targetUser.id}>.\n• Deleted boost-bound items: **${removed}**${kept}`
+      ), { ephemeral: true, allowedMentions: { parse: [] } });
     }
   }
 
@@ -2241,7 +2483,7 @@ async function handleSlashInteraction(client, interaction) {
   }
 
   if (cmd === 'say') {
-    if (!isAuthorized(interaction.member, cfg)) {
+    if (!hasCommandAccess(interaction.member, cfg, 'say')) {
       return replyNoModPerms(interaction, cfg);
     }
     const text = interaction.options.getString('message', true);
@@ -2351,8 +2593,8 @@ async function handleSlashInteraction(client, interaction) {
   }
 
   if (cmd === 'ahelp') {
-    if (!isAuthorized(interaction.member, cfg)) {
-      return replyV2(interaction, v2Notice('❌ Only staff, admins, or the owner can view the staff menu.'), { ephemeral: true });
+    if (!hasCommandAccess(interaction.member, cfg, 'ahelp')) {
+      return replyV2(interaction, v2Notice('❌ You don\'t have permission to view the staff menu.'), { ephemeral: true });
     }
     return sendHelpMenu(interaction, interaction.user.id, client, true);
   }
@@ -2458,8 +2700,8 @@ async function handleSlashInteraction(client, interaction) {
   }
 
   if (cmd === 'vouch-clear') {
-    if (!isAuthorized(interaction.member, cfg)) {
-      return replyV2(interaction, v2Notice('❌ Only staff, admins, or the owner can clear pending vouches.'), { ephemeral: true });
+    if (!hasCommandAccess(interaction.member, cfg, 'vouch-clear')) {
+      return replyV2(interaction, v2Notice('❌ You don\'t have permission to clear pending vouches.'), { ephemeral: true });
     }
     const id    = interaction.options.getInteger('id', true);
     const entry = DB.getPendingById(id);
@@ -2472,8 +2714,8 @@ async function handleSlashInteraction(client, interaction) {
   }
 
   if (cmd === 'weekly-paid') {
-    if (!isAuthorized(interaction.member, cfg)) {
-      return replyV2(interaction, v2Notice('❌ Only staff, admins, or the owner can use `/weekly-paid`.'), { ephemeral: true });
+    if (!hasCommandAccess(interaction.member, cfg, 'weekly-paid')) {
+      return replyV2(interaction, v2Notice('❌ You don\'t have permission to use `/weekly-paid`.'), { ephemeral: true });
     }
     const player = interaction.options.getUser('player', true);
     const amount = parseAmount(interaction.options.getString('amount', true));
@@ -2529,8 +2771,8 @@ async function handleSlashInteraction(client, interaction) {
   }
 
   if (cmd === 'announce-test') {
-    if (!isAuthorized(interaction.member, cfg)) {
-      return replyV2(interaction, v2Notice('❌ Only staff, admins, or the owner can preview announcements.'), { ephemeral: true });
+    if (!hasCommandAccess(interaction.member, cfg, 'announce-test')) {
+      return replyV2(interaction, v2Notice('❌ You don\'t have permission to preview announcements.'), { ephemeral: true });
     }
     const nextReset = getNextMondayResetAt();
     const { a, b }    = buildNclDates(getPTDateParts(nextReset));

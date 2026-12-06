@@ -46,6 +46,7 @@ function emptyState() {
     message_stats: {},   // guildId -> { [userId]: { total, days: { 'YYYY-MM-DD': count } } }
     owoweekly_handled: {}, // `${guildId}:${weekKey}` -> { [userId]: 'paid' | 'expired' }
     boost_state: {},     // guildId -> { [userId]: { count, started_at, last_boost_at, initial_msg_id, two_boost_credited } }
+    level_data: {},      // guildId -> { [userId]: { count, level, initialized_from_stats, updated_at } }
     _nextId: { vouch_pending: 1, unban_pending: 1, bump_log: 1, ghost_ping: 1, owoweekly_pending: 1, mail_claims: 1, mod_appeals: 1 },
   };
 }
@@ -1212,6 +1213,80 @@ function clearGuildEarnings(guildId) {
   if (state.payout_earnings.length !== before) save();
 }
 
+// ── Leveling Data (Cumulative Eligible Message Counts + Levels) ──
+function getLevelEntry(guildId, userId) {
+  return state.level_data?.[guildId]?.[userId] || null;
+}
+
+function getGuildLevelEntries(guildId) {
+  return state.level_data?.[guildId] || {};
+}
+
+function setLevelEntry(guildId, userId, entry, defer = false) {
+  state.level_data ||= {};
+  state.level_data[guildId] ||= {};
+  if (entry) {
+    state.level_data[guildId][userId] = entry;
+  } else {
+    delete state.level_data[guildId][userId];
+  }
+  if (defer) scheduleDeferredSave();
+  else save();
+}
+
+function replaceGuildLevelEntries(guildId, entriesObj) {
+  state.level_data ||= {};
+  state.level_data[guildId] = entriesObj || {};
+  save();
+}
+
+function getAllMessageStatsForGuild(guildId) {
+  return state.message_stats?.[guildId] || {};
+}
+
+// ── Per-Command Role Access Control ─────────────────────────────
+function getCommandAccessMap(guildId) {
+  return { ...(state.guild_config?.[guildId]?.command_access || {}) };
+}
+
+function getCommandAccessRoles(guildId, cmdKey) {
+  const map = state.guild_config?.[guildId]?.command_access;
+  const list = map?.[String(cmdKey || '').toLowerCase()];
+  return Array.isArray(list) ? [...list] : [];
+}
+
+function grantCommandAccessRole(guildId, cmdKey, roleId) {
+  const key = String(cmdKey || '').toLowerCase();
+  const map = getCommandAccessMap(guildId);
+  const cur = Array.isArray(map[key]) ? [...map[key]] : [];
+  if (!cur.includes(roleId)) cur.push(roleId);
+  map[key] = cur;
+  setConfigField(guildId, 'command_access', map);
+  return cur;
+}
+
+function revokeCommandAccessRole(guildId, cmdKey, roleId) {
+  const key = String(cmdKey || '').toLowerCase();
+  const map = getCommandAccessMap(guildId);
+  const cur = Array.isArray(map[key]) ? map[key].filter(id => id !== roleId) : [];
+  if (cur.length) map[key] = cur;
+  else delete map[key];
+  setConfigField(guildId, 'command_access', Object.keys(map).length ? map : undefined);
+  return cur;
+}
+
+function clearCommandAccess(guildId, cmdKey = null) {
+  if (!cmdKey) {
+    setConfigField(guildId, 'command_access', undefined);
+    return {};
+  }
+  const key = String(cmdKey || '').toLowerCase();
+  const map = getCommandAccessMap(guildId);
+  delete map[key];
+  setConfigField(guildId, 'command_access', Object.keys(map).length ? map : undefined);
+  return map;
+}
+
 module.exports = {
   getConfig, setConfigField, getBanDuration,
   addPending, findMatch, markVouched, markBanned, getUnvouched, getPendingForPlayer, getBanned, getPendingById, deletePending,
@@ -1241,4 +1316,6 @@ module.exports = {
   addAppeal, getAppealById, getAppealByCase, getPendingAppeals, updateAppeal,
   getVanityTagState, setVanityTagState,
   recordPayoutEarning, recordPayoutEarningsBatch, getUserEarnings, getGuildEarningsSummary, clearGuildEarnings,
+  getLevelEntry, getGuildLevelEntries, setLevelEntry, replaceGuildLevelEntries, getAllMessageStatsForGuild,
+  getCommandAccessMap, getCommandAccessRoles, grantCommandAccessRole, revokeCommandAccessRole, clearCommandAccess,
 };

@@ -351,6 +351,8 @@ module.exports = {
   getSelfRolesConfig,
   saveSelfRolesConfig,
   parseEmojiInput,
+  resolveRoleEmojiString,
+  resolveButtonEmoji,
   buildSelfRolesComponents,
   postOrRefreshSelfRoles,
   handleSelfRoleButton,

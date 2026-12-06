@@ -6,7 +6,7 @@ const {
 } = require('../constants');
 const {
   fmt, fmtDuration, parseAmount, tryDelete,
-  isOwner, isOwnerOrAdmin, isAuthorized, isBossLockAuthorized,
+  isOwner, isOwnerOrAdmin, isAuthorized, isBossLockAuthorized, hasCommandAccess,
   getPTDateParts, dayKey, listDayKeys,
 } = require('../utils');
 const { v2Notice, v2Panel, v2Payload, sendV2 } = require('../v2');
@@ -41,6 +41,10 @@ const {
 } = require('../features/lottery');
 const { handleStickyCommand } = require('../features/sticky');
 const { handleDividerCommand } = require('../features/utility');
+const {
+  syncGuildLevelsFromMessageStats, handleLevelCardReply, handleLevelLeaderboardReply,
+} = require('../features/leveling');
+const { sendProfileCard } = require('../features/profile');
 
 const MONTHS = {
   jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
@@ -74,6 +78,23 @@ async function handlePrefixCommand(client, message, cfg) {
   // ── Open Player Commands ──────────────────────────────────────
   if (command === 'help') {
     return sendHelpMenu(message, message.author.id, client, false);
+  }
+
+  if (command === 'profile' || command === 'p') {
+    // Personal profile only — never allow viewing another member's profile card
+    return sendProfileCard(message, message.author, message.member);
+  }
+
+  if (command === 'level' || command === 'lvl') {
+    const subArg = (args[0] || '').toLowerCase();
+    if (['lb', 'top', 'leaderboard'].includes(subArg)) {
+      return handleLevelLeaderboardReply(message);
+    }
+    const targetUser = message.mentions.users.first() || message.author;
+    const targetMember = targetUser.id === message.author.id
+      ? message.member
+      : await message.guild.members.fetch(targetUser.id).catch(() => null);
+    return handleLevelCardReply(message, targetUser, targetMember);
   }
 
   if (command === 'owo') {
@@ -234,8 +255,8 @@ async function handlePrefixCommand(client, message, cfg) {
   }
 
   if (command === 'dailycheck' || (command === 'daily' && (args[0] || '').toLowerCase() === 'check')) {
-    if (!isAuthorized(message.member, cfg)) {
-      return sendV2(message.channel, v2Notice('❌ Only staff, admins, or the owner can run daily check.'));
+    if (!hasCommandAccess(message.member, cfg, 'daily-check')) {
+      return sendV2(message.channel, v2Notice('❌ Only staff, admins, or authorized roles can run daily check.'));
     }
     const statusMsg = await sendV2(message.channel, v2Notice('⏳ Checking daily OwO stats across all members...'));
     const res = await runDailyOwoCheck(message.guild);
@@ -246,8 +267,8 @@ async function handlePrefixCommand(client, message, cfg) {
   }
 
   if (command === 'weeklycheck' || (command === 'weekly' && (args[0] || '').toLowerCase() === 'check')) {
-    if (!isAuthorized(message.member, cfg)) {
-      return sendV2(message.channel, v2Notice('❌ Only staff, admins, or the owner can run weekly check.'));
+    if (!hasCommandAccess(message.member, cfg, 'weekly-check')) {
+      return sendV2(message.channel, v2Notice('❌ Only staff, admins, or authorized roles can run weekly check.'));
     }
     const statusMsg = await sendV2(message.channel, v2Notice('⏳ Checking weekly 500+ OwO stats and role states...'));
     const res = await runWeeklyOwoCheck(client, message.guild);
@@ -272,6 +293,9 @@ async function handlePrefixCommand(client, message, cfg) {
     const res = await scanGuildMessageHistory(message.guild, {
       onProgress: (snapshot) => statusMsg?.edit?.(v2Payload(buildMessageScanProgressPanel(snapshot), { allowedMentions: { parse: [] } })).catch(() => {}),
     });
+    if (res.ok && (!res.stopped || res.savedPartial)) {
+      syncGuildLevelsFromMessageStats(gid);
+    }
     const panel = !res.ok
       ? (res.alreadyRunning && res.active ? buildMessageScanProgressPanel(res.active) : v2Notice(`❌ ${res.error}`))
       : res.stopped
@@ -314,14 +338,29 @@ async function handlePrefixCommand(client, message, cfg) {
 
   // ── Boss-Lock / Staff / Admin / Owner Prefix Commands ─────────
   const BOSS_LOCK_COMMANDS = new Set(['bosslock', 'bl', 'bossunlock', 'bu']);
+  const PREFIX_ACCESS_KEYS = {
+    ahelp: 'ahelp',
+    v: 'v',
+    pending: 'pending',
+    vs: 'pending',
+    vouchstatus: 'pending',
+    banned: 'banned',
+    paid: 'paid',
+    vouched: 'vouched',
+    hunt: 'hunt',
+    sticky: 'sticky',
+    d: 'd',
+  };
   const STAFF_COMMANDS = new Set([
     'ahelp', 'setup', 'v', 'pending', 'vs', 'vouchstatus',
     'banned', 'paid', 'vouched', 'hunt', 'lotto', 'sticky', 'd',
   ]);
   if (BOSS_LOCK_COMMANDS.has(command)) {
-    if (!isBossLockAuthorized(message.member, cfg)) return;
+    if (!hasCommandAccess(message.member, cfg, 'boss-lock')) return;
   } else if (STAFF_COMMANDS.has(command)) {
-    if (!isAuthorized(message.member, cfg)) return;
+    const accessKey = PREFIX_ACCESS_KEYS[command];
+    const allowed = accessKey ? hasCommandAccess(message.member, cfg, accessKey) : isAuthorized(message.member, cfg);
+    if (!allowed) return;
   } else {
     return;
   }
