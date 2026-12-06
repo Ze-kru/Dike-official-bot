@@ -5,7 +5,7 @@ const DB = require('../../db');
 const { COLOR_SUCCESS, COLOR_WARNING, COLOR_DANGER } = require('../constants');
 const {
   fmt, getEmoji, getStyleEmoji, getEmbedColor, parseEmojiObject,
-  spacedTitle, spacedSubtitle, loopDivider, hasCommandAccess, isOwnerOrAdmin,
+  spacedTitle, spacedSubtitle, loopDivider, hasCommandAccess,
 } = require('../utils');
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle,
@@ -15,10 +15,9 @@ const {
 const DICE_COOLDOWN_MS = 5_000;
 const TIMER_REFRESH_MS = 5_000;
 
-// In-memory state per channel
-const activeDiceGames = new Map();   // channelId -> game
-const activeGuessGames = new Map();  // channelId -> game
-const pendingGuessForms = new Map(); // token -> config
+// In-memory state per channel (covers both 'lobby' pre-start and 'active' live games)
+const activeDiceGames = new Map();  // channelId -> game
+const activeGuessGames = new Map(); // channelId -> game
 
 function randomIntInclusive(min, max) {
   return crypto.randomInt(min, max + 1);
@@ -90,50 +89,89 @@ function buildDiceComponents(game) {
   const sp = getStyleEmoji(cfg, 'sparkle', 'softFlare');
   const st = getStyleEmoji(cfg, 'starOut', 'softStarGlow');
   const gw = getEmoji(cfg, 'giveaway');
+  const gift = getEmoji(cfg, 'gift');
   const cr = getStyleEmoji(cfg, 'crown', 'softBunnyHeart');
+  const cross = getEmoji(cfg, 'cross');
 
-  const elapsedMs = (game.ended ? game.endedAt : Date.now()) - game.startedAt;
+  const isLobby = game.phase === 'lobby';
+  const elapsedMs = game.startedAt ? ((game.ended ? game.endedAt : Date.now()) - game.startedAt) : 0;
   const clockStr = formatClock(elapsedMs);
-  const startUnix = Math.floor(game.startedAt / 1000);
+  const startUnix = game.startedAt ? Math.floor(game.startedAt / 1000) : null;
 
+  let subtitle;
   let statusLine;
+  let rows = [];
+  let footer;
+  let accent = getEmbedColor(cfg);
+
   if (game.winnerId) {
+    subtitle = 'Game Finished';
     statusLine = `${gw}   **Winner** ⋮ <@${game.winnerId}> *(Final Time: **${formatElapsedDetailed(elapsedMs)}**)*`;
+    footer = `Roll the Dice • Final duration: ${formatElapsedDetailed(elapsedMs)}`;
+    accent = COLOR_SUCCESS;
   } else if (game.cancelled) {
-    statusLine = `${getEmoji(cfg, 'cross')}   **Stopped** *(Ran for **${formatElapsedDetailed(elapsedMs)}**)*`;
+    subtitle = 'Game Cancelled';
+    statusLine = `${cross}   **Cancelled**${game.startedAt ? ` *(Ran for **${formatElapsedDetailed(elapsedMs)}**)*` : ''}`;
+    footer = 'Roll the Dice • Cancelled by staff';
+    accent = COLOR_DANGER;
+  } else if (isLobby) {
+    subtitle = 'Waiting for Staff to Start';
+    statusLine = `${st}   **Status** ⋮ Waiting for players — staff can press **Start Game** below!`;
+    footer = 'Roll the Dice • 5s cooldown per roll once started';
+    rows = [
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId(`mg:dice:begin:${game.channelId}:${game.id}`)
+          .setLabel('Start Game')
+          .setStyle(ButtonStyle.Success),
+        new ButtonBuilder()
+          .setCustomId(`mg:dice:cancel:${game.channelId}:${game.id}`)
+          .setLabel('Cancel')
+          .setStyle(ButtonStyle.Danger)
+      ),
+    ];
   } else {
+    subtitle = 'Tap below every 5s to hit the winning number';
     statusLine = `${st}   **Timer** ⋮ \`${clockStr}\` *(started <t:${startUnix}:R>)*`;
+    footer = '5s cooldown per player • Rolling 1 off alerts the chat';
+    const rollBtn = new ButtonBuilder()
+      .setCustomId(`mg:dice:roll:${game.channelId}:${game.id}`)
+      .setLabel('Roll the Dice')
+      .setStyle(ButtonStyle.Primary);
+    const btnEmoji = parseEmojiObject(mg);
+    if (btnEmoji) {
+      try { rollBtn.setEmoji(btnEmoji); } catch (_) {}
+    }
+    rows = [new ActionRowBuilder().addComponents(rollBtn)];
+  }
+
+  if (game.ended && !isLobby) {
+    const doneBtn = new ButtonBuilder()
+      .setCustomId(`mg:dice:done:${game.channelId}:${game.id}`)
+      .setLabel(game.winnerId ? 'Game Won' : 'Game Cancelled')
+      .setStyle(game.winnerId ? ButtonStyle.Success : ButtonStyle.Secondary)
+      .setDisabled(true);
+    const btnEmoji = parseEmojiObject(mg);
+    if (btnEmoji) {
+      try { doneBtn.setEmoji(btnEmoji); } catch (_) {}
+    }
+    rows = [new ActionRowBuilder().addComponents(doneBtn)];
   }
 
   const body =
-    `${gw}   **Prize** ⋮ **${game.prize}**\n` +
+    `${gift}   **Prize** ⋮ **${game.prize}**\n` +
     `${sp}   **Number Range** ⋮ **${fmt(game.min)} – ${fmt(game.max)}**\n` +
     `${cr}   **Winning Number** ⋮ **${fmt(game.winningNumber)}**\n` +
     `${statusLine}\n` +
-    `${sp}   **Total Rolls** ⋮ **${fmt(game.totalRolls)}**\n\n` +
-    `${loopDivider(cfg)}`;
-
-  const rollBtn = new ButtonBuilder()
-    .setCustomId(`mg:dice:roll:${game.channelId}:${game.id}`)
-    .setLabel(game.winnerId ? 'Game Won' : game.cancelled ? 'Game Stopped' : 'Roll the Dice')
-    .setStyle(game.winnerId ? ButtonStyle.Success : game.cancelled ? ButtonStyle.Secondary : ButtonStyle.Primary)
-    .setDisabled(Boolean(game.ended));
-
-  const btnEmoji = parseEmojiObject(mg);
-  if (btnEmoji) {
-    try { rollBtn.setEmoji(btnEmoji); } catch (_) {}
-  }
-
-  const accent = game.winnerId ? COLOR_SUCCESS : game.cancelled ? COLOR_DANGER : getEmbedColor(cfg);
+    (!isLobby ? `${sp}   **Total Rolls** ⋮ **${fmt(game.totalRolls)}**\n` : '') +
+    `\n${loopDivider(cfg)}`;
 
   return v2Panel({
     title: spacedTitle(cfg, 'Roll the Dice', 'minigame'),
-    subtitle: spacedSubtitle(cfg, game.ended ? 'Game Finished' : 'Tap below every 5s to hit the winning number'),
+    subtitle: spacedSubtitle(cfg, subtitle),
     body,
-    footer: game.ended
-      ? `Game #${game.id} • Final duration: ${formatElapsedDetailed(elapsedMs)}`
-      : '5.0s cooldown per player • Rolling 1 off alerts the chat',
-    innerRows: [new ActionRowBuilder().addComponents(rollBtn)],
+    footer,
+    innerRows: rows,
     accentColor: accent,
   });
 }
@@ -141,7 +179,7 @@ function buildDiceComponents(game) {
 function startDiceTimerInterval(client, game) {
   if (game.timerInterval) clearInterval(game.timerInterval);
   game.timerInterval = setInterval(async () => {
-    if (game.ended) {
+    if (game.ended || game.phase !== 'active') {
       clearInterval(game.timerInterval);
       game.timerInterval = null;
       return;
@@ -158,7 +196,7 @@ function startDiceTimerInterval(client, game) {
   game.timerInterval.unref?.();
 }
 
-async function startDiceGame(interaction, { channel, min, max, winningNumber, prize }) {
+async function createDiceLobby(interaction, { channel, min, max, winningNumber, prize }) {
   const cfg = DB.getConfig(interaction.guild.id);
   const cross = getEmoji(cfg, 'cross');
   const check = getEmoji(cfg, 'vouched');
@@ -166,7 +204,7 @@ async function startDiceGame(interaction, { channel, min, max, winningNumber, pr
   if (activeDiceGames.has(channel.id)) {
     return replyV2(
       interaction,
-      v2Notice(`${cross}   A Roll the Dice game is already running in <#${channel.id}>. Stop it first with \`/minigame dice stop\`.`, COLOR_DANGER),
+      v2Notice(`${cross}   A Roll the Dice game is already open or running in <#${channel.id}>. Stop or cancel it first.`, COLOR_DANGER),
       { ephemeral: true }
     );
   }
@@ -185,7 +223,8 @@ async function startDiceGame(interaction, { channel, min, max, winningNumber, pr
     max,
     winningNumber: targetNum,
     prize,
-    startedAt: Date.now(),
+    phase: 'lobby', // 'lobby' -> 'active'
+    startedAt: null,
     endedAt: null,
     totalRolls: 0,
     winnerId: null,
@@ -205,19 +244,16 @@ async function startDiceGame(interaction, { channel, min, max, winningNumber, pr
     activeDiceGames.delete(channel.id);
     return replyV2(
       interaction,
-      v2Notice(`${cross}   Failed to post the Roll the Dice board in <#${channel.id}> (check bot permissions).`, COLOR_DANGER),
+      v2Notice(`${cross}   Failed to post the Roll the Dice preview in <#${channel.id}> (check bot permissions).`, COLOR_DANGER),
       { ephemeral: true }
     );
   }
 
   game.messageId = sent.id;
-  startDiceTimerInterval(interaction.client, game);
-
   return replyV2(
     interaction,
     v2Notice(
-      `${check}   Started **Roll the Dice** in <#${channel.id}>!\n` +
-      `• **Range** ⋮ **${fmt(min)} – ${fmt(max)}** · **Winning Number** ⋮ **${fmt(targetNum)}** · **Prize** ⋮ **${prize}**`,
+      `${check}   Posted **Roll the Dice** preview in <#${channel.id}>! Ping your role if needed, then press **Start Game** when ready.`,
       COLOR_SUCCESS
     ),
     { ephemeral: true }
@@ -250,19 +286,20 @@ async function stopDiceGame(interaction, channel) {
     }
   }
 
-  return replyV2(interaction, v2Notice(`${check}   Stopped Roll the Dice in <#${channel.id}>.`, COLOR_SUCCESS), { ephemeral: true });
+  return replyV2(interaction, v2Notice(`${check}   Cancelled Roll the Dice in <#${channel.id}>.`, COLOR_SUCCESS), { ephemeral: true });
 }
 
-async function handleDiceRollButton(interaction) {
+async function handleDiceButton(interaction) {
   const parts = interaction.customId.split(':');
-  // mg:dice:roll:channelId:gameId
+  // mg:dice:begin|cancel|roll:channelId:gameId
+  const action = parts[2];
   const channelId = parts[3];
   const gameId = parts[4];
   const game = activeDiceGames.get(channelId);
   const cfg = DB.getConfig(interaction.guild.id);
   const cross = getEmoji(cfg, 'cross');
   const gw = getEmoji(cfg, 'giveaway');
-  const tk = getEmoji(cfg, 'ticket');
+  const gift = getEmoji(cfg, 'gift');
   const mg = getEmoji(cfg, 'minigame');
   const warn = getEmoji(cfg, 'warn');
   const closeIcon = getStyleEmoji(cfg, 'distorted', 'softBunnyShy');
@@ -271,18 +308,38 @@ async function handleDiceRollButton(interaction) {
     return replyV2(interaction, v2Notice(`${cross}   This Roll the Dice game has already ended.`, COLOR_DANGER), { ephemeral: true });
   }
 
+  if (action === 'begin' || action === 'cancel') {
+    if (!hasCommandAccess(interaction.member, cfg, 'minigame')) {
+      return replyV2(interaction, v2Notice(`${cross}   Only staff can start or cancel this minigame.`, COLOR_DANGER), { ephemeral: true });
+    }
+    if (action === 'cancel') {
+      game.ended = true;
+      game.cancelled = true;
+      game.endedAt = Date.now();
+      activeDiceGames.delete(channelId);
+      await interaction.update(v2Payload(buildDiceComponents(game), { allowedMentions: { parse: [] }, guildId: game.guildId })).catch(() => {});
+      return true;
+    }
+    if (game.phase !== 'lobby') {
+      return replyV2(interaction, v2Notice(`${cross}   This game has already started!`, COLOR_DANGER), { ephemeral: true });
+    }
+    game.phase = 'active';
+    game.startedAt = Date.now();
+    await interaction.update(v2Payload(buildDiceComponents(game), { allowedMentions: { parse: [] }, guildId: game.guildId })).catch(() => {});
+    startDiceTimerInterval(interaction.client, game);
+    return true;
+  }
+
+  if (action !== 'roll' || game.phase !== 'active') return false;
+
   const now = Date.now();
   const lastRoll = game.cooldowns.get(interaction.user.id) || 0;
   const remainingMs = (lastRoll + DICE_COOLDOWN_MS) - now;
   if (remainingMs > 0) {
     const secLeft = (remainingMs / 1000).toFixed(1);
-    const readyUnix = Math.ceil((lastRoll + DICE_COOLDOWN_MS) / 1000);
     return replyV2(
       interaction,
-      v2Notice(
-        `${warn}   **Too early!** You must wait **${secLeft}s** before rolling again *(next roll at <t:${readyUnix}:T>)*.`,
-        COLOR_WARNING
-      ),
+      v2Notice(`${warn}   **Too early!** Try again in **${secLeft}s**.`, COLOR_WARNING),
       { ephemeral: true }
     );
   }
@@ -326,7 +383,7 @@ async function handleDiceRollButton(interaction) {
           subtitle: spacedSubtitle(cfg, `Stopped at ${elapsedText}`),
           body:
             `${gw}   <@${interaction.user.id}> hit the winning number **${fmt(rolled)}**!\n\n` +
-            `${tk}   **Prize** ⋮ **${game.prize}**\n` +
+            `${gift}   **Prize** ⋮ **${game.prize}**\n` +
             `${mg}   **Total Rolls** ⋮ **${fmt(game.totalRolls)}** · **Time** ⋮ **${elapsedText}**`,
           footer: `Roll the Dice • ${interaction.guild.name}`,
           accentColor: COLOR_SUCCESS,
@@ -340,13 +397,13 @@ async function handleDiceRollButton(interaction) {
   await replyV2(
     interaction,
     v2Notice(
-      `${mg}   You rolled **${fmt(rolled)}** *(need **${fmt(game.winningNumber)}**)* — next roll available in **5.0s**.`,
+      `${mg}   You rolled **${fmt(rolled)}** *(need **${fmt(game.winningNumber)}**)* — next roll in **5.0s**.`,
       getEmbedColor(cfg)
     ),
     { ephemeral: true }
   );
 
-  // Close roll alert (within ±1 of winning number) — public, non-dismissable message in channel
+  // Close roll alert (±1 off winning number) — public message in channel
   if (Math.abs(rolled - game.winningNumber) === 1) {
     const ch = interaction.channel
       || interaction.guild.channels.cache.get(channelId)
@@ -362,62 +419,82 @@ async function handleDiceRollButton(interaction) {
   return true;
 }
 
-// ── Guess the Number (Unlock-on-Start, Lock-on-Win) ─────────────
+// ── Guess the Number (Public Pre-Start Lobby + Unlock-on-Start + Lock-on-Win) ─
 
 function buildGuessPublicComponents(game) {
   const cfg = DB.getConfig(game.guildId);
   const sp = getStyleEmoji(cfg, 'sparkle', 'softFlare');
   const st = getStyleEmoji(cfg, 'starOut', 'softStarGlow');
   const gw = getEmoji(cfg, 'giveaway');
+  const gift = getEmoji(cfg, 'gift');
   const lock = getEmoji(cfg, 'lock');
   const unlock = getEmoji(cfg, 'unlock');
+  const cross = getEmoji(cfg, 'cross');
 
-  const elapsedMs = (game.ended ? game.endedAt : Date.now()) - game.startedAt;
+  const isLobby = game.phase === 'lobby';
+  const elapsedMs = game.startedAt ? ((game.ended ? game.endedAt : Date.now()) - game.startedAt) : 0;
   const clockStr = formatClock(elapsedMs);
-  const startUnix = Math.floor(game.startedAt / 1000);
-
-  let statusLine;
-  if (game.winnerId) {
-    statusLine = `${gw}   **Winner** ⋮ <@${game.winnerId}> · **Number** ⋮ **${fmt(game.winningNumber)}** *(in ${formatElapsedDetailed(elapsedMs)})*`;
-  } else if (game.cancelled) {
-    statusLine = `${getEmoji(cfg, 'cross')}   **Stopped by Staff** *(Ran for ${formatElapsedDetailed(elapsedMs)})*`;
-  } else {
-    statusLine = `${st}   **Timer** ⋮ \`${clockStr}\` *(started <t:${startUnix}:R>)*`;
-  }
-
+  const startUnix = game.startedAt ? Math.floor(game.startedAt / 1000) : null;
   const slowText = game.slowmodeSec > 0 ? `${game.slowmodeSec}s` : 'Off';
+
+  let subtitle;
+  let statusLine;
+  let rows = [];
+  let footer;
+  let accent = getEmbedColor(cfg);
+
+  if (game.winnerId) {
+    subtitle = `${lock} Channel Locked`;
+    statusLine = `${gw}   **Winner** ⋮ <@${game.winnerId}> · **Number** ⋮ **${fmt(game.winningNumber)}** *(in ${formatElapsedDetailed(elapsedMs)})*`;
+    footer = `Guess the Number • Won in ${formatElapsedDetailed(elapsedMs)}`;
+    accent = COLOR_SUCCESS;
+  } else if (game.cancelled) {
+    subtitle = `${lock} Cancelled`;
+    statusLine = `${cross}   **Cancelled by Staff**${game.startedAt ? ` *(Ran for ${formatElapsedDetailed(elapsedMs)})*` : ''}`;
+    footer = 'Guess the Number • Cancelled by staff';
+    accent = COLOR_DANGER;
+  } else if (isLobby) {
+    subtitle = `${lock} Waiting for Staff to Start`;
+    statusLine = `${st}   **Status** ⋮ Waiting for players — channel unlocks when staff presses **Start Game**!`;
+    footer = 'Guess the Number • First exact number wins and locks chat';
+    rows = [
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId(`mg:gtn:begin:${game.channelId}:${game.id}`)
+          .setLabel('Start Game')
+          .setStyle(ButtonStyle.Success),
+        new ButtonBuilder()
+          .setCustomId(`mg:gtn:cancel:${game.channelId}:${game.id}`)
+          .setLabel('Cancel')
+          .setStyle(ButtonStyle.Danger)
+      ),
+    ];
+  } else {
+    subtitle = `${unlock} Channel Unlocked — Type your guesses below`;
+    statusLine = `${st}   **Timer** ⋮ \`${clockStr}\` *(started <t:${startUnix}:R>)*`;
+    footer = 'First exact number wins and automatically locks the channel';
+  }
 
   return v2Panel({
     title: spacedTitle(cfg, 'Guess the Number', 'minigame'),
-    subtitle: spacedSubtitle(
-      cfg,
-      game.ended
-        ? `${lock} Channel Locked`
-        : `${unlock} Channel Unlocked — Type your guesses below`
-    ),
+    subtitle: spacedSubtitle(cfg, subtitle),
     body:
-      `${gw}   **Prize** ⋮ **${game.prize}**\n` +
+      `${gift}   **Prize** ⋮ **${game.prize}**\n` +
       `${sp}   **Number Range** ⋮ **${fmt(game.min)} – ${fmt(game.max)}**\n` +
       `${sp}   **Slowmode** ⋮ **${slowText}**\n` +
       `${statusLine}\n` +
-      `${sp}   **Guesses So Far** ⋮ **${fmt(game.totalGuesses)}**\n\n` +
-      `${loopDivider(cfg)}`,
-    footer: game.ended
-      ? `Guess the Number • ${interactionFooter(game.guildId)}`
-      : 'First exact number wins and automatically locks the channel',
-    accentColor: game.winnerId ? COLOR_SUCCESS : game.cancelled ? COLOR_DANGER : getEmbedColor(cfg),
+      (!isLobby ? `${sp}   **Guesses So Far** ⋮ **${fmt(game.totalGuesses)}**\n` : '') +
+      `\n${loopDivider(cfg)}`,
+    footer,
+    innerRows: rows,
+    accentColor: accent,
   });
-}
-
-function interactionFooter(guildId) {
-  const cfg = DB.getConfig(guildId);
-  return cfg?.embed_style === 'softwhite' ? 'Dike Soft White' : 'Dike';
 }
 
 function startGuessTimerInterval(client, game) {
   if (game.timerInterval) clearInterval(game.timerInterval);
   game.timerInterval = setInterval(async () => {
-    if (game.ended) {
+    if (game.ended || game.phase !== 'active') {
       clearInterval(game.timerInterval);
       game.timerInterval = null;
       return;
@@ -434,17 +511,18 @@ function startGuessTimerInterval(client, game) {
   game.timerInterval.unref?.();
 }
 
-async function promptGuessGameSetup(interaction, { channel, min, max, winningNumber, prize, slowmodeSec }) {
+async function createGuessLobby(interaction, { channel, min, max, winningNumber, prize, slowmodeSec }) {
   const cfg = DB.getConfig(interaction.guild.id);
   const cross = getEmoji(cfg, 'cross');
+  const check = getEmoji(cfg, 'vouched');
+  const gift = getEmoji(cfg, 'gift');
   const sp = getStyleEmoji(cfg, 'sparkle', 'softFlare');
-  const gw = getEmoji(cfg, 'giveaway');
   const lock = getEmoji(cfg, 'lock');
 
   if (activeGuessGames.has(channel.id)) {
     return replyV2(
       interaction,
-      v2Notice(`${cross}   A Guess the Number game is already running in <#${channel.id}>. Stop it first with \`/minigame guess stop\`.`, COLOR_DANGER),
+      v2Notice(`${cross}   A Guess the Number game is already open or running in <#${channel.id}>. Stop or cancel it first.`, COLOR_DANGER),
       { ephemeral: true }
     );
   }
@@ -453,119 +531,20 @@ async function promptGuessGameSetup(interaction, { channel, min, max, winningNum
     ? winningNumber
     : randomIntInclusive(min, max);
 
-  const token = crypto.randomBytes(6).toString('hex');
-  pendingGuessForms.set(token, {
+  const game = {
+    id: crypto.randomBytes(4).toString('hex'),
     guildId: interaction.guild.id,
     channelId: channel.id,
+    messageId: null,
     starterId: interaction.user.id,
     min,
     max,
     winningNumber: secretNumber,
     prize,
     slowmodeSec,
-    expiresAt: Date.now() + 10 * 60 * 1000,
-  });
-
-  // Prune expired pending forms
-  for (const [k, v] of pendingGuessForms) {
-    if (v.expiresAt <= Date.now()) pendingGuessForms.delete(k);
-  }
-
-  const row = new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId(`mg:gtn:start:${token}`)
-      .setLabel('Start Game & Unlock Channel')
-      .setStyle(ButtonStyle.Success),
-    new ButtonBuilder()
-      .setCustomId(`mg:gtn:cancel:${token}`)
-      .setLabel('Cancel')
-      .setStyle(ButtonStyle.Secondary)
-  );
-
-  return replyV2(
-    interaction,
-    v2Panel({
-      title: spacedTitle(cfg, 'Guess the Number Setup', 'minigame'),
-      subtitle: spacedSubtitle(cfg, 'Only you can see the secret winning number'),
-      body:
-        `${sp}   **Channel** ⋮ <#${channel.id}>\n` +
-        `${gw}   **Prize** ⋮ **${prize}**\n` +
-        `${sp}   **Range** ⋮ **${fmt(min)} – ${fmt(max)}**\n` +
-        `${lock}   **Secret Winning Number** ⋮ ||**${fmt(secretNumber)}**||\n` +
-        `${sp}   **Slowmode** ⋮ **${slowmodeSec > 0 ? `${slowmodeSec}s` : 'Off'}**\n\n` +
-        `Press **Start Game & Unlock Channel** when ready.`,
-      innerRows: [row],
-      accentColor: getEmbedColor(cfg),
-    }),
-    { ephemeral: true, allowedMentions: { parse: [] }, guildId: interaction.guild.id }
-  );
-}
-
-async function handleGuessSetupButton(interaction) {
-  const parts = interaction.customId.split(':');
-  // mg:gtn:start|cancel:token
-  const action = parts[2];
-  const token = parts[3];
-  const meta = pendingGuessForms.get(token);
-  const cfg = DB.getConfig(interaction.guild.id);
-  const cross = getEmoji(cfg, 'cross');
-  const check = getEmoji(cfg, 'vouched');
-
-  if (!meta || meta.expiresAt <= Date.now()) {
-    pendingGuessForms.delete(token);
-    return replyV2(interaction, v2Notice(`${cross}   This setup preview expired. Run \`/minigame guess start\` again.`, COLOR_DANGER), { ephemeral: true });
-  }
-
-  if (interaction.user.id !== meta.starterId && !isOwnerOrAdmin(interaction.member)) {
-    return replyV2(interaction, v2Notice(`${cross}   Only <@${meta.starterId}> can start or cancel this setup.`, COLOR_DANGER), { ephemeral: true });
-  }
-
-  pendingGuessForms.delete(token);
-
-  if (action === 'cancel') {
-    await interaction.update(v2Payload(v2Notice(`${cross}   Guess the Number setup cancelled.`, COLOR_DANGER), { guildId: meta.guildId })).catch(() => {});
-    return true;
-  }
-
-  if (activeGuessGames.has(meta.channelId)) {
-    await interaction.update(v2Payload(v2Notice(`${cross}   A Guess the Number game is already active in <#${meta.channelId}>.`, COLOR_DANGER), { guildId: meta.guildId })).catch(() => {});
-    return true;
-  }
-
-  const guild = interaction.guild;
-  const ch = guild.channels.cache.get(meta.channelId)
-    || await guild.channels.fetch(meta.channelId).catch(() => null);
-  if (!ch?.isTextBased?.()) {
-    await interaction.update(v2Payload(v2Notice(`${cross}   Target channel is no longer accessible.`, COLOR_DANGER), { guildId: meta.guildId })).catch(() => {});
-    return true;
-  }
-
-  await interaction.deferUpdate();
-
-  const prevSlowmode = ch.rateLimitPerUser || 0;
-  try {
-    await ch.permissionOverwrites.edit(guild.roles.everyone, { SendMessages: true }, { reason: 'Guess the Number started' });
-    if (meta.slowmodeSec !== prevSlowmode && typeof ch.setRateLimitPerUser === 'function') {
-      await ch.setRateLimitPerUser(meta.slowmodeSec, 'Guess the Number slowmode').catch(() => {});
-    }
-  } catch (err) {
-    await interaction.editReply(v2Payload(v2Notice(`${cross}   Could not unlock <#${ch.id}> or set slowmode: ${err.message}`, COLOR_DANGER), { guildId: meta.guildId })).catch(() => {});
-    return true;
-  }
-
-  const game = {
-    id: crypto.randomBytes(4).toString('hex'),
-    guildId: meta.guildId,
-    channelId: ch.id,
-    messageId: null,
-    starterId: meta.starterId,
-    min: meta.min,
-    max: meta.max,
-    winningNumber: meta.winningNumber,
-    prize: meta.prize,
-    slowmodeSec: meta.slowmodeSec,
-    prevSlowmode,
-    startedAt: Date.now(),
+    prevSlowmode: channel.rateLimitPerUser || 0,
+    phase: 'lobby', // 'lobby' -> 'active'
+    startedAt: null,
     endedAt: null,
     totalGuesses: 0,
     winnerId: null,
@@ -574,27 +553,102 @@ async function handleGuessSetupButton(interaction) {
     timerInterval: null,
   };
 
-  activeGuessGames.set(ch.id, game);
+  activeGuessGames.set(channel.id, game);
 
-  const sent = await sendV2(ch, buildGuessPublicComponents(game), {
+  const sent = await sendV2(channel, buildGuessPublicComponents(game), {
     allowedMentions: { parse: [] },
-    guildId: game.guildId,
+    guildId: interaction.guild.id,
   });
 
   if (!sent) {
-    activeGuessGames.delete(ch.id);
-    await ch.permissionOverwrites.edit(guild.roles.everyone, { SendMessages: false }, { reason: 'Guess the Number failed to start' }).catch(() => {});
-    await interaction.editReply(v2Payload(v2Notice(`${cross}   Failed to post the Guess the Number panel in <#${ch.id}>.`, COLOR_DANGER), { guildId: meta.guildId })).catch(() => {});
-    return true;
+    activeGuessGames.delete(channel.id);
+    return replyV2(
+      interaction,
+      v2Notice(`${cross}   Failed to post the Guess the Number preview in <#${channel.id}> (check bot permissions).`, COLOR_DANGER),
+      { ephemeral: true }
+    );
   }
 
   game.messageId = sent.id;
-  startGuessTimerInterval(interaction.client, game);
 
-  await interaction.editReply(v2Payload(v2Notice(
-    `${check}   **Guess the Number** is live in <#${ch.id}>! Channel unlocked · Secret number: **${fmt(game.winningNumber)}**`,
-    COLOR_SUCCESS
-  ), { guildId: meta.guildId })).catch(() => {});
+  // Always DM the staff member who created the GTN game with the secret winning number as a reminder
+  const dmSent = await sendV2(interaction.user, v2Panel({
+    title: spacedTitle(cfg, 'Guess the Number Reminder', 'lock'),
+    subtitle: spacedSubtitle(cfg, interaction.guild.name),
+    body:
+      `${lock}   **Secret Winning Number** ⋮ **${fmt(secretNumber)}**\n` +
+      `${sp}   **Channel** ⋮ <#${channel.id}>\n` +
+      `${sp}   **Range** ⋮ **${fmt(min)} – ${fmt(max)}**\n` +
+      `${gift}   **Prize** ⋮ **${prize}**`,
+    footer: 'Keep this private until someone guesses correctly',
+    accentColor: getEmbedColor(cfg),
+  })).catch(() => null);
+
+  const dmLine = dmSent
+    ? 'Sent your DM reminder with the secret winning number.'
+    : `Your DMs are closed — secret winning number: ||**${fmt(secretNumber)}**||`;
+
+  return replyV2(
+    interaction,
+    v2Notice(
+      `${check}   Posted **Guess the Number** preview in <#${channel.id}>! ${dmLine}\nPress **Start Game** on the panel when players are ready.`,
+      COLOR_SUCCESS
+    ),
+    { ephemeral: true }
+  );
+}
+
+async function handleGuessButton(interaction) {
+  const parts = interaction.customId.split(':');
+  // mg:gtn:begin|cancel:channelId:gameId
+  const action = parts[2];
+  const channelId = parts[3];
+  const gameId = parts[4];
+  const game = activeGuessGames.get(channelId);
+  const cfg = DB.getConfig(interaction.guild.id);
+  const cross = getEmoji(cfg, 'cross');
+
+  if (!game || game.id !== gameId || game.ended) {
+    return replyV2(interaction, v2Notice(`${cross}   This Guess the Number game has already ended.`, COLOR_DANGER), { ephemeral: true });
+  }
+
+  if (!hasCommandAccess(interaction.member, cfg, 'minigame')) {
+    return replyV2(interaction, v2Notice(`${cross}   Only staff can start or cancel this minigame.`, COLOR_DANGER), { ephemeral: true });
+  }
+
+  if (action === 'cancel') {
+    game.ended = true;
+    game.cancelled = true;
+    game.endedAt = Date.now();
+    activeGuessGames.delete(channelId);
+    await interaction.update(v2Payload(buildGuessPublicComponents(game), { allowedMentions: { parse: [] }, guildId: game.guildId })).catch(() => {});
+    return true;
+  }
+
+  if (action !== 'begin' || game.phase !== 'lobby') return false;
+
+  const guild = interaction.guild;
+  const ch = interaction.channel
+    || guild.channels.cache.get(channelId)
+    || await guild.channels.fetch(channelId).catch(() => null);
+  if (!ch?.isTextBased?.()) {
+    return replyV2(interaction, v2Notice(`${cross}   Target channel is no longer accessible.`, COLOR_DANGER), { ephemeral: true });
+  }
+
+  game.prevSlowmode = ch.rateLimitPerUser || 0;
+  try {
+    await ch.permissionOverwrites.edit(guild.roles.everyone, { SendMessages: true }, { reason: 'Guess the Number started' });
+    if (game.slowmodeSec !== game.prevSlowmode && typeof ch.setRateLimitPerUser === 'function') {
+      await ch.setRateLimitPerUser(game.slowmodeSec, 'Guess the Number slowmode').catch(() => {});
+    }
+  } catch (err) {
+    return replyV2(interaction, v2Notice(`${cross}   Could not unlock <#${ch.id}>: ${err.message}`, COLOR_DANGER), { ephemeral: true });
+  }
+
+  game.phase = 'active';
+  game.startedAt = Date.now();
+  await interaction.update(v2Payload(buildGuessPublicComponents(game), { allowedMentions: { parse: [] }, guildId: game.guildId })).catch(() => {});
+  startGuessTimerInterval(interaction.client, game);
   return true;
 }
 
@@ -608,6 +662,7 @@ async function stopGuessGame(interaction, channel) {
     return replyV2(interaction, v2Notice(`${cross}   No active Guess the Number game in <#${channel.id}>.`, COLOR_DANGER), { ephemeral: true });
   }
 
+  const wasActive = game.phase === 'active';
   game.ended = true;
   game.cancelled = true;
   game.endedAt = Date.now();
@@ -617,9 +672,11 @@ async function stopGuessGame(interaction, channel) {
   }
   activeGuessGames.delete(channel.id);
 
-  await channel.permissionOverwrites.edit(interaction.guild.roles.everyone, { SendMessages: false }, { reason: 'Guess the Number stopped' }).catch(() => {});
-  if (typeof channel.setRateLimitPerUser === 'function' && (channel.rateLimitPerUser || 0) !== (game.prevSlowmode || 0)) {
-    await channel.setRateLimitPerUser(game.prevSlowmode || 0, 'Restore slowmode after Guess the Number').catch(() => {});
+  if (wasActive) {
+    await channel.permissionOverwrites.edit(interaction.guild.roles.everyone, { SendMessages: false }, { reason: 'Guess the Number stopped' }).catch(() => {});
+    if (typeof channel.setRateLimitPerUser === 'function' && (channel.rateLimitPerUser || 0) !== (game.prevSlowmode || 0)) {
+      await channel.setRateLimitPerUser(game.prevSlowmode || 0, 'Restore slowmode after Guess the Number').catch(() => {});
+    }
   }
 
   if (game.messageId) {
@@ -630,13 +687,17 @@ async function stopGuessGame(interaction, channel) {
     }
   }
 
-  return replyV2(interaction, v2Notice(`${check}   Stopped Guess the Number and locked <#${channel.id}>.`, COLOR_SUCCESS), { ephemeral: true });
+  return replyV2(
+    interaction,
+    v2Notice(`${check}   Cancelled Guess the Number${wasActive ? ` and locked <#${channel.id}>` : ''}.`, COLOR_SUCCESS),
+    { ephemeral: true }
+  );
 }
 
 async function processGuessNumberMessage(message) {
   if (!message?.guild || message.system || message.author?.bot || !message.channel?.id) return false;
   const game = activeGuessGames.get(message.channel.id);
-  if (!game || game.ended) return false;
+  if (!game || game.ended || game.phase !== 'active') return false;
 
   const trimmed = String(message.content || '').trim();
   if (!/^-?\d+$/.test(trimmed)) return false;
@@ -663,7 +724,7 @@ async function processGuessNumberMessage(message) {
   const guild = message.guild;
   const cfg = DB.getConfig(guild.id);
   const gw = getEmoji(cfg, 'giveaway');
-  const tk = getEmoji(cfg, 'ticket');
+  const gift = getEmoji(cfg, 'gift');
   const check = getEmoji(cfg, 'vouched');
 
   await message.channel.permissionOverwrites.edit(
@@ -690,9 +751,9 @@ async function processGuessNumberMessage(message) {
     }
   }
 
-  // Plain-text congratulations message (not in an embed!) as requested
+  // Plain-text congratulations message (not in an embed!)
   await message.channel.send({
-    content: `${gw} Congratulations <@${message.author.id}>! You guessed the winning number **${fmt(game.winningNumber)}** and won **${game.prize}**! ${tk}`,
+    content: `${gw} Congratulations <@${message.author.id}>! You guessed the winning number **${fmt(game.winningNumber)}** and won **${game.prize}**! ${gift}`,
     allowedMentions: { parse: [], users: [message.author.id] },
   }).catch(() => {});
 
@@ -741,7 +802,7 @@ async function handleMinigameSlash(interaction) {
       );
     }
 
-    return startDiceGame(interaction, {
+    return createDiceLobby(interaction, {
       channel: ch,
       min: parsed.min,
       max: parsed.max,
@@ -779,7 +840,7 @@ async function handleMinigameSlash(interaction) {
       );
     }
 
-    return promptGuessGameSetup(interaction, {
+    return createGuessLobby(interaction, {
       channel: ch,
       min: parsed.min,
       max: parsed.max,
@@ -794,11 +855,11 @@ async function handleMinigameButton(interaction) {
   if (!interaction.isButton()) return false;
   if (!interaction.customId?.startsWith('mg:')) return false;
 
-  if (interaction.customId.startsWith('mg:dice:roll:')) {
-    return handleDiceRollButton(interaction);
+  if (interaction.customId.startsWith('mg:dice:')) {
+    return handleDiceButton(interaction);
   }
   if (interaction.customId.startsWith('mg:gtn:')) {
-    return handleGuessSetupButton(interaction);
+    return handleGuessButton(interaction);
   }
   return false;
 }
