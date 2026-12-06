@@ -218,7 +218,7 @@ const ADMIN_CATEGORIES = [
       { name: `${PREFIX}sticky [-e]  ·  ${PREFIX}sticky off`, desc: 'Reply (or pass text) to stick a plain message, or add `-e` at the end for an embed (Staff+).' },
       { name: `/say  ·  /whois  ·  /template  ·  /message-scan`, desc: 'Send messages as Dike, inspect members, manage templates, or scan server message history (Admin+).' },
       { name: `/server-stats post · color · refresh · staff-roles · disable`, desc: 'Post & customize the live auto-updating Server Stats V2 embed (Admin+).' },
-      { name: `/panel roadmap · role-info · rules · hunt-event · monthly-event · bump-event · booster-perks · self-roles · server-stats · refresh`, desc: 'Organized hub to post or refresh all Dike server info & perk panels in one place (Admin+).' },
+      { name: `/panel roadmap · role-info · rules · hunt-event · monthly-event · bump-event · grinder-event · booster-perks · self-roles · server-stats · refresh`, desc: 'Organized hub to post or refresh all Dike server info & perk panels in one place (Admin+).' },
       { name: `/boost perks · channel · test · grant · revoke · extend · status`, desc: 'Post Boost Benefits panel, congrats channel, 7d grace period & 2-boost management (Admin+).' },
       { name: `/level channel · /level config  ·  /access grant · revoke · list · clear`, desc: 'Configure message leveling and grant specific roles access to commands like sticky or template (Admin+).' },
       { name: `/boss-lock  (or ${PREFIX}bl / ${PREFIX}bu)`, desc: 'Server-wide OwO Guild Boss lock, auto-timer sync, `/boss-lock setup` (unlock channel) & `/boss-lock role`.' },

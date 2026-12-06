@@ -85,7 +85,7 @@ const {
   buildBoosterCongratsComponents, postBoosterPerksMessage, refreshBoosterPerksMessage, grantManualTwoBoost, revokeManualBoost,
 } = require('../features/boosts');
 const {
-  postOrRefreshStaticPanel, handleHuntPanelButton, handleBumpPanelButton,
+  postOrRefreshStaticPanel, handleHuntPanelButton, handleBumpPanelButton, handleGrinderPanelButton,
 } = require('../features/serverPanels');
 const {
   MONTH: PRV_MONTH, extendBoostGraceOrTime,
@@ -1102,6 +1102,11 @@ function buildSlashCommands() {
       .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
     )
     .addSubcommand(s => s
+      .setName('grinder-event')
+      .setDescription('Post the OwO Grinders Event panel with Daily, Weekly & Rules buttons')
+      .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
+    )
+    .addSubcommand(s => s
       .setName('booster-perks')
       .setDescription('Post the Boost Benefits panel & link it to booster congrats')
       .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
@@ -1127,6 +1132,7 @@ function buildSlashCommands() {
         { name: 'Hunt Event', value: 'hunt-event' },
         { name: 'Monthly Event', value: 'monthly-event' },
         { name: 'Bump Event', value: 'bump-event' },
+        { name: 'Grinder Event', value: 'grinder-event' },
         { name: 'Booster Perks', value: 'booster-perks' },
         { name: 'Self-Roles', value: 'self-roles' },
         { name: 'Server Stats', value: 'server-stats' },
@@ -2184,6 +2190,9 @@ async function handleSlashInteraction(client, interaction) {
     if (interaction.customId.startsWith('bumppanel:')) {
       return handleBumpPanelButton(interaction);
     }
+    if (interaction.customId.startsWith('grinderpanel:')) {
+      return handleGrinderPanelButton(interaction);
+    }
   }
 
   if (!interaction.isChatInputCommand() || !interaction.guild) return;
@@ -2233,6 +2242,7 @@ async function handleSlashInteraction(client, interaction) {
       'hunt-event': { type: 'hunt', label: 'Weekly Hunt Event' },
       'monthly-event': { type: 'monthly', label: 'Monthly Special Event' },
       'bump-event': { type: 'bump', label: 'Bump Rewards' },
+      'grinder-event': { type: 'grinder', label: 'OwO Grinders Event' },
     };
 
     if (STATIC_PANEL_SUBS[sub]) {
@@ -2292,6 +2302,7 @@ async function handleSlashInteraction(client, interaction) {
         ['hunt-event', 'hunt', 'Hunt Event'],
         ['monthly-event', 'monthly', 'Monthly Event'],
         ['bump-event', 'bump', 'Bump Event'],
+        ['grinder-event', 'grinder', 'Grinder Event'],
       ]) {
         if (target === 'all' || target === subKey) {
           const r = await postOrRefreshStaticPanel(interaction.guild, panelType);

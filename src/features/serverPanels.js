@@ -3,12 +3,14 @@
 const DB = require('../../db');
 const { COLOR_WEEKLY } = require('../constants');
 const {
-  getEmoji, getStyleEmoji, spacedTitle, spacedSubtitle, loopDivider, parseEmojiObject,
+  getEmoji, getStyleEmoji, getEmbedColor, spacedTitle, spacedSubtitle, loopDivider, parseEmojiObject,
 } = require('../utils');
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle,
-  v2Panel, v2Notice, sendV2, replyV2, v2Payload,
+  v2Panel, v2Notice, v2Section, sendV2, replyV2, v2Payload,
 } = require('../v2');
+
+const GRINDER_BANNER_URL = 'https://i.postimg.cc/g2nNVSp8/1022950502869502373.jpg';
 
 function makePanelButton({ style, label, customId = null, url = null, emojiStr = null }) {
   const btn = new ButtonBuilder().setStyle(style).setLabel(label);
@@ -37,11 +39,11 @@ const DONOR_INFO_TIERS = [
 
 function buildRoadmapComponents(guild, cfg = null) {
   cfg = cfg || DB.getConfig(guild.id);
-  const yey   = getEmoji(cfg, 'yey');
-  const blove = getEmoji(cfg, 'blove');
-  const noted = getEmoji(cfg, 'noted');
-  const sp    = getStyleEmoji(cfg, 'sparkle', 'softFlare');
-  const sr    = getSelfRolesConfig(guild.id);
+  const yey      = getEmoji(cfg, 'yey');
+  const kittybow = getEmoji(cfg, 'kittybow');
+  const noted    = getEmoji(cfg, 'noted');
+  const sp       = getStyleEmoji(cfg, 'sparkle', 'softFlare');
+  const sr       = getSelfRolesConfig(guild.id);
   const selfRolesCh = sr?.channelId ? `<#${sr.channelId}>` : '<#1518993593925107712>';
   const perksCh = cfg?.boost_perks_channel_id ? `<#${cfg.boost_perks_channel_id}>` : '<#1570934687264809110>';
 
@@ -62,6 +64,7 @@ function buildRoadmapComponents(guild, cfg = null) {
     `• <#1527234571492524082>  ⋮  Send daily cookies to earn daily cash rewards.\n` +
     `• <#1518628251482980485>  ⋮  Rewards for special pets caught on the server.\n` +
     `• <#1557279811209138256>  ⋮  Monthly event drops & special pet rewards.\n` +
+    `• <#1576104088129503292>  ⋮  Rewards for fighting bosses in the server *(assisted by <@&1576082981502722139>)*.\n` +
     `• <#1557081906141470761>  ⋮  Pray/Curse events *(track **` + '`-ps`' + `**, claim in **` + '`-mail`' + `**)*.\n` +
     `• ${perksCh}  ⋮  Booster perks *(2 boosts unlock custom channel/role in **` + '`-mail`' + `**)*.\n` +
     `• <#1522489183246090271>  ⋮  Cowoncy donator tiers & perks (**\`-donate me\`**, **\`-donatelb\`**, **\`-private me\`**).\n` +
@@ -73,7 +76,7 @@ function buildRoadmapComponents(guild, cfg = null) {
     title: spacedTitle(cfg, `${guild.name} Roadmap`, 'yey'),
     subtitle: spacedSubtitle(cfg, 'Important channels & everything Dike offers'),
     sections: [generalBody, eventsBody],
-    footer: `${blove} What are you waiting for? Go explore ${guild.name}!`,
+    footer: `${kittybow} What are you waiting for? Go explore ${guild.name}!`,
     accentColor: getEmbedColor(cfg),
   });
 }
@@ -98,7 +101,8 @@ function buildRoleInfoComponents(guild, cfg = null) {
     `### ${noted}   ·   ***Helper Roles***\n\n` +
     `• <@&1525143049355788430>  ⋮  *Manages server events*\n` +
     `• <@&1541142488159625356>  ⋮  *Assists with quests*\n` +
-    `• <@&1518909880377806928>  ⋮  *Helps with OwO questions*`;
+    `• <@&1518909880377806928>  ⋮  *Helps with OwO questions*\n` +
+    `• <@&1576082981502722139>  ⋮  *Assists with boss teams & pings for easy bosses*`;
 
   const earnSection =
     `### ${yey}   ·   ***Special & Earnable Roles***\n\n` +
@@ -354,12 +358,12 @@ function buildMonthlyEventComponents(guild, cfg = null) {
 
 function buildBumpEventComponents(guild, cfg = null) {
   cfg = cfg || DB.getConfig(guild.id);
-  const bump   = getEmoji(cfg, 'bump');
-  const blove  = getEmoji(cfg, 'blove');
-  const noted  = getEmoji(cfg, 'noted');
-  const coin   = getEmoji(cfg, 'cowoncy');
-  const roleId = cfg?.bump_role_id || null;
-  const bumpCh = cfg?.bump_channel_id ? `<#${cfg.bump_channel_id}>` : '<#1523048496499003663>';
+  const bump     = getEmoji(cfg, 'bump');
+  const kittybow = getEmoji(cfg, 'kittybow');
+  const noted    = getEmoji(cfg, 'noted');
+  const coin     = getEmoji(cfg, 'cowoncy');
+  const roleId   = cfg?.bump_role_id || null;
+  const bumpCh   = cfg?.bump_channel_id ? `<#${cfg.bump_channel_id}>` : '<#1523048496499003663>';
 
   const rewardsSection =
     `### ${bump}   ·   ***Bump Rewards***\n\n` +
@@ -372,7 +376,7 @@ function buildBumpEventComponents(guild, cfg = null) {
     `• Failure to create a ticket within **12 hours** will result in loss of the reward.`;
 
   const roleSection =
-    `### ${blove}   ·   ***Get the Bump Role!***\n\n` +
+    `### ${kittybow}   ·   ***Get the Bump Role!***\n\n` +
     `• Get pinged every **2 hours** once the cooldown is done${roleId ? ` (<@&${roleId}>)` : ''}.\n` +
     `• Check the leaderboard by using \`-bumplb\` in ${bumpCh}.\n\n` +
     `${loopDivider(cfg)}`;
@@ -446,6 +450,167 @@ async function handleBumpPanelButton(interaction) {
   }
 }
 
+function buildGrinderRulesComponents(guild, cfg = null) {
+  cfg = cfg || DB.getConfig(guild.id);
+  const wf = getEmoji(cfg, 'whiteflame');
+
+  const body =
+    `*Maintain a fair and consistent grind throughout the event. Please read all rules carefully before participating.*\n\n` +
+    `${wf}   Maintain a **10:7** OwO : Hunt/Battle ratio.\n` +
+    `${wf}   Change channels every **10–15 minutes** to prevent OwO from giving you a soft XP ban.\n` +
+    `${wf}   Grind in **OwO → Hunt → Battle** order — both Hunt & Battle are required.\n` +
+    `${wf}   Botting, automation, or ignoring CAPTCHAs/warnings may result in disqualification.\n` +
+    `${wf}   Stats and payouts are based on the official event leaderboard data.\n` +
+    `${wf}   Breaking these rules may result in a reduced or denied payout at staff discretion.\n` +
+    `${wf}   Rewards are based on the highest milestone reached.\n\n` +
+    `${loopDivider(cfg)}`;
+
+  return v2Panel({
+    title: spacedTitle(cfg, 'Grinder Rules', 'scroll'),
+    subtitle: spacedSubtitle(cfg, 'Fair Play Requirements & Verification'),
+    body,
+    accentColor: getEmbedColor(cfg),
+  });
+}
+
+function buildGrinderWeeklyComponents(guild, cfg = null) {
+  cfg = cfg || DB.getConfig(guild.id);
+  const lb1  = getEmoji(cfg, 'lb1');
+  const lb2  = getEmoji(cfg, 'lb2');
+  const coin = getEmoji(cfg, 'cowoncy');
+  const yey  = getEmoji(cfg, 'yey');
+  const noted = getEmoji(cfg, 'noted');
+
+  const body =
+    `*Rewarding the Top 2 Weekly Grinders with Cowoncy bounties.*\n\n` +
+    `${lb1}   ***TOP 1***  ⋮  **2,000,000** ${coin} *(10,000+ OwO & 6,000+ Hunt/Battle)*\n` +
+    `${lb2}   ***TOP 2***  ⋮  **1,200,000** ${coin} *(8,000+ OwO & 5,000+ Hunt/Battle)*\n\n` +
+    `### ${noted}   ·   ***How To Check Weekly Stats***\n\n` +
+    `• ${yey}   Live weekly leaderboard with Top 10 grinders updates continuously in <#1557389986071056424>.\n` +
+    `• ${yey}   Check your weekly stats or rankings anytime with \`-s w\` and \`-lb w\`.\n\n` +
+    `${loopDivider(cfg)}`;
+
+  return v2Panel({
+    title: spacedTitle(cfg, 'Weekly Top Grinder', 'crown'),
+    subtitle: spacedSubtitle(cfg, 'Top 2 Weekly Leaderboard & Stat Thresholds'),
+    body,
+    accentColor: getEmbedColor(cfg),
+  });
+}
+
+function buildGrinderDailyComponents(guild, cfg = null) {
+  cfg = cfg || DB.getConfig(guild.id);
+  const lb1  = getEmoji(cfg, 'lb1');
+  const lb2  = getEmoji(cfg, 'lb2');
+  const lb3  = getEmoji(cfg, 'lb3');
+  const wf   = getEmoji(cfg, 'whiteflame');
+  const coin = getEmoji(cfg, 'cowoncy');
+  const noted = getEmoji(cfg, 'noted');
+
+  const body =
+    `*Daily rewards for grinders placed in the Top 5 with verified OwO & Hunt/Battle stats.*\n\n` +
+    `${lb1}   ***TOP 1***  ⋮  **500,000** ${coin} *(1,500+ OwO & 1,000+ Hunt/Battle)*\n` +
+    `${lb2}   ***TOP 2***  ⋮  **350,000** ${coin} *(1,300+ OwO & 800+ Hunt/Battle)*\n` +
+    `${lb3}   ***TOP 3***  ⋮  **250,000** ${coin} *(1,100+ OwO & 600+ Hunt/Battle)*\n` +
+    `${wf}   ***TOP 4 & 5***  ⋮  **100,000** ${coin} *(400+ OwO & 200+ Hunt/Battle)*\n\n` +
+    `### ${noted}   ·   ***How To Check Your Stats***\n\n` +
+    `• Use \`-s\` in grind channels to view your OwO and Hunt/Battle stats.\n` +
+    `• Use \`-lb\` to check your live daily leaderboard position.\n\n` +
+    `${loopDivider(cfg)}`;
+
+  return v2Panel({
+    title: spacedTitle(cfg, 'Daily Grinders', 'kittybow'),
+    subtitle: spacedSubtitle(cfg, 'Top 5 Daily Leaderboard & Stat Thresholds'),
+    body,
+    accentColor: getEmbedColor(cfg),
+  });
+}
+
+function buildGrinderEventComponents(guild, cfg = null) {
+  cfg = cfg || DB.getConfig(guild.id);
+  const kittybow = getEmoji(cfg, 'kittybow');
+  const plove    = getEmoji(cfg, 'plove');
+  const wf       = getEmoji(cfg, 'whiteflame');
+  const yey      = getEmoji(cfg, 'yey');
+  const noted    = getEmoji(cfg, 'noted');
+  const scroll   = getEmoji(cfg, 'scroll');
+  const crown    = getStyleEmoji(cfg, 'crown', 'softBunnyHeart');
+
+  const introSection =
+    `### ${plove}   ·   ***Permanent OwO Grinders Event***\n\n` +
+    `• **Town Members, get ready to grind!** The permanent **OwO Grinders Event** rewards the most dedicated grinders in **${guild.name}**.\n` +
+    `• Simply use \`owo\`, \`owo hunt\`, \`owo battle\`, and other OwO commands in the server to rack up your stats — the more you grind, the more you earn!\n` +
+    `• **Daily Rewards are for Top 5 Grinders** — tap the buttons below for full reward tiers & rules.\n` +
+    `• **Important:** Changing channels every **10–15 minutes** is necessary to avoid an OwO soft XP ban.\n` +
+    `• For any doubts or questions, refer to <#1521930164597035088>. Good luck and happy grinding!`;
+
+  const dailySection = v2Section(
+    [`### ${plove}   ·   ***Daily Rewards***\n*Top 5 daily grinders earn cowoncy — click button for full info.*`],
+    makePanelButton({
+      style: ButtonStyle.Secondary,
+      label: 'Daily Rewards',
+      customId: 'grinderpanel:daily',
+      emojiStr: noted,
+    }).toJSON()
+  );
+
+  const weeklySection = v2Section(
+    [`### ${wf}   ·   ***Weekly Rewards***\n*Top 2 weekly grinders earn cowoncy — click button for full info.*`],
+    makePanelButton({
+      style: ButtonStyle.Secondary,
+      label: 'Weekly Rewards',
+      customId: 'grinderpanel:weekly',
+      emojiStr: crown,
+    }).toJSON()
+  );
+
+  const lbSection =
+    `### ${yey}   ·   ***Leaderboard & Good Luck***\n\n` +
+    `• Leaderboards are posted regularly in <#1557389986071056424> — or check anytime with \`-lb\`, \`-s\`, & \`/profile\`.\n` +
+    `• Read all rules before grinding — **may the best grinder win!**\n\n` +
+    `${loopDivider(cfg)}`;
+
+  const rulesBtn = makePanelButton({
+    style: ButtonStyle.Danger,
+    label: 'Rules',
+    customId: 'grinderpanel:rules',
+    emojiStr: scroll,
+  });
+  const logsBtn = makePanelButton({
+    style: ButtonStyle.Link,
+    label: 'Grinder Logs',
+    url: 'https://discord.com/channels/1517873528190402794/1557431402486829096',
+    emojiStr: kittybow,
+  });
+
+  return v2Panel({
+    bannerUrl: GRINDER_BANNER_URL,
+    title: spacedTitle(cfg, 'OwO Grinders Event', 'kittybow'),
+    subtitle: spacedSubtitle(cfg, 'Permanent Daily Top 5 & Weekly Top 2 Bounties'),
+    sections: [introSection, dailySection, weeklySection, lbSection],
+    innerRows: [new ActionRowBuilder().addComponents(rulesBtn, logsBtn)],
+    footer: `Must read all rules above before participating · Good luck & happy grinding!`,
+    accentColor: getEmbedColor(cfg),
+  });
+}
+
+async function handleGrinderPanelButton(interaction) {
+  if (!interaction.guild) return;
+  const action = interaction.customId.split(':')[1];
+  const cfg = DB.getConfig(interaction.guild.id);
+  const builders = {
+    daily: buildGrinderDailyComponents,
+    weekly: buildGrinderWeeklyComponents,
+    rules: buildGrinderRulesComponents,
+  };
+  const fn = builders[action] || buildGrinderRulesComponents;
+  return replyV2(interaction, fn(interaction.guild, cfg), {
+    ephemeral: true,
+    allowedMentions: { parse: [] },
+    guildId: interaction.guild.id,
+  });
+}
+
 const STATIC_PANELS = {
   roadmap: {
     chField: 'panel_roadmap_channel_id',
@@ -476,6 +641,11 @@ const STATIC_PANELS = {
     chField: 'panel_bump_channel_id',
     msgField: 'panel_bump_message_id',
     build: buildBumpEventComponents,
+  },
+  grinder: {
+    chField: 'panel_grinder_channel_id',
+    msgField: 'panel_grinder_message_id',
+    build: buildGrinderEventComponents,
   },
 };
 
@@ -516,7 +686,9 @@ module.exports = {
   buildHuntEventPanelComponents,
   buildMonthlyEventComponents,
   buildBumpEventComponents,
+  buildGrinderEventComponents,
   handleHuntPanelButton,
   handleBumpPanelButton,
+  handleGrinderPanelButton,
   postOrRefreshStaticPanel,
 };

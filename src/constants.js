@@ -90,8 +90,10 @@ const EMOJIS = {
 
   // Animated Server Panel & Expression Emojis
   yey:        '<a:yey:1579235497111195894>',
-  blove:      '<a:bearlove:1579235493776855210>',
   noted:      '<a:noted:1579235257754853516>',
+  plove:      '<:plove:1579268370929418351>',
+  kittybow:   '<a:kittybow:1579268366722404523>',
+  whiteflame: '<:whiteflame:1579268362293350502>',
 
   // Role Embed Icons
   shop:       '<:dike_shop:1578147540430495794>',
