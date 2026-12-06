@@ -89,7 +89,7 @@ const EMOJIS = {
 
   // Animated Server Panel & Expression Emojis
   yey:        '<a:yey:1579235497111195894>',
-  blove:      '<a:blove:1579235493776855210>',
+  blove:      '<a:bearlove:1579235493776855210>',
   noted:      '<a:noted:1579235257754853516>',
 
   // Role Embed Icons
@@ -109,16 +109,16 @@ const EMOJIS = {
   unlock:     '<:dike_unlock:1578147577868718090>',
   dragon:       '<:dike_dragon:1578147457555112046>',
   tierMytic:    '<:m_:1578462940519080086>',
-  tierLegend:   '<:l_:1578462910710026310>',
-  tierGem:      '<:g_:1578462913935450124>',
+  tierLegend:   '<a:l_:1578462910710026310>',
+  tierGem:      '<a:g_:1578462913935450124>',
   tierCommon:   '<:c_:1578462937335463996>',
   tierUncommon: '<:u_:1578462934538133595>',
   tierRare:     '<:r_:1578462931744587922>',
   tierEpic:     '<:e_:1578462929085399100>',
-  tierFabled:   '<:f_:1578462907371356170>',
-  tierHidden:   '<:h_:1578462903076528230>',
-  tierDistorted:'<:d_:1578462898034835570>',
-  tierBot:      '<:b_:1578462893660184729>',
+  tierFabled:   '<a:f_:1578462907371356170>',
+  tierHidden:   '<a:h_:1578462903076528230>',
+  tierDistorted:'<a:d_:1578462898034835570>',
+  tierBot:      '<a:b_:1578462893660184729>',
 
   // Soft-White Style (rabbits, white bows, ribbons, bears, hearts from 3-softwhite-portal-emojis/)
   softBunnyHeart:  '<:soft_bunny_heart:1578336686688182355>',

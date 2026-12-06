@@ -131,12 +131,11 @@ function buildSelfRolesComponents(guildId) {
     const hdrM = getStyleEmoji(cfg, 'ribbonW', 'softBunnyHeart');
     const hdrR = getStyleEmoji(cfg, 'twinkle', 'softStarsTrio');
     top.push(v2Text(
-      `### ${hdrL}   ${hdrM}   ·   *${sr.pingsTitle || 'Pings'}*   ${hdrR}`
+      `### ${hdrL}   ${hdrM}   ·   ***${sr.pingsTitle || 'Pings'}***   ${hdrR}`
     ));
 
-    const sepChar = soft ? getEmoji(cfg, 'softHeartPearl') : '⋮';
     const pingLines = sr.pings.map((p, i) =>
-      `\`${padNum(i)}.\`   ${resolveRoleEmojiString(p, cfg)}   ${sepChar}   ${p.desc}`
+      `\`${padNum(i)}.\`   ${resolveRoleEmojiString(p, cfg)}   ⋮   ${p.desc}`
     ).join('\n');
 
     const pingButtons = sr.pings.slice(0, 25).map((p, i) => {
@@ -150,7 +149,7 @@ function buildSelfRolesComponents(guildId) {
     });
 
     top.push(v2Container([
-      v2Text(`${pingLines}\n\n${loopDivider(cfg)}`),
+      v2Text(`${pingLines}\n\n*Toggleable anytime inside \`/profile\` (\`-p\`) → **Settings**.*\n\n${loopDivider(cfg)}`),
       v2Separator(true, 1),
       ...chunkButtons(pingButtons, 5),
     ], color));
@@ -161,7 +160,7 @@ function buildSelfRolesComponents(guildId) {
     const exL = getStyleEmoji(cfg, 'dagger', 'softBowFluffy');
     const exR = getStyleEmoji(cfg, 'starOut', 'softStarGlow');
     top.push(v2Text(
-      `### ${exL}   ·   *${sr.exclusiveTitle || 'U donator and booster'}*   ${exR}`
+      `### ${exL}   ·   ***${sr.exclusiveTitle || 'U donator and booster'}***   ${exR}`
     ));
 
     const wingL   = getStyleEmoji(cfg, 'wingL', 'softWingSmL');
@@ -169,8 +168,8 @@ function buildSelfRolesComponents(guildId) {
     const starOut = getStyleEmoji(cfg, 'starOut', 'softHeartPearl');
 
     const reqLine = sr.requiredRoleIds.length
-      ? `${wingL}  ${sr.requiredRoleIds.map(id => `<@&${id}>`).join('   /   ')}  ${wingR}\n-# Pick one role — choosing another replaces your current one.`
-      : `${wingL}  *Pick one role*  ${wingR}\n-# Choosing another replaces your current one.`;
+      ? `${wingL}  ${sr.requiredRoleIds.map(id => `<@&${id}>`).join('   /   ')}  ${wingR}\n*Pick one role — clicking again removes it, choosing another swaps it.*`
+      : `${wingL}  *Pick one role*  ${wingR}\n*Clicking again removes it, choosing another swaps it.*`;
 
     const exclLines = sr.exclusives.map((e, i) =>
       `\`${padNum(i)}.\`   ${starOut}   ⋮   <@&${e.roleId}>`
@@ -229,17 +228,22 @@ async function handleSelfRoleButton(interaction) {
   const id     = interaction.customId;
   const member = await interaction.guild.members.fetch(interaction.user.id).catch(() => interaction.member);
   const sr     = getSelfRolesConfig(interaction.guild.id);
+  const cfg    = DB.getConfig(interaction.guild.id);
+  const sp     = getStyleEmoji(cfg, 'sparkle', 'softFlare');
+  const warn   = getEmoji(cfg, 'warn');
+  const cross  = getEmoji(cfg, 'cross');
+  const lock   = getEmoji(cfg, 'lock');
 
   if (id.startsWith('sr_ping_')) {
     const roleId = id.slice('sr_ping_'.length);
     const valid  = sr.pings.some(p => p.roleId === roleId);
     if (!valid) {
-      return interaction.reply({ content: '⚠️ This role option is no longer configured.', ephemeral: true }).catch(() => {});
+      return interaction.reply(v2Payload(v2Notice(`${warn}   This role option is no longer configured.`), { ephemeral: true })).catch(() => {});
     }
     const role = interaction.guild.roles.cache.get(roleId)
       || await interaction.guild.roles.fetch(roleId).catch(() => null);
     if (!role) {
-      return interaction.reply({ content: '⚠️ That role could not be found in this server.', ephemeral: true }).catch(() => {});
+      return interaction.reply(v2Payload(v2Notice(`${warn}   That role could not be found in this server.`), { ephemeral: true })).catch(() => {});
     }
 
     const has = member.roles.cache.has(role.id);
@@ -247,20 +251,20 @@ async function handleSelfRoleButton(interaction) {
       if (has) {
         await member.roles.remove(role, 'Self-roles toggle');
         return interaction.reply(v2Payload(
-          v2Notice(`✦ Removed <@&${role.id}> from your roles.`),
+          v2Notice(`${sp}   Removed <@&${role.id}> from your roles.`),
           { ephemeral: true, allowedMentions: { parse: [] } }
         ));
       }
       await member.roles.add(role, 'Self-roles toggle');
       return interaction.reply(v2Payload(
-        v2Notice(`✦ Added <@&${role.id}> to your roles!`),
+        v2Notice(`${sp}   Added <@&${role.id}> to your roles!`),
         { ephemeral: true, allowedMentions: { parse: [] } }
       ));
     } catch (err) {
-      return interaction.reply({
-        content: `❌ Couldn't update <@&${role.id}> — check my role hierarchy (${err.message}).`,
-        ephemeral: true,
-      }).catch(() => {});
+      return interaction.reply(v2Payload(
+        v2Notice(`${cross}   Couldn't update <@&${role.id}> — check my role hierarchy (${err.message}).`),
+        { ephemeral: true, allowedMentions: { parse: [] } }
+      )).catch(() => {});
     }
   }
 
@@ -268,25 +272,26 @@ async function handleSelfRoleButton(interaction) {
     const roleId = id.slice('sr_excl_'.length);
     const valid  = sr.exclusives.some(e => e.roleId === roleId);
     if (!valid) {
-      return interaction.reply({ content: '⚠️ This exclusive role is no longer configured.', ephemeral: true }).catch(() => {});
+      return interaction.reply(v2Payload(v2Notice(`${warn}   This exclusive role is no longer configured.`), { ephemeral: true })).catch(() => {});
     }
 
     if (sr.requiredRoleIds.length > 0) {
-      const qualifies = sr.requiredRoleIds.some(reqId => member.roles.cache.has(reqId));
+      const qualifies = Boolean(member.premiumSinceTimestamp)
+        || (cfg?.boost_role_id && member.roles.cache.has(cfg.boost_role_id))
+        || sr.requiredRoleIds.some(reqId => member.roles.cache.has(reqId));
       if (!qualifies) {
         const reqMentions = sr.requiredRoleIds.map(reqId => `<@&${reqId}>`).join(' or ');
-        return interaction.reply({
-          content: `🔒 Only members with ${reqMentions} can pick from these roles.`,
-          ephemeral: true,
-          allowedMentions: { parse: [] },
-        }).catch(() => {});
+        return interaction.reply(v2Payload(
+          v2Notice(`${lock}   Only members with ${reqMentions} can pick from these roles.`),
+          { ephemeral: true, allowedMentions: { parse: [] } }
+        )).catch(() => {});
       }
     }
 
     const targetRole = interaction.guild.roles.cache.get(roleId)
       || await interaction.guild.roles.fetch(roleId).catch(() => null);
     if (!targetRole) {
-      return interaction.reply({ content: '⚠️ That role could not be found in this server.', ephemeral: true }).catch(() => {});
+      return interaction.reply(v2Payload(v2Notice(`${warn}   That role could not be found in this server.`), { ephemeral: true })).catch(() => {});
     }
 
     const exclusiveIds  = sr.exclusives.map(e => e.roleId);
@@ -296,7 +301,7 @@ async function handleSelfRoleButton(interaction) {
       if (member.roles.cache.has(targetRole.id)) {
         await member.roles.remove(targetRole, 'Self-roles exclusive toggle off');
         return interaction.reply(v2Payload(
-          v2Notice(`✦ Removed <@&${targetRole.id}>.`),
+          v2Notice(`${sp}   Removed <@&${targetRole.id}>.`),
           { ephemeral: true, allowedMentions: { parse: [] } }
         ));
       }
@@ -311,14 +316,14 @@ async function handleSelfRoleButton(interaction) {
         ? `\n-# Replaced ${toRemove.map(rid => `<@&${rid}>`).join(', ')}`
         : '';
       return interaction.reply(v2Payload(
-        v2Notice(`✦ Equipped <@&${targetRole.id}>!${swapNote}`),
+        v2Notice(`${sp}   Equipped <@&${targetRole.id}>!${swapNote}`),
         { ephemeral: true, allowedMentions: { parse: [] } }
       ));
     } catch (err) {
-      return interaction.reply({
-        content: `❌ Couldn't update <@&${targetRole.id}> — check my role hierarchy (${err.message}).`,
-        ephemeral: true,
-      }).catch(() => {});
+      return interaction.reply(v2Payload(
+        v2Notice(`${cross}   Couldn't update <@&${targetRole.id}> — check my role hierarchy (${err.message}).`),
+        { ephemeral: true, allowedMentions: { parse: [] } }
+      )).catch(() => {});
     }
   }
 }
@@ -337,7 +342,7 @@ function buildSelfRolesSummaryComponents(guildId) {
     : '*Everyone (no requirement)*';
 
   return v2Panel({
-    title: '🎭  Self-Roles Configuration',
+    title: `${getEmoji(cfg, 'roles')}  Self-Roles Configuration`,
     body:
       `**Panel message** ⋮ ${sr.channelId && sr.messageId ? `<#${sr.channelId}> (\`${sr.messageId}\`)` : 'Not posted yet'}\n` +
       `**Banner** ⋮ ${sr.bannerUrl ? `[Link](${sr.bannerUrl})` : 'None'}\n\n` +

@@ -3,7 +3,7 @@
 const DB = require('../../db');
 const { COLOR_SUCCESS, COLOR_WEEKLY } = require('../constants');
 const {
-  getEmoji, getEmbedColor, spacedTitle, spacedSubtitle, loopDivider,
+  getEmoji, getStyleEmoji, getEmbedColor, spacedTitle, spacedSubtitle, loopDivider,
 } = require('../utils');
 const {
   v2Container, v2Text, v2Separator, v2Panel, v2Payload, sendV2,
@@ -37,36 +37,37 @@ function summarizeBoostGrantResults(results = [], extendMs = MONTH) {
 function buildBoosterPerksComponents(guild, cfg = null) {
   cfg = cfg || DB.getConfig(guild.id);
   const ub = getEmoji(cfg, 'utilityBoosting');
+  const sp = getStyleEmoji(cfg, 'sparkle', 'softFlare');
   const boosterRole = resolveBoosterRoleMention(guild, cfg);
   const sr = getSelfRolesConfig(guild.id);
   const selfRolesRef = sr?.channelId ? `<#${sr.channelId}>` : '#self-roles';
 
-  const body =
-    `**1 boost** ${ub}\n` +
-    `• You will have Exclusive special ${boosterRole} role\n` +
-    `• Your name will appear at the top of the server list\n` +
-    `• You can change your server nickname\n` +
-    `• Access to booster Category\n` +
-    `• You can send gifs and pics.\n` +
-    `• You can choose gradient colour roles from ${selfRolesRef}\n` +
-    `• Entry in booster specific giveaways [ less entries higher chances of winning]\n\n` +
-    `**2 boost** ${ub} ${ub}\n` +
-    `• Previous Boost Perks\n` +
-    `• Claim Private/Public Custom Channel\n` +
-    `• Custom role\n\n` +
-    `**Note :**\n` +
-    `All the above perks stay active as long as the boost is not withdrawn *(2-boost custom channel & role get a **1-week grace period** before deletion if boosts end)*.`;
+  const sectionOne =
+    `### ${ub}   ·   ***1 Boost Perks***\n\n` +
+    `• Exclusive ${boosterRole} role\n` +
+    `• Appear at the top of the member list\n` +
+    `• Change your server nickname\n` +
+    `• Access to the Booster Category\n` +
+    `• Send GIFs and images in chat\n` +
+    `• Choose gradient color roles in ${selfRolesRef} or **\`/profile\`** (**\`-p\`**)\n` +
+    `• Entry in booster-exclusive giveaways *(fewer entries, higher win odds)*`;
+
+  const sectionTwo =
+    `### ${ub} ${ub}   ·   ***2 Boost Perks***\n\n` +
+    `• All **1 Boost** perks above\n` +
+    `• Claim a **Private or Public Custom Channel** (**\`-mail\`**)\n` +
+    `• Claim a **Custom Role** (**\`-mail\`**)\n\n` +
+    `${sp}   **Note** ⋮ Perks stay active while your boost remains on the server *(2-boost custom channel & role include a **1-week grace period** if boosts end)*.\n\n` +
+    `${loopDivider(cfg)}`;
 
   const accent = typeof cfg?.embed_color === 'number' ? cfg.embed_color : COLOR_WEEKLY;
-  return [
-    v2Container([
-      v2Text(`## Boost Benefits ${ub}\n> ${spacedSubtitle(cfg, guild.name)}`),
-      v2Separator(true, 1),
-      v2Text(body),
-      v2Separator(true, 1),
-      v2Text(`-# ${ub} Server Boost Perks • ${guild.name}`),
-    ], accent),
-  ];
+  return v2Panel({
+    title: spacedTitle(cfg, 'Boost Benefits', 'utilityBoosting'),
+    subtitle: spacedSubtitle(cfg, `${guild.name} • Server Booster Perks`),
+    sections: [sectionOne, sectionTwo],
+    footer: `${ub} Server Boost Perks • Thank you for supporting ${guild.name}!`,
+    accentColor: accent,
+  });
 }
 
 async function postBoosterPerksMessage(guild, channel) {

@@ -27,38 +27,31 @@ function buildRoadmapComponents(guild, cfg = null) {
   const blove = getEmoji(cfg, 'blove');
   const noted = getEmoji(cfg, 'noted');
   const sp    = getStyleEmoji(cfg, 'sparkle', 'softFlare');
-  const st    = getStyleEmoji(cfg, 'starOut', 'softStarGlow');
-  const gw    = getEmoji(cfg, 'giveaway');
-  const tk    = getEmoji(cfg, 'ticket');
-  const ub    = getEmoji(cfg, 'utilityBoosting');
-  const coin  = getEmoji(cfg, 'cowoncy');
-  const lotto = getStyleEmoji(cfg, 'lotto', 'softBowPearl');
-  const pc    = getStyleEmoji(cfg, 'pcevent', 'softHeartLace');
   const sr    = getSelfRolesConfig(guild.id);
   const selfRolesCh = sr?.channelId ? `<#${sr.channelId}>` : '<#1518993593925107712>';
   const perksCh = cfg?.boost_perks_channel_id ? `<#${cfg.boost_perks_channel_id}>` : '<#1570934687264809110>';
 
   const generalBody =
-    `${noted}   ***General Information***\n\n` +
+    `### ${noted}   ·   ***General Information***\n\n` +
     `• <#1518264063291817984>  ⋮  All general server rules and guidelines.\n` +
     `• ${selfRolesCh}  ⋮  Pick ping & gradient roles, or customize them anytime in **` + '`/profile`' + `** (**\`-p\`**) → **Settings** & **Perk**.\n` +
     `• <#1532818692847571035>  ⋮  Chat in your preferred language.\n` +
     `• <#1521930203981676704>  ⋮  Find teammates for OwO streaks and breakers.\n` +
-    `• ${gw} <#1518257605401641060> · <#1518291954528555178> · <#1537158841282596874>  ⋮  All server giveaways.\n` +
+    `• <#1518257605401641060> · <#1518291954528555178> · <#1537158841282596874>  ⋮  All server giveaways.\n` +
     `• <#1521930164597035088>  ⋮  Ask server or bot questions *(or run **` + '`/help`' + `** & **` + '`-owo`' + `**)*.\n` +
-    `• ${tk} <#1518260962711572480>  ⋮  Open a ticket for claims, hosting, assistance, or reports.`;
+    `• <#1518260962711572480>  ⋮  Open a ticket for claims, hosting, assistance, or reports.`;
 
   const eventsBody =
-    `${yey}   ***Events, Rewards & Perks***\n\n` +
+    `### ${yey}   ·   ***Events, Rewards & Perks***\n\n` +
     `• <#1518257583088078849>  ⋮  Temporary server event announcements.\n` +
     `• <#1557389256341856296>  ⋮  Grinder events · check stats with **` + '`-s`' + `**, **` + '`-lb`' + `**, & **` + '`/level`' + `** (**\`-lvl\`**).\n` +
     `• <#1527234571492524082>  ⋮  Send daily cookies to earn daily cash rewards.\n` +
     `• <#1518628251482980485>  ⋮  Rewards for special pets caught on the server.\n` +
     `• <#1557279811209138256>  ⋮  Monthly event drops & special pet rewards.\n` +
-    `• ${pc} <#1557081906141470761>  ⋮  Pray/Curse events *(track **` + '`-ps`' + `**, claim in **` + '`-mail`' + `**)*.\n` +
-    `• ${ub} ${perksCh}  ⋮  Booster perks *(2 boosts unlock custom channel/role in **` + '`-mail`' + `**)*.\n` +
-    `• ${coin} <#1522489183246090271>  ⋮  Cowoncy donator tiers & perks (**\`-donate me\`**, **\`-donatelb\`**, **\`-private me\`**).\n` +
-    `• ${lotto} <#1547939836608905296>  ⋮  Lottery updates & prize pool (**\`-prizepool\`**).\n\n` +
+    `• <#1557081906141470761>  ⋮  Pray/Curse events *(track **` + '`-ps`' + `**, claim in **` + '`-mail`' + `**)*.\n` +
+    `• ${perksCh}  ⋮  Booster perks *(2 boosts unlock custom channel/role in **` + '`-mail`' + `**)*.\n` +
+    `• <#1522489183246090271>  ⋮  Cowoncy donator tiers & perks (**\`-donate me\`**, **\`-donatelb\`**, **\`-private me\`**).\n` +
+    `• <#1547939836608905296>  ⋮  Lottery updates & prize pool (**\`-prizepool\`**).\n\n` +
     `${sp}   **Quick Tip** ⋮ Check **` + '`-vouch`' + `** for payout vouches & **` + '`/earnings`' + `** for your total payouts.\n\n` +
     `${loopDivider(cfg)}`;
 
@@ -74,45 +67,40 @@ function buildRoadmapComponents(guild, cfg = null) {
 function buildRoleInfoComponents(guild, cfg = null) {
   cfg = cfg || DB.getConfig(guild.id);
   const yey   = getEmoji(cfg, 'yey');
-  const blove = getEmoji(cfg, 'blove');
   const noted = getEmoji(cfg, 'noted');
   const cr    = getStyleEmoji(cfg, 'crown', 'softBunnyHeart');
   const sp    = getStyleEmoji(cfg, 'sparkle', 'softFlare');
-  const st    = getStyleEmoji(cfg, 'starOut', 'softStarGlow');
-  const ub    = getEmoji(cfg, 'utilityBoosting');
-  const heart = getStyleEmoji(cfg, 'rose', 'softHeartPearl');
-  const ms    = getStyleEmoji(cfg, 'milestone', 'softBunnyLove');
   const coin  = getEmoji(cfg, 'cowoncy');
   const sr    = getSelfRolesConfig(guild.id);
   const selfRolesCh = sr?.channelId ? `<#${sr.channelId}>` : '<#1518993593925107712>';
 
   const modSection =
-    `${cr}   ***Moderation Team***\n` +
-    `-# ${cr} <@&1518302187975999509>  ⋮  *Creator of the server*\n` +
-    `-# ${sp} <@&1555290554575880222>  ⋮  *Partner sharing server ownership*\n` +
-    `-# ${sp} <@&1518306992492511334>  ⋮  *Server Administrators*\n` +
-    `-# ${sp} <@&1561062637553451038>  ⋮  *Server Moderators*\n` +
-    `-# ${blove} <@&1561062626073518230>  ⋮  *Staff under trial period*\n\n` +
-    `${noted}   ***Helper Roles***\n` +
-    `-# ${st} <@&1525143049355788430>  ⋮  *Manages server events*\n` +
-    `-# ${st} <@&1541142488159625356>  ⋮  *Assists with quests*\n` +
-    `-# ${st} <@&1518909880377806928>  ⋮  *Helps with OwO questions*`;
+    `### ${cr}   ·   ***Moderation Team***\n\n` +
+    `• <@&1518302187975999509>  ⋮  *Creator of the server*\n` +
+    `• <@&1555290554575880222>  ⋮  *Partner sharing server ownership*\n` +
+    `• <@&1518306992492511334>  ⋮  *Server Administrators*\n` +
+    `• <@&1561062637553451038>  ⋮  *Server Moderators*\n` +
+    `• <@&1561062626073518230>  ⋮  *Staff under trial period*\n\n` +
+    `### ${noted}   ·   ***Helper Roles***\n\n` +
+    `• <@&1525143049355788430>  ⋮  *Manages server events*\n` +
+    `• <@&1541142488159625356>  ⋮  *Assists with quests*\n` +
+    `• <@&1518909880377806928>  ⋮  *Helps with OwO questions*`;
 
   const earnSection =
-    `${yey}   ***Special & Earnable Roles***\n` +
-    `-# ${blove} <@&1524093200359493755>  ⋮  *VIP / Special Members*\n` +
-    `-# ${ub} <@&1523966885333438464>  ⋮  *Server Boosters (2 boosts = Custom Channel/Role via \`-mail\`)*\n` +
-    `-# ${heart} <@&1551215513454121111>  ⋮  *Server Tag Users (auto-granted when equipped)*\n` +
-    `-# ${ms} <@&1541784169540227102>  ⋮  *Top 3 on OwO daily LB (500+ OwOs) at daily reset · \`-lb\`*` +
-    (cfg?.level5_role_id ? `\n-# ${sp} <@&${cfg.level5_role_id}>  ⋮  *Unlocked silently at **Level 5** (\`/level\`)*` : '') +
-    `\n-# ${sp}   *Ping & Booster/Donator gradient roles can be toggled in **` + '`/profile`' + `** (**\`-p\`**) or ${selfRolesCh}*`;
+    `### ${yey}   ·   ***Special & Earnable Roles***\n\n` +
+    `• <@&1524093200359493755>  ⋮  *VIP / Special Members*\n` +
+    `• <@&1523966885333438464>  ⋮  *Server Boosters (2 boosts = Custom Channel/Role via \`-mail\`)*\n` +
+    `• <@&1551215513454121111>  ⋮  *Server Tag Users (auto-granted when equipped)*\n` +
+    `• <@&1541784169540227102>  ⋮  *Top 3 on OwO daily LB (500+ OwOs) at daily reset · \`-lb\`*` +
+    (cfg?.level5_role_id ? `\n• <@&${cfg.level5_role_id}>  ⋮  *Unlocked silently at **Level 5** (\`/level\`)*` : '') +
+    `\n\n${sp}   *Ping & Booster/Donator gradient roles can be toggled in **` + '`/profile`' + `** (**\`-p\`**) or ${selfRolesCh}*`;
 
   const donorLines = DONOR_INFO_TIERS.map(t =>
-    `-# ${getEmoji(cfg, t.emojiKey)} <@&${t.roleId}>  ⋮  **${t.amount}** ${coin}`
+    `${getEmoji(cfg, t.emojiKey)}   <@&${t.roleId}>  ⋮  **${t.amount}** ${coin}`
   ).join('\n');
 
   const donorSection =
-    `${coin}   ***Donor Roles*** *(\`-donate me\` · \`-private me\`)*\n` +
+    `### ${coin}   ·   ***Donor Roles***\n\n` +
     `${donorLines}\n\n` +
     `${loopDivider(cfg)}`;
 
