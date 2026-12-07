@@ -1,9 +1,9 @@
 'use strict';
 
 const DB = require('../../db');
-const { COLOR_WEEKLY } = require('../constants');
+const { OWNER_ID, COLOR_WEEKLY, ECON_RARITY_ORDER, ECON_RARITY_META, ECON_ACTIVITY_ORDER } = require('../constants');
 const {
-  getEmoji, getStyleEmoji, getEmbedColor, spacedTitle, spacedSubtitle, loopDivider, parseEmojiObject,
+  fmt, getEmoji, getStyleEmoji, getEmbedColor, spacedTitle, spacedSubtitle, loopDivider, parseEmojiObject,
 } = require('../utils');
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle,
@@ -24,7 +24,6 @@ function makePanelButton({ style, label, customId = null, url = null, emojiStr =
 }
 const { getSelfRolesConfig } = require('./selfRoles');
 const { getEconConfig, saveEconConfig } = require('./economy');
-const { ECON_RARITY_ORDER, ECON_RARITY_META, ECON_ACTIVITY_ORDER } = require('../constants');
 
 const DONOR_INFO_TIERS = [
   { roleId: '1523985179272548433', emojiKey: 'tierCommon',    amount: '100K' },
@@ -617,15 +616,20 @@ function buildEconomyPanelComponents(guild, cfg = null) {
   const econCfg = getEconConfig(guild.id);
   const bill  = getEmoji(cfg, 'dikebill');
   const cw    = getEmoji(cfg, 'cowoncy');
-  const noted = getEmoji(cfg, 'noted');
   const mail  = getEmoji(cfg, 'mail');
   const sp    = getStyleEmoji(cfg, 'sparkle', 'softFlare');
+  const targetOwnerId = OWNER_ID || '906758096037232690';
 
   const activityLines = ECON_ACTIVITY_ORDER.map(key => {
     const src = econCfg.sources[key];
-    return src.enabled
-      ? `• **${src.label}** ⋮ **+${fmt(src.reward)}** ${bill}`
-      : `• **${src.label}** ⋮ *Currently paused*`;
+    if (!src.enabled) return `• **${src.label}** ⋮ *Currently paused*`;
+    if (key === 'cookie') {
+      return `• **${src.label}** ⋮ **+${fmt(src.reward)}** ${bill} *(\`w rep ${targetOwnerId}\` or \`w cookie\`)*`;
+    }
+    if (key === 'clover') {
+      return `• **${src.label}** ⋮ **+${fmt(src.reward)}** ${bill} *(\`w clover ${targetOwnerId}\`)*`;
+    }
+    return `• **${src.label}** ⋮ **+${fmt(src.reward)}** ${bill}`;
   }).join('\n');
 
   const rarityLines = ECON_RARITY_ORDER.map(rKey => {

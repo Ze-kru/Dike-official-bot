@@ -95,6 +95,8 @@ const EMOJIS = {
   plove:      '<:plove:1579268370929418351>',
   kittybow:   '<a:kittybow:1579268366722404523>',
   whiteflame: '<:whiteflame:1579268362293350502>',
+  zheart:     '<a:zheart:1579464727002611742>',
+  zsip:       '<a:zsip:1579464746841804961>',
 
   // Role Embed Icons
   shop:       '<:dike_shop:1578147540430495794>',

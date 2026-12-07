@@ -2,16 +2,18 @@
 
 const DB = require('../../db');
 const {
-  COLOR_SUCCESS, COLOR_WARNING, COLOR_DANGER,
+  OWNER_ID, COLOR_SUCCESS, COLOR_WARNING, COLOR_DANGER,
   ECON_COWONCY_PER_COIN, ECON_CONVERSION_BLOCK,
   ECON_DEFAULT_MIN_INTERVAL, ECON_DEFAULT_MAX_INTERVAL,
   ECON_RARITY_ORDER, ECON_RARITY_META, ECON_ACTIVITY_ORDER, ECON_DEFAULT_SOURCES,
 } = require('../constants');
 const {
   fmt, getEmoji, getStyleEmoji, getEmbedColor, parseEmojiObject,
-  spacedTitle, spacedSubtitle, loopDivider,
+  spacedTitle, spacedSubtitle, loopDivider, stripMarkdownEmphasis, reactWithCustomEmoji,
   isOwner, todayKey, getPTDateParts, dayKey, longSetTimeout,
 } = require('../utils');
+
+const ECON_TARGET_OWNER_ID = OWNER_ID || '906758096037232690';
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle,
   v2Panel, v2Notice, v2Payload, replyV2, sendV2,
@@ -165,79 +167,103 @@ function syncDaily500IfEligible(guild, memberOrUserId) {
   return awardDailyActivity(guild.id, userId, 'daily500');
 }
 
-// ── Cookie & Clover OwO Detection ───────────────────────────────
+// ── Cookie & Clover OwO Detection (Only to Owner ID 906758096037232690) ──
+// Clover confirmations have no sender mention in OwO's reply, so we buffer
+// `w clover 906758096037232690` command timestamps strictly for timing correlation;
+// we NEVER award rewards from user messages alone — only OwO's confirmed replies.
 function recordUserEconCommand(message) {
   if (!message?.guild || message.author?.bot || !message.content) return;
-  const trimmed = message.content.trim().toLowerCase();
-  let type = null;
-  if (/^(?:owo|w)\s+(?:cookie|rep)(?:\s|$)/i.test(trimmed)) type = 'cookie';
-  else if (/^(?:owo|w)\s+clover(?:\s|$)/i.test(trimmed)) type = 'clover';
-  if (!type) return;
+  const trimmed = message.content.trim();
+  const cloverRegex = new RegExp(`^(?:owo|w)\\s+clover\\s+(?:<@!?${ECON_TARGET_OWNER_ID}>|${ECON_TARGET_OWNER_ID})(?:\\s|$)`, 'i');
+  if (!cloverRegex.test(trimmed)) return;
 
   const key = `${message.guild.id}:${message.channel.id}`;
   const now = Date.now();
   const list = (recentEconCmds.get(key) || []).filter(item => now - item.ts < 20_000);
-  list.push({ userId: message.author.id, username: message.author.username?.toLowerCase() || '', type, ts: now });
+  list.push({ userId: message.author.id, ts: now });
   recentEconCmds.set(key, list.slice(-15));
 }
 
-async function resolveOwOActorId(message, type) {
+async function isCloverRecipientOwner(message, recipientText) {
+  const cleanRecip = String(recipientText || '').trim().toLowerCase();
+  if (!cleanRecip) return false;
+  if (cleanRecip === `<@${ECON_TARGET_OWNER_ID}>` || cleanRecip === `<@!${ECON_TARGET_OWNER_ID}>`) return true;
+
+  const ownerMember = message.guild.members.cache.get(ECON_TARGET_OWNER_ID)
+    || await message.guild.members.fetch(ECON_TARGET_OWNER_ID).catch(() => null);
+  const ownerUser = ownerMember?.user || message.client?.users?.cache?.get(ECON_TARGET_OWNER_ID);
+  const candidates = new Set(['zekru.', 'zekru']);
+  if (ownerMember?.displayName) candidates.add(ownerMember.displayName.toLowerCase());
+  if (ownerMember?.nickname) candidates.add(ownerMember.nickname.toLowerCase());
+  if (ownerUser?.username) candidates.add(ownerUser.username.toLowerCase());
+  if (ownerUser?.globalName) candidates.add(ownerUser.globalName.toLowerCase());
+  return candidates.has(cleanRecip);
+}
+
+async function resolveCloverSenderId(message) {
   if (message.reference?.messageId) {
     const refMsg = await message.channel.messages.fetch(message.reference.messageId).catch(() => null);
-    if (refMsg?.author && !refMsg.author.bot) return refMsg.author.id;
+    if (refMsg?.author && !refMsg.author.bot) {
+      const cloverRegex = new RegExp(`^(?:owo|w)\\s+clover\\s+(?:<@!?${ECON_TARGET_OWNER_ID}>|${ECON_TARGET_OWNER_ID})(?:\\s|$)`, 'i');
+      if (cloverRegex.test(refMsg.content?.trim() || '')) {
+        return refMsg.author.id;
+      }
+    }
   }
-
-  const content = message.content || '';
-  const senderPrefixMatch = content.match(/^(?:[^\w\n]*\s*)?<@!?(\d{17,20})>\s+(?:gave|sent|wishes|used)\b/i);
-  if (senderPrefixMatch) return senderPrefixMatch[1];
 
   const key = `${message.guild.id}:${message.channel.id}`;
   const now = Date.now();
-  const recent = (recentEconCmds.get(key) || []).filter(item => item.type === type && now - item.ts < 20_000);
-  if (recent.length) {
-    const textLower = content.toLowerCase();
-    const byName = recent.find(r => r.username && textLower.includes(r.username));
-    if (byName) return byName.userId;
-    return recent[recent.length - 1].userId;
-  }
+  const valid = (recentEconCmds.get(key) || []).filter(item => now - item.ts < 20_000);
+  if (!valid.length) return null;
 
-  const fromMatch = content.match(/(?:cookie|clover)\s+from\s+<@!?(\d{17,20})>/i);
-  if (fromMatch) return fromMatch[1];
-  return null;
+  // Tie to earliest unmatched user clover command in the last 20s and consume it
+  const matched = valid.shift();
+  recentEconCmds.set(key, valid);
+  return matched.userId;
 }
 
 async function handleOwOEconMessage(message, cfg) {
   if (!message?.guild || !message.content) return false;
   if (DB.isCategoryIgnored(message.guild.id, 'economy', message.channel.id)) return false;
 
-  const text = [
+  const rawText = [
     message.content,
     ...(message.embeds || []).flatMap(e => [e.title, e.description]),
   ].filter(Boolean).join('\n');
+  if (!rawText) return false;
 
-  if (!text) return false;
+  const text = stripMarkdownEmphasis(rawText);
   if (/\b(?:already sent|please wait|cooldown|can'?t send|cannot send|don'?t have any|no cookies?|no clovers?|yourself|doesn'?t want|wait\s+\d)\b/i.test(text)) {
     return false;
   }
 
-  let type = null;
-  if (/\b(?:got a cookie from|received a cookie from|gave a cookie to|sent a cookie to)\b|<@!?\d+>\s+gave\s+<@!?\d+>\s+a\s+cookie/i.test(text)) {
-    type = 'cookie';
-  } else if (/\b(?:gave\s+.+\s+a clover|sent\s+.+\s+a clover|got a clover from|received a clover from|wishes\s+.+\s+(?:good\s+)?luck)\b/i.test(text)) {
-    type = 'clover';
-  }
-  if (!type) return false;
+  // 1. Cookie / Rep confirmation: "**<a:cookieeat:...> | <@906758096037232690>**! You got a cookie from **<@SENDER>**!"
+  const cookieMatch = text.match(/<@!?(\d{17,20})>\s*!\s*You got a cookie from\s*<@!?(\d{17,20})>/i);
+  if (cookieMatch) {
+    const recipientId = cookieMatch[1];
+    const senderId = cookieMatch[2];
+    if (recipientId !== ECON_TARGET_OWNER_ID || senderId === ECON_TARGET_OWNER_ID) return false;
 
-  const actorId = await resolveOwOActorId(message, type);
-  if (!actorId) return false;
-
-  const res = awardDailyActivity(message.guild.id, actorId, type);
-  if (res.awarded) {
-    const key = `${message.guild.id}:${message.channel.id}`;
-    const remaining = (recentEconCmds.get(key) || []).filter(r => !(r.userId === actorId && r.type === type));
-    recentEconCmds.set(key, remaining);
+    awardDailyActivity(message.guild.id, senderId, 'cookie');
+    await reactWithCustomEmoji(message, cfg, 'zheart', '❤️');
+    return true;
   }
-  return res.awarded;
+
+  // 2. Clover confirmation: "<a:clover:...> **| zekru.**, you have received 1 clover, best of luck! <:cat1:...>"
+  const cloverMatch = text.match(/\|\s*([^\n,]+?)\s*,\s*you have received\s+\d+\s+clovers?,\s*best of luck!/i);
+  if (cloverMatch) {
+    const isForOwner = await isCloverRecipientOwner(message, cloverMatch[1]);
+    if (!isForOwner) return false;
+
+    const senderId = await resolveCloverSenderId(message);
+    if (!senderId || senderId === ECON_TARGET_OWNER_ID) return false;
+
+    awardDailyActivity(message.guild.id, senderId, 'clover');
+    await reactWithCustomEmoji(message, cfg, 'zsip', '🍵');
+    return true;
+  }
+
+  return false;
 }
 
 // ── Random Free Drop Spawner ────────────────────────────────────
@@ -715,6 +741,9 @@ function buildEarnComponents(guild, memberOrUser, cfg = null) {
     `${sp}   **Earned today** ⋮ **${fmt(earnedToday)}** ${bill} Dike Coins\n` +
     `${sp}   **Remaining daily rewards** ⋮ **${fmt(remainingToday)}** ${bill} Dike Coins\n` +
     `${sp}   **Free drops claimed today** ⋮ **${fmt(wallet.daily.drops_today)}**\n\n` +
+    `### ${getEmoji(cfg, 'noted')}   ·   ***Quick Send Commands (No Ping Needed)***\n` +
+    `• **Cookie / Rep** ⋮ \`w rep ${ECON_TARGET_OWNER_ID}\`\n` +
+    `• **Clover** ⋮ \`w clover ${ECON_TARGET_OWNER_ID}\`\n\n` +
     `${loopDivider(cfg)}`;
 
   return v2Panel({
