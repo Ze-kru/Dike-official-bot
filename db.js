@@ -47,7 +47,11 @@ function emptyState() {
     owoweekly_handled: {}, // `${guildId}:${weekKey}` -> { [userId]: 'paid' | 'expired' }
     boost_state: {},     // guildId -> { [userId]: { count, started_at, last_boost_at, initial_msg_id, two_boost_credited } }
     level_data: {},      // guildId -> { [userId]: { count, level, initialized_from_stats, updated_at } }
-    _nextId: { vouch_pending: 1, unban_pending: 1, bump_log: 1, ghost_ping: 1, owoweekly_pending: 1, mail_claims: 1, mod_appeals: 1 },
+    econ_wallets: {},    // guildId -> { [userId]: { balance, lifetime_earned, ... } }
+    econ_transactions: [], // array of { id, guild_id, user_id, kind, coins, cowoncy, peer_id, note, created_at }
+    econ_drop_state: {}, // guildId -> { next_drop_at, last_drop_at, active_drop }
+    econ_mails: [],      // array of { id, guild_id, user_id, amount, title, message, panel_channel_id, from_id, batch_key, created_at, claimed_at }
+    _nextId: { vouch_pending: 1, unban_pending: 1, bump_log: 1, ghost_ping: 1, owoweekly_pending: 1, mail_claims: 1, mod_appeals: 1, econ_transactions: 1, econ_mails: 1 },
   };
 }
 
@@ -1287,6 +1291,171 @@ function clearCommandAccess(guildId, cmdKey = null) {
   return map;
 }
 
+// ── Dike Coin Economy ───────────────────────────────────────────
+function emptyEconWallet() {
+  return {
+    balance: 0,
+    lifetime_earned: 0,
+    converted_coins: 0,
+    cowoncy_received: 0,
+    drops_claimed: 0,
+    drop_counts: {
+      common: 0, rare: 0, epic: 0, mythic: 0, legendary: 0, fable: 0, hidden: 0,
+    },
+    source_totals: {},
+    daily: {
+      day_key: null,
+      completed: { cookie: false, clover: false, daily500: false },
+      earned_today: 0,
+      drops_today: 0,
+    },
+  };
+}
+
+function normalizeEconWallet(raw) {
+  const base = emptyEconWallet();
+  if (!raw || typeof raw !== 'object') return base;
+  return {
+    ...base,
+    ...raw,
+    drop_counts: { ...base.drop_counts, ...(raw.drop_counts || {}) },
+    source_totals: { ...(raw.source_totals || {}) },
+    daily: {
+      ...base.daily,
+      ...(raw.daily || {}),
+      completed: { ...base.daily.completed, ...(raw.daily?.completed || {}) },
+    },
+  };
+}
+
+function getEconWallet(guildId, userId) {
+  if (!state.econ_wallets) state.econ_wallets = {};
+  if (!state.econ_wallets[guildId]) state.econ_wallets[guildId] = {};
+  return normalizeEconWallet(state.econ_wallets[guildId][userId]);
+}
+
+function saveEconWallet(guildId, userId, wallet) {
+  if (!state.econ_wallets) state.econ_wallets = {};
+  if (!state.econ_wallets[guildId]) state.econ_wallets[guildId] = {};
+  state.econ_wallets[guildId][userId] = normalizeEconWallet(wallet);
+  save();
+  return state.econ_wallets[guildId][userId];
+}
+
+function getGuildEconWallets(guildId) {
+  return state.econ_wallets?.[guildId] || {};
+}
+
+function addEconTransaction({ guildId, userId, kind, coins = 0, cowoncy = 0, peerId = null, note = '' }) {
+  if (!state.econ_transactions) state.econ_transactions = [];
+  const entry = {
+    id: nextId('econ_transactions'),
+    guild_id: guildId,
+    user_id: userId,
+    kind,
+    coins,
+    cowoncy,
+    peer_id: peerId,
+    note,
+    created_at: Date.now(),
+  };
+  state.econ_transactions.push(entry);
+  if (state.econ_transactions.length > 5000) {
+    state.econ_transactions = state.econ_transactions.slice(-5000);
+  }
+  save();
+  return entry;
+}
+
+function getEconTransactions(guildId, userId = null, limit = 25) {
+  const rows = (state.econ_transactions || []).filter(
+    t => t.guild_id === guildId && (!userId || t.user_id === userId)
+  );
+  return rows.slice(-limit).reverse();
+}
+
+function getEconDropState(guildId) {
+  return state.econ_drop_state?.[guildId] || { next_drop_at: null, last_drop_at: null, active_drop: null };
+}
+
+function setEconDropState(guildId, dropState) {
+  if (!state.econ_drop_state) state.econ_drop_state = {};
+  state.econ_drop_state[guildId] = dropState;
+  save();
+  return state.econ_drop_state[guildId];
+}
+
+function addEconMail({ guildId, userId, amount = 0, title = 'Dike Economy Gift', message = '', panelChannelId = null, fromId = null, batchKey = null }) {
+  if (!state.econ_mails) state.econ_mails = [];
+  if (batchKey && state.econ_mails.some(m => m.guild_id === guildId && m.user_id === userId && m.batch_key === batchKey)) {
+    return null;
+  }
+  const entry = {
+    id: nextId('econ_mails'),
+    guild_id: guildId,
+    user_id: userId,
+    amount: Math.max(0, Math.floor(Number(amount) || 0)),
+    title: String(title || 'Dike Economy Gift').slice(0, 120),
+    message: String(message || '').slice(0, 1000),
+    panel_channel_id: panelChannelId || null,
+    from_id: fromId || null,
+    batch_key: batchKey || null,
+    created_at: Date.now(),
+    claimed_at: null,
+  };
+  state.econ_mails.push(entry);
+  save();
+  return entry;
+}
+
+function addEconMailsBatch(items) {
+  if (!state.econ_mails) state.econ_mails = [];
+  const created = [];
+  for (const raw of items) {
+    const batchKey = raw.batchKey || null;
+    if (batchKey && state.econ_mails.some(m => m.guild_id === raw.guildId && m.user_id === raw.userId && m.batch_key === batchKey)) {
+      continue;
+    }
+    const entry = {
+      id: nextId('econ_mails'),
+      guild_id: raw.guildId,
+      user_id: raw.userId,
+      amount: Math.max(0, Math.floor(Number(raw.amount) || 0)),
+      title: String(raw.title || 'Dike Economy Gift').slice(0, 120),
+      message: String(raw.message || '').slice(0, 1000),
+      panel_channel_id: raw.panelChannelId || null,
+      from_id: raw.fromId || null,
+      batch_key: batchKey,
+      created_at: Date.now(),
+      claimed_at: null,
+    };
+    state.econ_mails.push(entry);
+    created.push(entry);
+  }
+  if (created.length) save();
+  return created;
+}
+
+function getUnclaimedEconMail(guildId, userId) {
+  return (state.econ_mails || []).filter(m => m.guild_id === guildId && m.user_id === userId && !m.claimed_at);
+}
+
+function getEconMailById(id) {
+  return (state.econ_mails || []).find(m => m.id === id) || null;
+}
+
+function markEconMailClaimed(id) {
+  const entry = (state.econ_mails || []).find(m => m.id === id);
+  if (!entry || entry.claimed_at) return null;
+  entry.claimed_at = Date.now();
+  save();
+  return entry;
+}
+
+function hasEconMailBatch(guildId, batchKey) {
+  return (state.econ_mails || []).some(m => m.guild_id === guildId && m.batch_key === batchKey);
+}
+
 module.exports = {
   getConfig, setConfigField, getBanDuration,
   addPending, findMatch, markVouched, markBanned, getUnvouched, getPendingForPlayer, getBanned, getPendingById, deletePending,
@@ -1318,4 +1487,7 @@ module.exports = {
   recordPayoutEarning, recordPayoutEarningsBatch, getUserEarnings, getGuildEarningsSummary, clearGuildEarnings,
   getLevelEntry, getGuildLevelEntries, setLevelEntry, replaceGuildLevelEntries, getAllMessageStatsForGuild,
   getCommandAccessMap, getCommandAccessRoles, grantCommandAccessRole, revokeCommandAccessRole, clearCommandAccess,
+  getEconWallet, saveEconWallet, getGuildEconWallets, addEconTransaction, getEconTransactions,
+  getEconDropState, setEconDropState,
+  addEconMail, addEconMailsBatch, getUnclaimedEconMail, getEconMailById, markEconMailClaimed, hasEconMailBatch,
 };

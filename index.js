@@ -29,6 +29,7 @@ const { syncMemberVanityTag, handleUserVanityUpdate } = require('./src/features/
 const { recordLiveUserMessage } = require('./src/features/messages');
 const { syncGuildLevelsFromMessageStats, processLevelMessage } = require('./src/features/leveling');
 const { processGuessNumberMessage } = require('./src/features/minigames');
+const { initEconomyScheduler, recordUserEconCommand, handleOwOEconMessage } = require('./src/features/economy');
 const { handleBoostSystemMessage, handleMemberBoostUpdate } = require('./src/features/boosts');
 const { startServerStatsUpdater } = require('./src/features/serverStats');
 const {
@@ -105,6 +106,7 @@ client.once('ready', async () => {
 
   restoreVoiceAndStartWatchdog(client);
   startServerStatsUpdater(client);
+  initEconomyScheduler(client);
 
   // Warm member caches in background & sync level progression from stored message stats
   for (const guild of client.guilds.cache.values()) {
@@ -169,6 +171,7 @@ client.on('messageCreate', async (message) => {
 
   if (!message.system && !message.author?.bot && message.author?.id) {
     recordLiveUserMessage(gid, message.author.id, message.createdTimestamp || Date.now());
+    recordUserEconCommand(message);
     void processLevelMessage(client, message, cfg).catch(err =>
       console.error('[Leveling] message error:', err.message)
     );
@@ -179,10 +182,13 @@ client.on('messageCreate', async (message) => {
 
   bumpSticky(client, message);
 
-  // React with mod_no_perms whenever OwO sends a verification/captcha check
+  // React with mod_no_perms whenever OwO sends a verification/captcha check, and track Cookie/Clover economy rewards
   if (message.author?.bot && message.author.id === OWO_BOT_ID) {
     void handleOwOVerificationMessage(message, cfg).catch(err =>
       console.error('[OwO Verify] react error:', err?.message || err)
+    );
+    void handleOwOEconMessage(message, cfg).catch(err =>
+      console.error('[Economy] OwO activity error:', err?.message || err)
     );
   }
 
@@ -320,6 +326,7 @@ client.on('messageUpdate', async (oldMessage, newMessage) => {
           console.error('[OwO Verify] edit react error:', err?.message || err)
         );
         await handleOwOBossMessage(client, full).catch(() => {});
+        await handleOwOEconMessage(full, cfg).catch(() => {});
       }
     }
     return;

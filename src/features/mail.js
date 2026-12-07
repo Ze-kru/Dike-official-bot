@@ -3,7 +3,7 @@
 const DB = require('../../db');
 const { COLOR_SUCCESS } = require('../constants');
 const {
-  fmt, getStyleEmoji, isSoftStyle, getBanner, getEmbedColor, spacedTitle, spacedSubtitle, loopDivider,
+  fmt, getEmoji, getStyleEmoji, isSoftStyle, getBanner, getEmbedColor, spacedTitle, spacedSubtitle, loopDivider, isOwner,
 } = require('../utils');
 const {
   ButtonBuilder, ButtonStyle,
@@ -13,17 +13,20 @@ const { getMailPcClaimRows, claimMailPcReward, pcActionWord } = require('./prayC
 const {
   KINDS, EDIT_COOLDOWN_MS, formatPrivateDuration, syncPrivateMember,
 } = require('./privateRewards');
+const { claimEconMail } = require('./economy');
 
 function buildMailComponents(guildId, userId, interactive = true) {
   const cfg = DB.getConfig(guildId);
   const state = DB.getPrivateMember(guildId, userId);
   const pcClaims = getMailPcClaimRows(guildId, userId);
+  const econMails = DB.getUnclaimedEconMail(guildId, userId);
   const now = Date.now();
   const soft = isSoftStyle(cfg);
 
   const mailIcon = getStyleEmoji(cfg, 'mail', 'mail');
   const bowIcon = getStyleEmoji(cfg, 'sparkle', 'softBowTwin');
   const pcIcon = getStyleEmoji(cfg, 'pcevent', 'softHeartLace');
+  const billIcon = getEmoji(cfg, 'dikebill');
   const chIcon = getStyleEmoji(cfg, 'globe', 'softBunnyPop');
   const roleIcon = getStyleEmoji(cfg, 'crown', 'softBowPearl');
 
@@ -41,12 +44,32 @@ function buildMailComponents(guildId, userId, interactive = true) {
   const itemKinds = [...new Set([...KINDS, ...Object.keys(state.bank || {}), ...Object.keys(state.boostBank || {}), ...Object.keys(state.resources || {})])]
     .filter(k => (state.bank?.[k] || 0) > 0 || state.boostBank?.[k] || state.resources?.[k]);
 
-  if (!pcClaims.length && !itemKinds.length) {
+  if (!pcClaims.length && !econMails.length && !itemKinds.length) {
     inner.push(
       v2Separator(true, 1),
-      v2Text(`${bowIcon}   Your Mailbox is empty right now.\n-# Missed Pray/Curse claims and donor channel/role time appear here.`)
+      v2Text(`${bowIcon}   Your Mailbox is empty right now.\n-# Missed Pray/Curse claims, Dike Coin mail gifts, and donor perks appear here.`)
     );
   } else {
+    // 0. Dike Coin Economy Mails
+    for (const em of econMails) {
+      inner.push(v2Separator(true, 1));
+      const lines = [
+        `${billIcon}   **${em.title || 'Dike Economy Mail'}**   ⋮   **+${fmt(em.amount)}** ${billIcon}`,
+        ...(em.message ? [em.message] : []),
+      ];
+      if (interactive) {
+        inner.push(v2Section(
+          lines,
+          new ButtonBuilder()
+            .setCustomId(`mail_econ:${guildId}:${userId}:${em.id}`)
+            .setLabel('Claim')
+            .setStyle(ButtonStyle.Success)
+        ));
+      } else {
+        inner.push(v2Text(lines.join('\n')));
+      }
+    }
+
     // 1. Pray / Curse ready & missed claims (replaces -bank)
     for (const item of pcClaims) {
       inner.push(v2Separator(true, 1));
@@ -148,7 +171,9 @@ async function sendMailBox(target, userId) {
 
 async function handleMailInteraction(interaction) {
   if (!interaction.isButton()) return false;
-  if (!interaction.customId?.startsWith('mail_pc:')) return false;
+  const isPc = interaction.customId?.startsWith('mail_pc:');
+  const isEcon = interaction.customId?.startsWith('mail_econ:');
+  if (!isPc && !isEcon) return false;
 
   const [, guildId, userId, claimIdStr] = interaction.customId.split(':');
   if (!interaction.guild || interaction.guildId !== guildId || interaction.user.id !== userId) {
@@ -157,6 +182,23 @@ async function handleMailInteraction(interaction) {
   }
 
   const claimId = parseInt(claimIdStr, 10);
+  if (isEcon) {
+    const cfg = DB.getConfig(guildId);
+    const bill = getEmoji(cfg, 'dikebill');
+    const res = claimEconMail(guildId, claimId, userId);
+
+    await interaction.update(v2Payload(buildMailComponents(guildId, userId, true), {
+      allowedMentions: { parse: [] },
+      guildId,
+    })).catch(() => {});
+
+    const msg = res
+      ? `✅ Claimed **+${fmt(res.item.amount)}** ${bill} Dike Coins! Balance: **${isOwner(userId) ? '∞' : fmt(res.wallet.balance)}** ${bill}`
+      : '⚠️ That mail gift was already claimed or is no longer available.';
+    await interaction.followUp(v2Payload(v2Notice(msg, res ? COLOR_SUCCESS : undefined), { ephemeral: true, guildId })).catch(() => {});
+    return true;
+  }
+
   const res = await claimMailPcReward(interaction.guild, claimId, userId);
 
   await interaction.update(v2Payload(buildMailComponents(guildId, userId, true), {

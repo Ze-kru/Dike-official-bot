@@ -23,6 +23,8 @@ function makePanelButton({ style, label, customId = null, url = null, emojiStr =
   return btn;
 }
 const { getSelfRolesConfig } = require('./selfRoles');
+const { getEconConfig, saveEconConfig } = require('./economy');
+const { ECON_RARITY_ORDER, ECON_RARITY_META, ECON_ACTIVITY_ORDER } = require('../constants');
 
 const DONOR_INFO_TIERS = [
   { roleId: '1523985179272548433', emojiKey: 'tierCommon',    amount: '100K' },
@@ -610,6 +612,121 @@ async function handleGrinderPanelButton(interaction) {
   });
 }
 
+function buildEconomyPanelComponents(guild, cfg = null) {
+  cfg = cfg || DB.getConfig(guild.id);
+  const econCfg = getEconConfig(guild.id);
+  const bill  = getEmoji(cfg, 'dikebill');
+  const cw    = getEmoji(cfg, 'cowoncy');
+  const noted = getEmoji(cfg, 'noted');
+  const mail  = getEmoji(cfg, 'mail');
+  const sp    = getStyleEmoji(cfg, 'sparkle', 'softFlare');
+
+  const activityLines = ECON_ACTIVITY_ORDER.map(key => {
+    const src = econCfg.sources[key];
+    return src.enabled
+      ? `• **${src.label}** ⋮ **+${fmt(src.reward)}** ${bill}`
+      : `• **${src.label}** ⋮ *Currently paused*`;
+  }).join('\n');
+
+  const rarityLines = ECON_RARITY_ORDER.map(rKey => {
+    const meta = ECON_RARITY_META[rKey];
+    const src = econCfg.sources[meta.sourceKey];
+    const rate = econCfg.rarities[rKey];
+    const rewardText = src.enabled ? `**+${fmt(src.reward)}** ${bill}` : '*Disabled*';
+    return `${getEmoji(cfg, meta.emojiKey)}   ***${meta.label}*** *(${rate}%)*  ⋮  ${rewardText}`;
+  }).join('\n');
+
+  const dropChText = econCfg.drop_channel_id ? `<#${econCfg.drop_channel_id}>` : '*Configured drop channel*';
+  const dropRoleText = econCfg.drop_role_id ? ` (<@&${econCfg.drop_role_id}>)` : '';
+
+  const earnSection =
+    `### ${bill}   ·   ***Daily Earning Activities***\n\n` +
+    `${activityLines}\n\n` +
+    `${sp}   Track daily progress anytime with **` + '`/earn`' + `** *(resets daily at 00:00 PT)*.`;
+
+  const dropSection =
+    `### ${getEmoji(cfg, 'tierMytic')}   ·   ***Random Free Drops***\n\n` +
+    `${rarityLines}\n\n` +
+    `• Drops spawn randomly every **${econCfg.min_interval_min}m – ${econCfg.max_interval_min}m** in ${dropChText}.\n` +
+    `• First player to tap **Claim Drop** collects the coins — grab the alert role${dropRoleText} below!`;
+
+  const convertSection =
+    `### ${cw}   ·   ***Wallet, Conversion & Mail***\n\n` +
+    `• **1** ${bill} Dike Coin = **5,000** ${cw} OwO Cowoncy *(100 = 500,000)*.\n` +
+    `• Open **` + '`/wallet`' + `** to check your balance and convert at **100+** coins.\n` +
+    `• Send coins to friends with **` + '`/give`' + `**, and claim gift/event mails in ${mail} **` + '`-mail`' + `** (**\`/mail\`**).\n\n` +
+    `${loopDivider(cfg)}`;
+
+  const pingBtn = makePanelButton({
+    style: ButtonStyle.Secondary,
+    label: 'Free Drop Ping Role',
+    customId: 'econpanel:pingrole',
+    emojiStr: bill,
+  });
+
+  return v2Panel({
+    title: spacedTitle(cfg, 'Dike Coin Economy', 'dikebill'),
+    subtitle: spacedSubtitle(cfg, 'Daily Tasks, Free Drops & OwO Cowoncy Conversion'),
+    sections: [earnSection, dropSection, convertSection],
+    innerRows: [new ActionRowBuilder().addComponents(pingBtn)],
+    footer: `Tap Free Drop Ping Role below to toggle drop alerts · Run /wallet & /earn anytime`,
+    accentColor: getEmbedColor(cfg),
+  });
+}
+
+async function handleEconPanelButton(interaction) {
+  if (!interaction.guild || !interaction.member) return;
+  const cfg = DB.getConfig(interaction.guild.id);
+  const econCfg = getEconConfig(interaction.guild.id);
+  const roleId = econCfg.drop_role_id;
+  const warn = getEmoji(cfg, 'warn');
+  const bill = getEmoji(cfg, 'dikebill');
+  const sp = getStyleEmoji(cfg, 'sparkle', 'softFlare');
+
+  if (!roleId) {
+    return replyV2(
+      interaction,
+      v2Notice(`${warn}   Free drop ping role isn't configured yet — ask an Admin to run \`/economy setup drop-role:@role\`.`),
+      { ephemeral: true, guildId: interaction.guild.id }
+    );
+  }
+
+  const role = interaction.guild.roles.cache.get(roleId)
+    || await interaction.guild.roles.fetch(roleId).catch(() => null);
+  if (!role) {
+    return replyV2(
+      interaction,
+      v2Notice(`${warn}   Configured free drop ping role could not be found.`),
+      { ephemeral: true, guildId: interaction.guild.id }
+    );
+  }
+
+  const member = await interaction.guild.members.fetch(interaction.user.id).catch(() => interaction.member);
+  const has = member.roles.cache.has(role.id);
+  try {
+    if (has) {
+      await member.roles.remove(role, 'Economy drop ping toggle');
+      return replyV2(
+        interaction,
+        v2Notice(`${sp}   Removed <@&${role.id}> — you won't be pinged for free drops anymore.`),
+        { ephemeral: true, allowedMentions: { parse: [] }, guildId: interaction.guild.id }
+      );
+    }
+    await member.roles.add(role, 'Economy drop ping toggle');
+    return replyV2(
+      interaction,
+      v2Notice(`${bill}   Added <@&${role.id}> — you'll be pinged whenever a free Dike Coin drop spawns!`),
+      { ephemeral: true, allowedMentions: { parse: [] }, guildId: interaction.guild.id }
+    );
+  } catch {
+    return replyV2(
+      interaction,
+      v2Notice(`${warn}   Couldn't update <@&${role.id}> — please check Dike's role permissions and position.`),
+      { ephemeral: true, allowedMentions: { parse: [] }, guildId: interaction.guild.id }
+    );
+  }
+}
+
 const STATIC_PANELS = {
   roadmap: {
     chField: 'panel_roadmap_channel_id',
@@ -646,6 +763,11 @@ const STATIC_PANELS = {
     msgField: 'panel_grinder_message_id',
     build: buildGrinderEventComponents,
   },
+  economy: {
+    chField: 'panel_economy_channel_id',
+    msgField: 'panel_economy_message_id',
+    build: buildEconomyPanelComponents,
+  },
 };
 
 async function postOrRefreshStaticPanel(guild, type, targetChannel = null) {
@@ -660,6 +782,9 @@ async function postOrRefreshStaticPanel(guild, type, targetChannel = null) {
     if (!sent) return { action: 'failed' };
     DB.setConfigField(guild.id, chField, targetChannel.id);
     DB.setConfigField(guild.id, msgField, sent.id);
+    if (type === 'economy') {
+      saveEconConfig(guild.id, { panel_channel_id: targetChannel.id });
+    }
     return { action: 'posted', channelId: targetChannel.id, messageId: sent.id };
   }
 
@@ -686,8 +811,10 @@ module.exports = {
   buildMonthlyEventComponents,
   buildBumpEventComponents,
   buildGrinderEventComponents,
+  buildEconomyPanelComponents,
   handleHuntPanelButton,
   handleBumpPanelButton,
   handleGrinderPanelButton,
+  handleEconPanelButton,
   postOrRefreshStaticPanel,
 };

@@ -3,8 +3,8 @@
 const DB = require('../../db');
 const { COLOR_DANGER } = require('../constants');
 const {
-  fmt, getEmoji, getStyleEmoji, getEmbedColor, spacedTitle, spacedSubtitle,
-  loopDivider, getPTDateParts, listDayKeys, todayKey,
+  fmt, getEmoji, getStyleEmoji, getEmbedColor, parseEmojiObject, spacedTitle, spacedSubtitle,
+  loopDivider, getPTDateParts, listDayKeys, todayKey, isOwner,
 } = require('../utils');
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle,
@@ -14,6 +14,7 @@ const { getDonationTiers } = require('./donations');
 const { getMemberLevelSnapshot, formatLevelProgressBar, grantLevel5RoleIfEligible, MAX_LEVEL } = require('./leveling');
 const { hasServerTag } = require('./vanityTag');
 const { getSelfRolesConfig, resolveButtonEmoji, resolveRoleEmojiString } = require('./selfRoles');
+const { getSyncedWallet, buildEconomySectionBody } = require('./economy');
 
 function getLastNDaysKeys(days = 60, atMs = Date.now()) {
   const end = getPTDateParts(atMs);
@@ -68,13 +69,22 @@ function resolveBoostStatusText(guild, member, cfg, userId) {
   return 'No';
 }
 
-function buildProfileTabRow(guildId, userId, activeTab, hasPerkAccess, disabled = false) {
+function buildProfileTabRow(guildId, userId, activeTab, hasPerkAccess, disabled = false, cfg = null) {
+  const billEmoji = cfg ? parseEmojiObject(getEmoji(cfg, 'dikebill')) : null;
+  const econBtn = new ButtonBuilder()
+    .setCustomId(`prof:tab:economy:${guildId}:${userId}`)
+    .setLabel('Economy')
+    .setStyle(activeTab === 'economy' ? ButtonStyle.Primary : ButtonStyle.Secondary)
+    .setDisabled(disabled || activeTab === 'economy');
+  if (billEmoji) econBtn.setEmoji(billEmoji);
+
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(`prof:tab:overview:${guildId}:${userId}`)
       .setLabel('Profile')
       .setStyle(activeTab === 'overview' ? ButtonStyle.Primary : ButtonStyle.Secondary)
       .setDisabled(disabled || activeTab === 'overview'),
+    econBtn,
     new ButtonBuilder()
       .setCustomId(`prof:tab:settings:${guildId}:${userId}`)
       .setLabel('Settings')
@@ -145,8 +155,22 @@ function buildProfileComponents(guild, user, member, activeTab = 'overview', dis
 
     inner.push(
       v2Separator(true, 1),
-      buildProfileTabRow(gid, user.id, 'settings', hasPerkAccess, disabled)
+      buildProfileTabRow(gid, user.id, 'settings', hasPerkAccess, disabled, cfg)
     );
+    return [v2Container(inner, accent)];
+  }
+
+  if (safeTab === 'economy') {
+    const header = `## ${spacedTitle(cfg, `${displayName} · Dike Economy`, 'dikebill')}\n> ${spacedSubtitle(cfg, 'Wallet, Drop Collection & Lifetime Value')}`;
+    const inner = [
+      v2Text(header),
+      v2Separator(true, 1),
+      v2Text(buildEconomySectionBody(gid, user.id, cfg)),
+      v2Separator(true, 1),
+      v2Text(`${loopDivider(cfg)}\n-# Use /wallet to convert 100 Dike Coins → 500,000 Cowoncy · /earn for daily tasks`),
+      v2Separator(true, 1),
+      buildProfileTabRow(gid, user.id, 'economy', hasPerkAccess, disabled, cfg),
+    ];
     return [v2Container(inner, accent)];
   }
 
@@ -177,7 +201,7 @@ function buildProfileComponents(guild, user, member, activeTab = 'overview', dis
 
     inner.push(
       v2Separator(true, 1),
-      buildProfileTabRow(gid, user.id, 'perk', hasPerkAccess, disabled)
+      buildProfileTabRow(gid, user.id, 'perk', hasPerkAccess, disabled, cfg)
     );
     return [v2Container(inner, accent)];
   }
@@ -198,6 +222,8 @@ function buildProfileComponents(guild, user, member, activeTab = 'overview', dis
     ? `${yes} Equipped${user.primaryGuild?.tag ? ` (\`${user.primaryGuild.tag}\`)` : ''}`
     : `${no} Not Equipped`;
   const earnings = DB.getUserEarnings(gid, user.id);
+  const econWallet = getSyncedWallet(gid, user.id);
+  const bill = getEmoji(cfg, 'dikebill');
 
   const levelHint = levelSnap.level < 5 && cfg?.level5_role_id
     ? `\n-# Reach Level 5 to unlock <@&${cfg.level5_role_id}>`
@@ -214,6 +240,7 @@ function buildProfileComponents(guild, user, member, activeTab = 'overview', dis
     `${st}   **Donor Tier** ⋮ ${donorTier}\n` +
     `${st}   **Total Donated** ⋮ ${cw} **${fmt(totalDonated)}**\n` +
     `${st}   **Total Earnings** ⋮ ${cw} **${fmt(earnings.totalEarned)}**${earnings.count ? ` *(${fmt(earnings.count)} payouts)*` : ''}\n` +
+    `${st}   **Dike Wallet** ⋮ ${bill} **${isOwner(user.id) ? '∞' : fmt(econWallet.balance)}**\n` +
     `${st}   **Server Boost** ⋮ ${boostStatus}\n` +
     `${st}   **Server Tag** ⋮ ${tagText}`;
 
@@ -227,7 +254,7 @@ function buildProfileComponents(guild, user, member, activeTab = 'overview', dis
     v2Separator(true, 1),
     v2Text(`${loopDivider(cfg)}\n-# Personal profile for ${user.tag} • Private Settings & Perks below`),
     v2Separator(true, 1),
-    buildProfileTabRow(gid, user.id, 'overview', hasPerkAccess, disabled),
+    buildProfileTabRow(gid, user.id, 'overview', hasPerkAccess, disabled, cfg),
   ];
 
   return [v2Container(inner, accent)];

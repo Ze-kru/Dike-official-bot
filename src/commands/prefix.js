@@ -28,6 +28,7 @@ const { sendPcStatus } = require('../features/prayCurse');
 const { sendMailBox } = require('../features/mail');
 const { sendDonationMeCard, sendDonationLeaderboardCard } = require('../features/donations');
 const { sendEarningsCard, sendServerSpendingCard, scanPayoutChannelsHistory } = require('../features/earnings');
+const { buildWalletComponents, buildEarnComponents, handleGiveCoins } = require('../features/economy');
 const { handlePrivatePrefixCommand } = require('../features/privateRewards');
 const { handleModPrefixCommand } = require('../features/moderation');
 const {
@@ -84,6 +85,29 @@ async function handlePrefixCommand(client, message, cfg) {
   if (command === 'profile' || command === 'p') {
     // Personal profile only — never allow viewing another member's profile card
     return sendProfileCard(message, message.author, message.member);
+  }
+
+  if (command === 'wallet') {
+    return sendV2(message.channel, buildWalletComponents(message.guild, message.author, cfg), {
+      allowedMentions: { parse: [] },
+      guildId: gid,
+    });
+  }
+
+  if (command === 'earn') {
+    return sendV2(message.channel, buildEarnComponents(message.guild, message.member || message.author, cfg), {
+      allowedMentions: { parse: [] },
+      guildId: gid,
+    });
+  }
+
+  if (command === 'give') {
+    const targetUser = message.mentions.users.first();
+    const numArg = args.find(a => /^\d+$/.test(a));
+    if (!targetUser || !numArg) {
+      return sendV2(message.channel, v2Notice(`❌ Usage: \`${PREFIX}give @user <amount>\` (or \`/give\`).`));
+    }
+    return handleGiveCoins(message, message.author, targetUser, parseInt(numArg, 10));
   }
 
   if (command === 'level' || command === 'lvl') {

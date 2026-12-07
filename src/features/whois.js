@@ -2,13 +2,15 @@
 
 const { ComponentType, PermissionFlagsBits: P } = require('discord.js');
 const DB = require('../../db');
-const { fmt, getEmoji, getEmbedColor, parseEmojiObject, todayKey, getStatRangeKeys } = require('../utils');
+const { OWNER_ID } = require('../constants');
+const { fmt, getEmoji, getEmbedColor, parseEmojiObject, todayKey, getStatRangeKeys, isOwner } = require('../utils');
 const { getDonationTiers } = require('./donations');
 const { buildEarningsBody } = require('./earnings');
+const { buildEconomySectionBody } = require('./economy');
 const { hasServerTag } = require('./vanityTag');
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle,
-  v2ModPanel, v2Payload, replyV2,
+  v2Container, v2Text, v2ModPanel, v2Payload, replyV2,
 } = require('../v2');
 
 function formatAgeDetailed(ms) {
@@ -71,6 +73,27 @@ function analyzeMemberRoles(guild, member, cfg) {
 
 function buildWhoisComponents(guild, targetUser, member, tab = 'overview', disabled = false) {
   const cfg = DB.getConfig(guild.id);
+
+  // Bot Owner privacy: completely blank card
+  if (isOwner(targetUser.id)) {
+    return [v2Container([v2Text('\u200b')], getEmbedColor(cfg))];
+  }
+
+  // Dike bot bio card
+  if (guild.client?.user?.id && targetUser.id === guild.client.user.id) {
+    const botAvatar = targetUser.displayAvatarURL({ extension: 'png', size: 256 });
+    const ownerMention = OWNER_ID ? `<@${OWNER_ID}>` : '@Zekru.';
+    return v2ModPanel({
+      title: 'Dike',
+      subtitle: 'Server Management & OwO Companion Bot',
+      body:
+        `Dike is a powerful Discord bot built in new component v2 interface featuring advanced moderation, comprehensive server logging, server statistics, level progression, and extensive OwO tracking. Dike offers two distinct style presets seamlessly switchable at any time without requiring a restart.\n\n` +
+        `**Bot owner & Developer : ${ownerMention}**`,
+      thumbnailUrl: botAvatar,
+      accentColor: getEmbedColor(cfg),
+    });
+  }
+
   const analysis = analyzeMemberRoles(guild, member, cfg);
   const avatarUrl = (member?.displayAvatarURL({ extension: 'png', size: 256 })
     || targetUser.displayAvatarURL({ extension: 'png', size: 256 }));
@@ -83,6 +106,8 @@ function buildWhoisComponents(guild, targetUser, member, tab = 'overview', disab
 
   if (tab === 'earnings') {
     body = buildEarningsBody(guild.id, targetUser.id, cfg);
+  } else if (tab === 'economy') {
+    body = buildEconomySectionBody(guild.id, targetUser.id, cfg);
   } else if (tab === 'roles') {
     const totalDonated = DB.getDonorTotal(guild.id, targetUser.id);
     const checkYes = getEmoji(cfg, 'checkBlk');
@@ -148,6 +173,7 @@ function buildWhoisComponents(guild, targetUser, member, tab = 'overview', disab
   const infoEmoji = parseEmojiObject(getEmoji(cfg, 'modInfo'));
   const roleEmoji = parseEmojiObject(getEmoji(cfg, 'roles'));
   const earnEmoji = parseEmojiObject(getEmoji(cfg, 'cowoncy'));
+  const billEmoji = parseEmojiObject(getEmoji(cfg, 'dikebill'));
 
   const makeBtn = (id, label, active, emojiObj) => {
     const b = new ButtonBuilder()
@@ -163,12 +189,14 @@ function buildWhoisComponents(guild, targetUser, member, tab = 'overview', disab
     makeBtn('whois:overview', 'Info', tab === 'overview', infoEmoji),
     makeBtn('whois:roles', 'Roles', tab === 'roles', roleEmoji),
     makeBtn('whois:earnings', 'Earnings', tab === 'earnings', earnEmoji),
+    makeBtn('whois:economy', 'Economy', tab === 'economy', billEmoji),
   );
 
   const subtitleMap = {
     overview: 'Member Information',
     roles: 'Donations & Staff Check',
     earnings: 'Server Payout Earnings',
+    economy: 'Dike Coin Economy',
   };
 
   return v2ModPanel({
@@ -194,7 +222,7 @@ async function sendWhoisCard(interaction, targetUser) {
     buildWhoisComponents(guild, freshUser, member, tab, false),
     { allowedMentions: { parse: [] }, fetchReply: true }
   );
-  if (!sent) return;
+  if (!sent || isOwner(freshUser.id) || (guild.client?.user?.id && freshUser.id === guild.client.user.id)) return;
 
   const collector = sent.createMessageComponentCollector({ componentType: ComponentType.Button, time: 180_000 });
   collector.on('collect', async (i) => {

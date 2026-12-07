@@ -4,6 +4,7 @@ const { SlashCommandBuilder, ChannelType, ComponentType, REST, Routes } = requir
 const DB = require('../../db');
 const {
   OWNER_ID, IGNORE_CATEGORIES, EMOJIS, DEFAULT_EMBED_COLOR, DEFAULT_WELCOME_COLOR, COLOR_SUCCESS, COLOR_DANGER, COLOR_MUTED, COLOR_WARNING,
+  ECON_RARITY_ORDER, ECON_RARITY_META, ECON_DEFAULT_SOURCES,
 } = require('../constants');
 const {
   fmt, parseAmount, parseDuration, fmtDuration,
@@ -85,8 +86,13 @@ const {
   buildBoosterCongratsComponents, postBoosterPerksMessage, refreshBoosterPerksMessage, grantManualTwoBoost, revokeManualBoost,
 } = require('../features/boosts');
 const {
-  postOrRefreshStaticPanel, handleHuntPanelButton, handleBumpPanelButton, handleGrinderPanelButton,
+  postOrRefreshStaticPanel, handleHuntPanelButton, handleBumpPanelButton, handleGrinderPanelButton, handleEconPanelButton,
 } = require('../features/serverPanels');
+const {
+  getEconConfig, saveEconConfig, creditCoins, scheduleNextDrop, spawnFreeDrop,
+  buildWalletComponents, buildEarnComponents, handleGiveCoins, getYesterdayKeyPT,
+  buildEconomyConfigView, buildDefaultGratitudeMessage, handleEconomyButtonInteraction,
+} = require('../features/economy');
 const {
   MONTH: PRV_MONTH, extendBoostGraceOrTime,
 } = require('../features/privateRewards');
@@ -1107,6 +1113,11 @@ function buildSlashCommands() {
       .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
     )
     .addSubcommand(s => s
+      .setName('economy')
+      .setDescription('Post the Dike Coin Economy overview & Free Drop Ping Role panel in a channel')
+      .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
+    )
+    .addSubcommand(s => s
       .setName('booster-perks')
       .setDescription('Post the Boost Benefits panel & link it to booster congrats')
       .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
@@ -1133,14 +1144,121 @@ function buildSlashCommands() {
         { name: 'Monthly Event', value: 'monthly-event' },
         { name: 'Bump Event', value: 'bump-event' },
         { name: 'Grinder Event', value: 'grinder-event' },
+        { name: 'Economy', value: 'economy' },
         { name: 'Booster Perks', value: 'booster-perks' },
         { name: 'Self-Roles', value: 'self-roles' },
         { name: 'Server Stats', value: 'server-stats' },
       ))
     );
 
+  const walletCmd = new SlashCommandBuilder()
+    .setName('wallet')
+    .setDescription('View your Dike Coin balance, Cowoncy value, and convert coins');
+
+  const earnCmd = new SlashCommandBuilder()
+    .setName('earn')
+    .setDescription('View your daily Dike Coin earning progress and free drop claims');
+
+  const giveCmd = new SlashCommandBuilder()
+    .setName('give')
+    .setDescription('Give Dike Coins to another member')
+    .addUserOption(o => o.setName('user').setDescription('Member to send Dike Coins to').setRequired(true))
+    .addIntegerOption(o => o.setName('amount').setDescription('Whole number of Dike Coins to send').setRequired(true).setMinValue(1));
+
+  const SOURCE_CHOICES = Object.entries(ECON_DEFAULT_SOURCES).map(([k, v]) => ({
+    name: `${v.label} (${k})`,
+    value: k,
+  }));
+  const RARITY_CHOICES = ECON_RARITY_ORDER.map(k => ({
+    name: ECON_RARITY_META[k].label,
+    value: k,
+  }));
+
+  const economyCmd = new SlashCommandBuilder()
+    .setName('economy')
+    .setDescription('Manage Dike Coin economy drops, sources, rarities & Coin Mail (Staff+/Admin+/Owner)')
+    .addSubcommand(s => s
+      .setName('view')
+      .setDescription('View current drop schedule, reward sources, and rarity odds (Admin+)')
+    )
+    .addSubcommand(s => s
+      .setName('setup')
+      .setDescription('Configure free drop channel, drop ping role & economy panel channel (Admin+)')
+      .addChannelOption(o => o.setName('drop-channel').setDescription('Channel where random free drops spawn').addChannelTypes(...TEXT_CH))
+      .addRoleOption(o => o.setName('drop-role').setDescription('Role pinged (masked in footer) on free drops'))
+      .addChannelOption(o => o.setName('panel-channel').setDescription('Economy panel channel tagged in gratitude mail').addChannelTypes(...TEXT_CH))
+    )
+    .addSubcommand(s => s
+      .setName('drop-config')
+      .setDescription('Toggle free drops or set random min/max spawn interval in minutes (Admin+)')
+      .addBooleanOption(o => o.setName('enabled').setDescription('Enable or disable random free drops'))
+      .addIntegerOption(o => o.setName('min-minutes').setDescription('Minimum random interval in minutes (default 30)').setMinValue(1).setMaxValue(10080))
+      .addIntegerOption(o => o.setName('max-minutes').setDescription('Maximum random interval in minutes (default 300 / 5h)').setMinValue(1).setMaxValue(10080))
+    )
+    .addSubcommand(s => s
+      .setName('source')
+      .setDescription('Update reward amount or enable/disable an earning source (Admin+)')
+      .addStringOption(o => o.setName('source').setDescription('Earning source to modify').setRequired(true).addChoices(...SOURCE_CHOICES))
+      .addIntegerOption(o => o.setName('reward').setDescription('Dike Coin reward amount').setMinValue(0))
+      .addBooleanOption(o => o.setName('enabled').setDescription('Enable or disable this source'))
+    )
+    .addSubcommand(s => s
+      .setName('rarities')
+      .setDescription('Set all 7 free drop rarity percentages — must total exactly 100% (Admin+)')
+      .addNumberOption(o => o.setName('common').setDescription('Common % (default 55)').setRequired(true).setMinValue(0).setMaxValue(100))
+      .addNumberOption(o => o.setName('rare').setDescription('Rare % (default 25)').setRequired(true).setMinValue(0).setMaxValue(100))
+      .addNumberOption(o => o.setName('epic').setDescription('Epic % (default 12)').setRequired(true).setMinValue(0).setMaxValue(100))
+      .addNumberOption(o => o.setName('mythic').setDescription('Mythic % (default 5)').setRequired(true).setMinValue(0).setMaxValue(100))
+      .addNumberOption(o => o.setName('legendary').setDescription('Legendary % (default 2)').setRequired(true).setMinValue(0).setMaxValue(100))
+      .addNumberOption(o => o.setName('fable').setDescription('Fable % (default 0.8)').setRequired(true).setMinValue(0).setMaxValue(100))
+      .addNumberOption(o => o.setName('hidden').setDescription('Hidden % (default 0.2)').setRequired(true).setMinValue(0).setMaxValue(100))
+    )
+    .addSubcommand(s => s
+      .setName('next-drop')
+      .setDescription('Check remaining time & exact scheduled timestamp of the next free drop (Staff+)')
+    )
+    .addSubcommand(s => s
+      .setName('spawn')
+      .setDescription('Spawn a free Dike Coin drop right now and reset the random timer (Staff+)')
+      .addStringOption(o => o.setName('rarity').setDescription('Optional rarity override (defaults to weighted random)').addChoices(...RARITY_CHOICES))
+    )
+    .addSubcommand(s => s
+      .setName('mail-user')
+      .setDescription('Send a readable Coin Mail gift to a user (Admin+ · great for testing on staff)')
+      .addUserOption(o => o.setName('user').setDescription('Recipient member').setRequired(true))
+      .addIntegerOption(o => o.setName('amount').setDescription('Dike Coins attached').setRequired(true).setMinValue(1))
+      .addStringOption(o => o.setName('message').setDescription('Readable message shown inside their Mailbox').setRequired(true))
+      .addStringOption(o => o.setName('title').setDescription('Mail headline (optional)'))
+    )
+    .addSubcommand(s => s
+      .setName('mail-role')
+      .setDescription('Send a readable Coin Mail gift to every member holding a role (Admin+)')
+      .addRoleOption(o => o.setName('role').setDescription('Target role').setRequired(true))
+      .addIntegerOption(o => o.setName('amount').setDescription('Dike Coins attached').setRequired(true).setMinValue(1))
+      .addStringOption(o => o.setName('message').setDescription('Readable message shown inside their Mailbox').setRequired(true))
+      .addStringOption(o => o.setName('title').setDescription('Mail headline (optional)'))
+    )
+    .addSubcommand(s => s
+      .setName('mail-daily50')
+      .setDescription('Send launch gratitude Coin Mail (default 5 coins) to yesterday\'s Daily 50 OwO earners (Admin+)')
+      .addIntegerOption(o => o.setName('amount').setDescription('Dike Coins attached (default 5)').setMinValue(1))
+      .addStringOption(o => o.setName('message').setDescription('Optional custom message (defaults to panel intro + gratitude)'))
+      .addStringOption(o => o.setName('title').setDescription('Mail headline (optional)'))
+    )
+    .addSubcommand(s => s
+      .setName('send-all')
+      .setDescription('Send Dike Coins to everyone in the server (Bot Owner only)')
+      .addIntegerOption(o => o.setName('amount').setDescription('Dike Coins per member').setRequired(true).setMinValue(1))
+      .addStringOption(o => o.setName('delivery').setDescription('Credit directly to wallets or deliver via Mailbox').addChoices(
+        { name: 'Direct to Wallets (instant)', value: 'direct' },
+        { name: 'Mailbox Claim (-mail)', value: 'mail' },
+      ))
+      .addStringOption(o => o.setName('message').setDescription('Message shown if delivered via Mailbox'))
+      .addStringOption(o => o.setName('title').setDescription('Mail headline if delivered via Mailbox'))
+    );
+
   return [
-    help, ahelp, mail, profileCmd, levelCmd, accessCmd, minigameCmd, spendingCmd, reactionRoleCmd, panelCmd, donatelb, earnings, earningsScan, messageScan, dailyCheck, weeklyCheck, boostCmd, serverStats, say, whois, bossLock, template, setup, ignore, roles, donate, prv, pcEvent, pcAdd, pcWipe,
+    help, ahelp, mail, walletCmd, earnCmd, giveCmd, economyCmd, profileCmd, levelCmd, accessCmd, minigameCmd, spendingCmd, reactionRoleCmd, panelCmd, donatelb, earnings, earningsScan, messageScan, dailyCheck, weeklyCheck, boostCmd, serverStats, say, whois, bossLock, template, setup, ignore, roles, donate, prv, pcEvent, pcAdd, pcWipe,
     vouchClear, weeklyPaid, announceTest, ghost, vc,
     ...buildModSlashCommands(),
   ].map(c => c.toJSON());
@@ -2166,8 +2284,14 @@ async function handleSlashInteraction(client, interaction) {
     if (interaction.customId.startsWith('donate_me:')) {
       return handleDonationMeInteraction(interaction);
     }
-    if (interaction.customId.startsWith('mail_pc:')) {
+    if (interaction.customId.startsWith('mail_pc:') || interaction.customId.startsWith('mail_econ:')) {
       return handleMailInteraction(interaction);
+    }
+    if (interaction.customId.startsWith('econ:')) {
+      return handleEconomyButtonInteraction(interaction);
+    }
+    if (interaction.customId.startsWith('econpanel:')) {
+      return handleEconPanelButton(interaction);
     }
     if (interaction.customId.startsWith('prv:')) {
       return handlePrivateInteraction(client, interaction);
@@ -2203,6 +2327,333 @@ async function handleSlashInteraction(client, interaction) {
 
   if (cmd === 'mail') {
     return sendMailBox(interaction, interaction.user.id);
+  }
+
+  if (cmd === 'wallet') {
+    return replyV2(interaction, buildWalletComponents(interaction.guild, interaction.user, cfg), {
+      allowedMentions: { parse: [] },
+      guildId: gid,
+    });
+  }
+
+  if (cmd === 'earn') {
+    return replyV2(interaction, buildEarnComponents(interaction.guild, interaction.member || interaction.user, cfg), {
+      allowedMentions: { parse: [] },
+      guildId: gid,
+    });
+  }
+
+  if (cmd === 'give') {
+    const targetUser = interaction.options.getUser('user', true);
+    const amount = interaction.options.getInteger('amount', true);
+    return handleGiveCoins(interaction, interaction.user, targetUser, amount);
+  }
+
+  if (cmd === 'economy') {
+    const sub = interaction.options.getSubcommand(true);
+
+    if (sub === 'next-drop') {
+      if (!isAuthorized(interaction.member, cfg)) {
+        return replyV2(interaction, v2Notice('❌ Only staff or admins can check the next free drop timer.'), { ephemeral: true });
+      }
+      const econCfg = getEconConfig(gid);
+      const dropState = DB.getEconDropState(gid);
+      const nextAt = dropState?.next_drop_at;
+      const msg = !econCfg.drop_enabled
+        ? '⏸️ Free drops are currently **disabled**.'
+        : !econCfg.drop_channel_id
+          ? '⚠️ No drop channel is configured yet (`/economy setup`).'
+          : !nextAt
+            ? '⚠️ No drop is scheduled yet (try toggling `/economy drop-config` or `/economy spawn`).'
+            : `⏱️ Next free drop in <#${econCfg.drop_channel_id}> is **<t:${Math.floor(nextAt / 1000)}:R>** at **<t:${Math.floor(nextAt / 1000)}:T>** *(range ${econCfg.min_interval_min}m–${econCfg.max_interval_min}m)*.`;
+      return replyV2(interaction, v2Notice(msg), { ephemeral: true, guildId: gid });
+    }
+
+    if (sub === 'spawn') {
+      if (!isAuthorized(interaction.member, cfg)) {
+        return replyV2(interaction, v2Notice('❌ Only staff or admins can spawn a free drop.'), { ephemeral: true });
+      }
+      await interaction.deferReply({ ephemeral: true });
+      const rarityOverride = interaction.options.getString('rarity') || null;
+      const res = await spawnFreeDrop(interaction.guild, {
+        forced: true,
+        rarityOverride,
+        byUserId: interaction.user.id,
+      });
+      if (!res.ok) {
+        return replyV2(interaction, v2Notice(`❌ ${res.error}`, COLOR_DANGER), { ephemeral: true, guildId: gid });
+      }
+      const meta = ECON_RARITY_META[res.rarity];
+      const nextStr = res.nextAt ? ` Next random drop: <t:${Math.floor(res.nextAt / 1000)}:R> (<t:${Math.floor(res.nextAt / 1000)}:T>).` : '';
+      return replyV2(
+        interaction,
+        v2Notice(`✅ Spawned a **${meta.label}** drop (**${fmt(res.reward)}** Dike Coins) in <#${res.channelId}>!${nextStr}`, COLOR_SUCCESS),
+        { ephemeral: true, guildId: gid }
+      );
+    }
+
+    if (sub === 'send-all') {
+      if (!isOwner(interaction.user.id)) {
+        return replyV2(interaction, v2Notice('❌ Only the Bot Owner can send Dike Coins to everyone.', COLOR_DANGER), { ephemeral: true });
+      }
+      await interaction.deferReply({ ephemeral: true });
+      const amount = interaction.options.getInteger('amount', true);
+      const delivery = interaction.options.getString('delivery') || 'direct';
+      const econCfg = getEconConfig(gid);
+      const title = interaction.options.getString('title') || 'Owner Economy Gift';
+      const customMsg = interaction.options.getString('message')
+        || `A server-wide gift from the Bot Owner! Check ${econCfg.panel_channel_id ? `<#${econCfg.panel_channel_id}>` : 'the Economy panel'} & \`/wallet\`.`;
+
+      await interaction.guild.members.fetch().catch(() => {});
+      const targets = [...interaction.guild.members.cache.values()].filter(m => !m.user?.bot);
+
+      if (delivery === 'mail') {
+        const created = DB.addEconMailsBatch(targets.map(m => ({
+          guildId: gid,
+          userId: m.id,
+          amount,
+          title,
+          message: customMsg,
+          panelChannelId: econCfg.panel_channel_id,
+          fromId: interaction.user.id,
+        })));
+        return replyV2(
+          interaction,
+          v2Notice(`✅ Sent **${fmt(amount)}** Dike Coin mail to **${fmt(created.length)}** members (claimable via \`-mail\` / \`/mail\`).`, COLOR_SUCCESS),
+          { ephemeral: true, guildId: gid }
+        );
+      }
+
+      for (const m of targets) {
+        creditCoins(gid, m.id, amount, {
+          sourceKey: 'owner_gift',
+          kind: 'owner_broadcast',
+          peerId: interaction.user.id,
+          note: title,
+          countLifetime: true,
+        });
+      }
+      return replyV2(
+        interaction,
+        v2Notice(`✅ Credited **+${fmt(amount)}** Dike Coins directly to **${fmt(targets.length)}** members' wallets!`, COLOR_SUCCESS),
+        { ephemeral: true, guildId: gid }
+      );
+    }
+
+    if (!isOwnerOrAdmin(interaction.member)) {
+      return replyV2(interaction, v2Notice('❌ Only admins or the server owner can manage the economy configuration & mails.'), { ephemeral: true });
+    }
+
+    if (sub === 'view') {
+      return replyV2(interaction, buildEconomyConfigView(interaction.guild, cfg), {
+        ephemeral: true, allowedMentions: { parse: [] }, guildId: gid,
+      });
+    }
+
+    if (sub === 'setup') {
+      const dropCh = interaction.options.getChannel('drop-channel');
+      const dropRole = interaction.options.getRole('drop-role');
+      const panelCh = interaction.options.getChannel('panel-channel');
+      const patch = {};
+      if (dropCh) patch.drop_channel_id = dropCh.id;
+      if (dropRole) patch.drop_role_id = dropRole.id;
+      if (panelCh) patch.panel_channel_id = panelCh.id;
+
+      if (!Object.keys(patch).length) {
+        return replyV2(interaction, buildEconomyConfigView(interaction.guild, cfg), {
+          ephemeral: true, allowedMentions: { parse: [] }, guildId: gid,
+        });
+      }
+
+      const updated = saveEconConfig(gid, patch);
+      if (dropCh && updated.drop_enabled) {
+        scheduleNextDrop(interaction.guild);
+      }
+      await postOrRefreshStaticPanel(interaction.guild, 'economy').catch(() => {});
+      return replyV2(interaction, buildEconomyConfigView(interaction.guild), {
+        ephemeral: true, allowedMentions: { parse: [] }, guildId: gid,
+      });
+    }
+
+    if (sub === 'drop-config') {
+      const enabled = interaction.options.getBoolean('enabled');
+      const minM = interaction.options.getInteger('min-minutes');
+      const maxM = interaction.options.getInteger('max-minutes');
+      const cur = getEconConfig(gid);
+
+      const nextMin = minM !== null ? minM : cur.min_interval_min;
+      const nextMax = maxM !== null ? maxM : cur.max_interval_min;
+      if (nextMax < nextMin) {
+        return replyV2(interaction, v2Notice(`❌ Maximum interval (**${nextMax}m**) cannot be less than minimum (**${nextMin}m**).`, COLOR_DANGER), {
+          ephemeral: true, guildId: gid,
+        });
+      }
+
+      const patch = { min_interval_min: nextMin, max_interval_min: nextMax };
+      if (enabled !== null) patch.drop_enabled = enabled;
+      const updated = saveEconConfig(gid, patch);
+      scheduleNextDrop(interaction.guild);
+      await postOrRefreshStaticPanel(interaction.guild, 'economy').catch(() => {});
+
+      return replyV2(
+        interaction,
+        v2Notice(`✅ Updated free drops: **${updated.drop_enabled ? 'Enabled' : 'Disabled'}** · Range **${updated.min_interval_min}m – ${updated.max_interval_min}m** (applied immediately).`, COLOR_SUCCESS),
+        { ephemeral: true, guildId: gid }
+      );
+    }
+
+    if (sub === 'source') {
+      const srcKey = interaction.options.getString('source', true);
+      const reward = interaction.options.getInteger('reward');
+      const enabled = interaction.options.getBoolean('enabled');
+      const cur = getEconConfig(gid);
+      const existing = cur.sources[srcKey];
+      if (!existing) {
+        return replyV2(interaction, v2Notice('❌ Unknown source.', COLOR_DANGER), { ephemeral: true });
+      }
+      const nextSrc = {
+        reward: reward !== null ? reward : existing.reward,
+        enabled: enabled !== null ? enabled : existing.enabled,
+      };
+      saveEconConfig(gid, { sources: { [srcKey]: nextSrc } });
+      await postOrRefreshStaticPanel(interaction.guild, 'economy').catch(() => {});
+
+      return replyV2(
+        interaction,
+        v2Notice(`✅ Updated **${existing.label}** (\`${srcKey}\`): **${fmt(nextSrc.reward)}** Dike Coins · **${nextSrc.enabled ? 'Enabled' : 'Disabled'}**.`, COLOR_SUCCESS),
+        { ephemeral: true, guildId: gid }
+      );
+    }
+
+    if (sub === 'rarities') {
+      const vals = {};
+      let sum = 0;
+      for (const rKey of ECON_RARITY_ORDER) {
+        const v = Number(interaction.options.getNumber(rKey, true));
+        vals[rKey] = v;
+        sum += v;
+      }
+      if (Math.abs(sum - 100) > 0.001) {
+        return replyV2(
+          interaction,
+          v2Notice(`❌ Rarity probabilities must add up to **100%** (current sum: **${Number(sum.toFixed(4))}%**). No changes were saved.`, COLOR_DANGER),
+          { ephemeral: true, guildId: gid }
+        );
+      }
+      saveEconConfig(gid, { rarities: vals });
+      await postOrRefreshStaticPanel(interaction.guild, 'economy').catch(() => {});
+      return replyV2(interaction, buildEconomyConfigView(interaction.guild), {
+        ephemeral: true, allowedMentions: { parse: [] }, guildId: gid,
+      });
+    }
+
+    if (sub === 'mail-user') {
+      const targetUser = interaction.options.getUser('user', true);
+      if (targetUser.bot) {
+        return replyV2(interaction, v2Notice('❌ Cannot send Coin Mail to a bot.', COLOR_DANGER), { ephemeral: true });
+      }
+      const amount = interaction.options.getInteger('amount', true);
+      const message = interaction.options.getString('message', true);
+      const title = interaction.options.getString('title') || 'Dike Economy Mail';
+      const econCfg = getEconConfig(gid);
+      DB.addEconMail({
+        guildId: gid,
+        userId: targetUser.id,
+        amount,
+        title,
+        message,
+        panelChannelId: econCfg.panel_channel_id,
+        fromId: interaction.user.id,
+      });
+      return replyV2(
+        interaction,
+        v2Notice(`✅ Sent readable **${fmt(amount)}** Dike Coin mail to <@${targetUser.id}>! They can view & claim it anytime with \`-mail\` or \`/mail\`.`, COLOR_SUCCESS),
+        { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid }
+      );
+    }
+
+    if (sub === 'mail-role') {
+      await interaction.deferReply({ ephemeral: true });
+      const role = interaction.options.getRole('role', true);
+      const amount = interaction.options.getInteger('amount', true);
+      const message = interaction.options.getString('message', true);
+      const title = interaction.options.getString('title') || `Mail for ${role.name}`;
+      const econCfg = getEconConfig(gid);
+
+      await interaction.guild.members.fetch().catch(() => {});
+      const targets = [...role.members.values()].filter(m => !m.user?.bot);
+      if (!targets.length) {
+        return replyV2(interaction, v2Notice(`⚠️ No human members currently hold <@&${role.id}>.`, COLOR_WARNING), {
+          ephemeral: true, allowedMentions: { parse: [] }, guildId: gid,
+        });
+      }
+      const created = DB.addEconMailsBatch(targets.map(m => ({
+        guildId: gid,
+        userId: m.id,
+        amount,
+        title,
+        message,
+        panelChannelId: econCfg.panel_channel_id,
+        fromId: interaction.user.id,
+      })));
+      return replyV2(
+        interaction,
+        v2Notice(`✅ Sent **${fmt(amount)}** Dike Coin mail to **${fmt(created.length)}** members holding <@&${role.id}> (claimable via \`-mail\` / \`/mail\`).`, COLOR_SUCCESS),
+        { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid }
+      );
+    }
+
+    if (sub === 'mail-daily50') {
+      await interaction.deferReply({ ephemeral: true });
+      const yKey = getYesterdayKeyPT();
+      const batchKey = `daily50_gratitude_${yKey}`;
+      if (DB.hasEconMailBatch(gid, batchKey)) {
+        return replyV2(
+          interaction,
+          v2Notice(`⚠️ Yesterday's (**${yKey}**) Daily 50 gratitude mail was already sent to prevent duplicates.`, COLOR_WARNING),
+          { ephemeral: true, guildId: gid }
+        );
+      }
+
+      const amount = interaction.options.getInteger('amount') ?? 5;
+      const title = interaction.options.getString('title') || 'Welcome to the Dike Coin Economy!';
+      const message = interaction.options.getString('message') || buildDefaultGratitudeMessage(gid);
+      const econCfg = getEconConfig(gid);
+
+      await interaction.guild.members.fetch().catch(() => {});
+      const yCounts = DB.getAllGuildOwoCountsForKeys(gid, [yKey]);
+      const targets = [];
+      for (const [uid, count] of yCounts.entries()) {
+        if (count < 50) continue;
+        const member = interaction.guild.members.cache.get(uid);
+        if (member && !member.user?.bot) targets.push(uid);
+      }
+
+      if (!targets.length) {
+        return replyV2(
+          interaction,
+          v2Notice(`⚠️ No members reached 50+ OwOs yesterday (**${yKey}**). You can test or send directly with \`/economy mail-user\` or \`/economy mail-role\`.`, COLOR_WARNING),
+          { ephemeral: true, guildId: gid }
+        );
+      }
+
+      const created = DB.addEconMailsBatch(targets.map(uid => ({
+        guildId: gid,
+        userId: uid,
+        amount,
+        title,
+        message,
+        panelChannelId: econCfg.panel_channel_id,
+        fromId: interaction.user.id,
+        batchKey,
+      })));
+
+      return replyV2(
+        interaction,
+        v2Notice(`✅ Sent **${fmt(amount)}** Dike Coin gratitude mail to **${fmt(created.length)}** members who reached Daily 50 OwO yesterday (**${yKey}**)! Claimable anytime in \`-mail\` / \`/mail\`.`, COLOR_SUCCESS),
+        { ephemeral: true, guildId: gid }
+      );
+    }
   }
 
   if (cmd === 'profile') {
@@ -2243,6 +2694,7 @@ async function handleSlashInteraction(client, interaction) {
       'monthly-event': { type: 'monthly', label: 'Monthly Special Event' },
       'bump-event': { type: 'bump', label: 'Bump Rewards' },
       'grinder-event': { type: 'grinder', label: 'OwO Grinders Event' },
+      economy: { type: 'economy', label: 'Dike Coin Economy' },
     };
 
     if (STATIC_PANEL_SUBS[sub]) {
@@ -2303,6 +2755,7 @@ async function handleSlashInteraction(client, interaction) {
         ['monthly-event', 'monthly', 'Monthly Event'],
         ['bump-event', 'bump', 'Bump Event'],
         ['grinder-event', 'grinder', 'Grinder Event'],
+        ['economy', 'economy', 'Economy'],
       ]) {
         if (target === 'all' || target === subKey) {
           const r = await postOrRefreshStaticPanel(interaction.guild, panelType);

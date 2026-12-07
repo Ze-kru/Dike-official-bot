@@ -76,6 +76,7 @@ async function refreshAllLiveBoards(client, guild) {
     ['monthly', 'Monthly Event'],
     ['bump', 'Bump Event'],
     ['grinder', 'Grinder Event'],
+    ['economy', 'Economy'],
   ]) {
     try {
       const res = await postOrRefreshStaticPanel(guild, panelType);

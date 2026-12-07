@@ -70,6 +70,7 @@ const EMOJIS = {
   // Lottery
   coin:       '<:dike_coin:1578147432318107849>',
   cowoncy:    '<:cowoncy:1578653665990811829>',
+  dikebill:   '<:dikebill:1579453079290650775>',
   lotto:      '<:dike_lotto:1578147494897123468>',
 
   // Whois & Utility Icons
@@ -251,7 +252,38 @@ const IGNORE_CATEGORIES = {
   lottery:     { label: 'Lottery Tracking',    description: 'Lottery cowoncy entry tracking' },
   sticky:      { label: 'Sticky Messages',     description: 'Automatic sticky message reposting' },
   leveling:    { label: 'Leveling',            description: 'Live message counting for member levels' },
+  economy:     { label: 'Dike Economy',        description: 'Cookie, clover, and Daily 500 Dike Coin rewards' },
 };
+
+const ECON_COWONCY_PER_COIN        = 5000;
+const ECON_CONVERSION_BLOCK        = 100;
+const ECON_DEFAULT_MIN_INTERVAL    = 30;  // minutes
+const ECON_DEFAULT_MAX_INTERVAL    = 300; // 5 hours
+
+const ECON_RARITY_ORDER = ['common', 'rare', 'epic', 'mythic', 'legendary', 'fable', 'hidden'];
+const ECON_RARITY_META = Object.freeze({
+  common:    { key: 'common',    label: 'Common',    emojiKey: 'tierCommon',    sourceKey: 'drop_common',    defaultChance: 55,  defaultReward: 1 },
+  rare:      { key: 'rare',      label: 'Rare',      emojiKey: 'tierRare',      sourceKey: 'drop_rare',      defaultChance: 25,  defaultReward: 2 },
+  epic:      { key: 'epic',      label: 'Epic',      emojiKey: 'tierEpic',      sourceKey: 'drop_epic',      defaultChance: 12,  defaultReward: 3 },
+  mythic:    { key: 'mythic',    label: 'Mythic',    emojiKey: 'tierMytic',     sourceKey: 'drop_mythic',    defaultChance: 5,   defaultReward: 4 },
+  legendary: { key: 'legendary', label: 'Legendary', emojiKey: 'tierLegend',    sourceKey: 'drop_legendary', defaultChance: 2,   defaultReward: 5 },
+  fable:     { key: 'fable',     label: 'Fable',     emojiKey: 'tierFabled',    sourceKey: 'drop_fable',     defaultChance: 0.8, defaultReward: 8 },
+  hidden:    { key: 'hidden',    label: 'Hidden',    emojiKey: 'tierHidden',    sourceKey: 'drop_hidden',    defaultChance: 0.2, defaultReward: 10 },
+});
+
+const ECON_ACTIVITY_ORDER = ['cookie', 'clover', 'daily500'];
+const ECON_DEFAULT_SOURCES = Object.freeze({
+  cookie:         { label: 'Send a Cookie',       reward: 5,  enabled: true, isDaily: true },
+  clover:         { label: 'Send a Clover',       reward: 2,  enabled: true, isDaily: true },
+  daily500:       { label: 'Claim Daily 500 OwO', reward: 5,  enabled: true, isDaily: true },
+  drop_common:    { label: 'Common Drop',         reward: 1,  enabled: true, isDaily: false },
+  drop_rare:      { label: 'Rare Drop',           reward: 2,  enabled: true, isDaily: false },
+  drop_epic:      { label: 'Epic Drop',           reward: 3,  enabled: true, isDaily: false },
+  drop_mythic:    { label: 'Mythic Drop',         reward: 4,  enabled: true, isDaily: false },
+  drop_legendary: { label: 'Legendary Drop',      reward: 5,  enabled: true, isDaily: false },
+  drop_fable:     { label: 'Fable Drop',          reward: 8,  enabled: true, isDaily: false },
+  drop_hidden:    { label: 'Hidden Drop',         reward: 10, enabled: true, isDaily: false },
+});
 
 module.exports = {
   BOT_NAME, PREFIX, OWNER_ID, OWO_BOT_ID,
@@ -263,4 +295,6 @@ module.exports = {
   HUNT_TIER_ANIMALS, HUNT_MYTIC_UNICODE, HUNT_TIER_ALIASES,
   HUNT_BOUNTY_PRIZE, HUNT_PING_ROLE_ID, HUNT_EVENT_TIERS, HUNT_ALIASES,
   DEFAULT_DIVIDERS, IGNORE_CATEGORIES,
+  ECON_COWONCY_PER_COIN, ECON_CONVERSION_BLOCK, ECON_DEFAULT_MIN_INTERVAL, ECON_DEFAULT_MAX_INTERVAL,
+  ECON_RARITY_ORDER, ECON_RARITY_META, ECON_ACTIVITY_ORDER, ECON_DEFAULT_SOURCES,
 };
