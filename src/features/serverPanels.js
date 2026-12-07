@@ -624,7 +624,7 @@ function buildEconomyPanelComponents(guild, cfg = null) {
     const src = econCfg.sources[key];
     if (!src.enabled) return `• **${src.label}** ⋮ *Currently paused*`;
     if (key === 'cookie') {
-      return `• **${src.label}** ⋮ **+${fmt(src.reward)}** ${bill} *(\`w rep ${targetOwnerId}\` or \`w cookie\`)*`;
+      return `• **${src.label}** ⋮ **+${fmt(src.reward)}** ${bill} *(\`w cookie ${targetOwnerId}\`)*`;
     }
     if (key === 'clover') {
       return `• **${src.label}** ⋮ **+${fmt(src.reward)}** ${bill} *(\`w clover ${targetOwnerId}\`)*`;

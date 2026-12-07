@@ -1153,7 +1153,8 @@ function buildSlashCommands() {
 
   const walletCmd = new SlashCommandBuilder()
     .setName('wallet')
-    .setDescription('View your Dike Coin balance, Cowoncy value, and convert coins');
+    .setDescription('View your Dike Coin balance, Cowoncy value, and convert coins')
+    .addUserOption(o => o.setName('user').setDescription('Member whose wallet to inspect (Staff+)'));
 
   const earnCmd = new SlashCommandBuilder()
     .setName('earn')
@@ -2330,10 +2331,15 @@ async function handleSlashInteraction(client, interaction) {
   }
 
   if (cmd === 'wallet') {
-    return replyV2(interaction, buildWalletComponents(interaction.guild, interaction.user, cfg), {
-      allowedMentions: { parse: [] },
-      guildId: gid,
-    });
+    const targetUser = interaction.options.getUser('user') || interaction.user;
+    if (targetUser.id !== interaction.user.id && !isAuthorized(interaction.member, cfg)) {
+      return replyV2(interaction, v2Notice('❌ Only staff or admins can inspect another member\'s wallet.'), { ephemeral: true });
+    }
+    return replyV2(
+      interaction,
+      buildWalletComponents(interaction.guild, targetUser, cfg, { readOnly: targetUser.id !== interaction.user.id }),
+      { allowedMentions: { parse: [] }, guildId: gid }
+    );
   }
 
   if (cmd === 'earn') {

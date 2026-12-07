@@ -499,53 +499,60 @@ function initEconomyScheduler(client) {
 }
 
 // ── Wallet, Conversion & /earn UI ───────────────────────────────
-function buildWalletComponents(guild, user, cfg = null) {
+function buildWalletComponents(guild, user, cfg = null, { readOnly = false } = {}) {
   cfg = cfg || DB.getConfig(guild.id);
   const wallet = getSyncedWallet(guild.id, user.id);
   const bill = getEmoji(cfg, 'dikebill');
   const cw = getEmoji(cfg, 'cowoncy');
   const sp = getStyleEmoji(cfg, 'sparkle', 'softFlare');
-  const st = getStyleEmoji(cfg, 'starOut', 'softStarGlow');
   const ownerInfinite = isOwner(user.id);
 
   const convertibleCoins = Math.floor(wallet.balance / ECON_CONVERSION_BLOCK) * ECON_CONVERSION_BLOCK;
   const remainingNeeded = Math.max(0, ECON_CONVERSION_BLOCK - wallet.balance);
 
   const balanceDisplay = ownerInfinite
-    ? `∞ *(Infinite Owner Wallet)*`
+    ? `∞`
     : `${bill} **${fmt(wallet.balance)}** Dike Coins`;
 
   const cowoncyEquivDisplay = ownerInfinite
     ? `∞`
     : `${cw} **${formatCowoncyValue(wallet.balance)}** Cowoncy`;
 
+  const statusLine = ownerInfinite
+    ? ''
+    : (convertibleCoins >= ECON_CONVERSION_BLOCK
+      ? `${sp}   **Ready to Convert** ⋮ **${fmt(convertibleCoins)}** ${bill} → **${formatCowoncyValue(convertibleCoins)}** ${cw}\n`
+      : `${sp}   **Coins Remaining** ⋮ **${fmt(remainingNeeded)}** Dike Coins needed\n`);
+
   const body =
     `### ${bill}   ·   ***Dike Wallet***\n\n` +
     `${sp}   **Dike Coins** ⋮ ${balanceDisplay}\n` +
     `${sp}   **Cowoncy Equivalent** ⋮ ${cowoncyEquivDisplay}\n` +
-    `${st}   **Conversion Rate** ⋮ **1** ${bill} = **5,000** ${cw} *(100 = 500,000)*\n` +
-    `${st}   **Conversion Requirement** ⋮ **100** Dike Coins\n` +
-    (ownerInfinite
-      ? `${st}   **Owner Privileges** ⋮ Unlimited gifting via \`/give\` & owner broadcasts\n\n`
-      : (convertibleCoins >= ECON_CONVERSION_BLOCK
-        ? `${st}   **Ready to Convert** ⋮ **${fmt(convertibleCoins)}** ${bill} → **${formatCowoncyValue(convertibleCoins)}** ${cw}\n\n`
-        : `${st}   **Coins Remaining** ⋮ **${fmt(remainingNeeded)}** Dike Coins needed\n\n`)) +
+    `${sp}   **Conversion Rate** ⋮ **1** ${bill} = **5,000** ${cw} *(100 = 500,000)*\n` +
+    `${sp}   **Conversion Requirement** ⋮ **100** Dike Coins\n` +
+    `${statusLine}\n` +
     `${loopDivider(cfg)}`;
 
-  const convertBtn = new ButtonBuilder()
-    .setCustomId(`econ:convert_prompt:${guild.id}:${user.id}`)
-    .setLabel(convertibleCoins >= ECON_CONVERSION_BLOCK ? `Convert ${fmt(convertibleCoins)} Coins` : 'Convert (Need 100)')
-    .setStyle(ButtonStyle.Success)
-    .setDisabled(ownerInfinite || convertibleCoins < ECON_CONVERSION_BLOCK);
-  const billObj = parseEmojiObject(bill);
-  if (billObj) convertBtn.setEmoji(billObj);
+  const innerRows = [];
+  if (!readOnly && !ownerInfinite) {
+    const convertBtn = new ButtonBuilder()
+      .setCustomId(`econ:convert_prompt:${guild.id}:${user.id}`)
+      .setLabel(convertibleCoins >= ECON_CONVERSION_BLOCK ? `Convert ${fmt(convertibleCoins)} Coins` : 'Convert (Need 100)')
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(convertibleCoins < ECON_CONVERSION_BLOCK);
+    const billObj = parseEmojiObject(bill);
+    if (billObj) convertBtn.setEmoji(billObj);
+    innerRows.push(new ActionRowBuilder().addComponents(convertBtn));
+  }
 
   return v2Panel({
     title: spacedTitle(cfg, `${user.username}'s Wallet`, 'dikebill'),
     subtitle: spacedSubtitle(cfg, 'Dike Coin Balance & OwO Cowoncy Conversion'),
     body,
-    innerRows: [new ActionRowBuilder().addComponents(convertBtn)],
-    footer: `Conversions process in 100-coin increments · Excess coins stay in your wallet`,
+    innerRows,
+    footer: readOnly
+      ? `Staff wallet inspection for ${user.username}`
+      : `Conversions process in 100-coin increments · Excess coins stay in your wallet`,
     accentColor: getEmbedColor(cfg),
   });
 }
@@ -742,7 +749,7 @@ function buildEarnComponents(guild, memberOrUser, cfg = null) {
     `${sp}   **Remaining daily rewards** ⋮ **${fmt(remainingToday)}** ${bill} Dike Coins\n` +
     `${sp}   **Free drops claimed today** ⋮ **${fmt(wallet.daily.drops_today)}**\n\n` +
     `### ${getEmoji(cfg, 'noted')}   ·   ***Quick Send Commands (No Ping Needed)***\n` +
-    `• **Cookie / Rep** ⋮ \`w rep ${ECON_TARGET_OWNER_ID}\`\n` +
+    `• **Cookie** ⋮ \`w cookie ${ECON_TARGET_OWNER_ID}\`\n` +
     `• **Clover** ⋮ \`w clover ${ECON_TARGET_OWNER_ID}\`\n\n` +
     `${loopDivider(cfg)}`;
 
@@ -762,7 +769,6 @@ function buildEconomySectionBody(guildId, userId, cfg = null) {
   const bill = getEmoji(cfg, 'dikebill');
   const cw = getEmoji(cfg, 'cowoncy');
   const sp = getStyleEmoji(cfg, 'sparkle', 'softFlare');
-  const st = getStyleEmoji(cfg, 'starOut', 'softStarGlow');
   const ownerInfinite = isOwner(userId);
 
   const dropLines = ECON_RARITY_ORDER.map(rKey => {
@@ -779,7 +785,7 @@ function buildEconomySectionBody(guildId, userId, cfg = null) {
     `${sp}   **Cowoncy Received** ⋮ ${cw} **${fmt(wallet.cowoncy_received)}**\n\n` +
     `### ${getEmoji(cfg, 'tierMytic')}   ·   ***Drop Collection (${fmt(wallet.drops_claimed)} Total)***\n` +
     `${dropLines}\n\n` +
-    `${st}   **Lifetime Earnings Value** ⋮ **${fmt(wallet.lifetime_earned)}** ${bill} = **${formatCowoncyValue(wallet.lifetime_earned)}** ${cw}`
+    `${sp}   **Lifetime Earnings Value** ⋮ **${fmt(wallet.lifetime_earned)}** ${bill} = **${formatCowoncyValue(wallet.lifetime_earned)}** ${cw}`
   );
 }
 

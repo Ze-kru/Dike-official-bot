@@ -88,10 +88,15 @@ async function handlePrefixCommand(client, message, cfg) {
   }
 
   if (command === 'wallet') {
-    return sendV2(message.channel, buildWalletComponents(message.guild, message.author, cfg), {
-      allowedMentions: { parse: [] },
-      guildId: gid,
-    });
+    const targetUser = message.mentions.users.first() || message.author;
+    if (targetUser.id !== message.author.id && !isAuthorized(message.member, cfg)) {
+      return sendV2(message.channel, v2Notice('❌ Only staff or admins can inspect another member\'s wallet.'));
+    }
+    return sendV2(
+      message.channel,
+      buildWalletComponents(message.guild, targetUser, cfg, { readOnly: targetUser.id !== message.author.id }),
+      { allowedMentions: { parse: [] }, guildId: gid }
+    );
   }
 
   if (command === 'earn') {
