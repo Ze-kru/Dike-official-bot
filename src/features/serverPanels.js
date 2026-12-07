@@ -532,7 +532,6 @@ function buildGrinderEventComponents(guild, cfg = null) {
   const plove    = getEmoji(cfg, 'plove');
   const wf       = getEmoji(cfg, 'whiteflame');
   const yey      = getEmoji(cfg, 'yey');
-  const noted    = getEmoji(cfg, 'noted');
   const scroll   = getEmoji(cfg, 'scroll');
   const crown    = getStyleEmoji(cfg, 'crown', 'softBunnyHeart');
 
@@ -545,12 +544,12 @@ function buildGrinderEventComponents(guild, cfg = null) {
     `• For any doubts or questions, refer to <#1521930164597035088>. Good luck and happy grinding!`;
 
   const dailySection = v2Section(
-    [`### ${plove}   ·   ***Daily Rewards***\n*Top 5 daily grinders earn cowoncy — click button for full info.*`],
+    [`### ${wf}   ·   ***Daily Rewards***\n*Top 5 daily grinders earn cowoncy — click button for full info.*`],
     makePanelButton({
       style: ButtonStyle.Secondary,
       label: 'Daily Rewards',
       customId: 'grinderpanel:daily',
-      emojiStr: noted,
+      emojiStr: crown,
     }).toJSON()
   );
 
