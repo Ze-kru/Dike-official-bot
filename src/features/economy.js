@@ -343,24 +343,30 @@ async function spawnFreeDrop(guild, { forced = false, rarityOverride = null, byU
     return { ok: false, error: `${meta.label} drop source is disabled.`, nextAt };
   }
 
-  const reward = Math.max(1, src?.reward || meta.defaultReward);
-  const dropId = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-  const bill = getEmoji(cfg, 'dikebill');
-  const tierEmoji = getEmoji(cfg, meta.emojiKey);
-  const pingFooter = econCfg.drop_role_id ? `\n||<@&${econCfg.drop_role_id}>||` : '';
+  const reward     = Math.max(1, src?.reward || meta.defaultReward);
+  const dropId     = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  const bill       = getEmoji(cfg, 'dikebill');
+  const tierEmoji  = getEmoji(cfg, meta.emojiKey);
+  const twinkle    = getEmoji(cfg, 'twinkle');
+  const kitty      = getEmoji(cfg, 'kittybow');
+  const flame      = getEmoji(cfg, 'whiteflame');
+  const flare      = getStyleEmoji(cfg, 'sparkle', 'softFlare');
+  const giveaway   = getEmoji(cfg, 'giveaway');
+  const pingFooter = econCfg.drop_role_id ? `\n\n||<@&${econCfg.drop_role_id}>||` : '';
 
   const content =
-    `${bill} **A Free ${tierEmoji} ${meta.label} Drop Appeared!**\n` +
-    `${tierEmoji} Tier: **${meta.label}**  ·  Reward: **${fmt(reward)}** ${bill}\n` +
-    `First member to tap **Claim Drop** below collects the coins!` +
+    `## ${twinkle}   A Free Dike Coin Drop Appeared!   ${kitty}\n\n` +
+    `${tierEmoji}   **Tier**  ⋮  *${meta.label}*\n` +
+    `${bill}   **Reward**  ⋮  **${fmt(reward)}** Dike Coins\n\n` +
+    `${flame}   *First member to tap **Claim Drop** below collects it!*   ${flare}` +
     pingFooter;
 
   const btn = new ButtonBuilder()
     .setCustomId(`econ:dropclaim:${dropId}`)
     .setLabel('Claim Drop')
     .setStyle(ButtonStyle.Success);
-  const billObj = parseEmojiObject(bill);
-  if (billObj) btn.setEmoji(billObj);
+  const giveawayObj = parseEmojiObject(giveaway);
+  if (giveawayObj) btn.setEmoji(giveawayObj);
 
   const sent = await ch.send({
     content,
@@ -451,9 +457,13 @@ async function handleDropClaimButton(interaction) {
       note: `${meta.label} Free Drop`,
     });
 
-    const bill = getEmoji(cfg, 'dikebill');
+    const bill      = getEmoji(cfg, 'dikebill');
     const tierEmoji = getEmoji(cfg, meta.emojiKey);
-    const check = getEmoji(cfg, 'checkBlk');
+    const vouched   = getEmoji(cfg, 'vouched');
+    const yey       = getEmoji(cfg, 'yey');
+    const plove     = getEmoji(cfg, 'plove');
+    const flame     = getEmoji(cfg, 'whiteflame');
+    const flare     = getStyleEmoji(cfg, 'sparkle', 'softFlare');
 
     const claimedBtn = new ButtonBuilder()
       .setCustomId(`econ:dropclaim:${dropId}`)
@@ -462,8 +472,11 @@ async function handleDropClaimButton(interaction) {
       .setDisabled(true);
 
     const updatedContent =
-      `${bill} **${tierEmoji} ${meta.label} Drop Claimed!**\n` +
-      `${check} Claimed by <@${userId}> for **+${fmt(reward)}** ${bill}`;
+      `## ${vouched}   ${meta.label} Drop Claimed!   ${yey}\n\n` +
+      `${plove}   **Winner**  ⋮  <@${userId}>\n` +
+      `${tierEmoji}   **Tier**  ⋮  *${meta.label}*\n` +
+      `${bill}   **Collected**  ⋮  **+${fmt(reward)}** Dike Coins\n\n` +
+      `${flame}   *Stay tuned for the next random drop!*   ${flare}`;
 
     await interaction.message.edit({
       content: updatedContent,
@@ -473,7 +486,10 @@ async function handleDropClaimButton(interaction) {
 
     return replyV2(
       interaction,
-      v2Notice(`${tierEmoji} Claimed **+${fmt(reward)}** ${bill} from the **${meta.label} Drop**! Balance: **${isOwner(userId) ? '∞' : fmt(wallet.balance)}** ${bill}`),
+      v2Notice(
+        `${vouched}   Claimed **+${fmt(reward)}** ${bill} from the ${tierEmoji} **${meta.label} Drop**!\n\n` +
+        `${flare}   **New Wallet Balance**  ⋮  **${isOwner(userId) ? '∞' : fmt(wallet.balance)}** Dike Coins`
+      ),
       { ephemeral: true, allowedMentions: { parse: [] }, guildId: guild.id }
     );
   } finally {
