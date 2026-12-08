@@ -71,6 +71,7 @@ async function refreshAllLiveBoards(client, guild) {
   for (const [panelType, label] of [
     ['roadmap', 'Roadmap'],
     ['roleinfo', 'Role Info'],
+    ['donationperks', 'Donation Perks'],
     ['rules', 'Rules'],
     ['hunt', 'Hunt Event'],
     ['monthly', 'Monthly Event'],

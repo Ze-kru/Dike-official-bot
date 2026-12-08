@@ -14,6 +14,9 @@ const { getDonationTiers } = require('./features/donations');
 const { formatPrivateDuration } = require('./features/privateRewards');
 const { getSelfRolesConfig } = require('./features/selfRoles');
 const {
+  STAFF_ACTION_ORDER, STAFF_ACTION_META, getSetupAdminRoleIds, getStaffModActions,
+} = require('./features/moderation');
+const {
   ActionRowBuilder, StringSelectMenuBuilder,
   v2Panel, v2Payload,
 } = require('./v2');
@@ -153,12 +156,16 @@ function buildConfigPage(guildId, tab = 'vouch_bump', disabled = false) {
       .map(k => `${k}: ${defaults[k] ? `${onIcon} On` : `${offIcon} Off`}`)
       .join(' · ');
     const immuneRoles = Array.isArray(cfg?.mod_immune_role_ids) ? cfg.mod_immune_role_ids : [];
+    const adminRoles = getSetupAdminRoleIds(cfg);
+    const staffActions = getStaffModActions(cfg);
+    const allowedStaffLabels = STAFF_ACTION_ORDER.filter(k => staffActions[k]).map(k => STAFF_ACTION_META[k].label);
     const logIgnoredRoles = Array.isArray(cfg?.logs_ignored_role_ids) ? cfg.logs_ignored_role_ids : [];
     const logIgnoredUsers = Array.isArray(cfg?.logs_ignored_user_ids) ? cfg.logs_ignored_user_ids : [];
 
     body =
-      `${sp}   **Mod Role** ⋮ ${roleLabel(cfg?.mod_role_id)}\n` +
-      `${sp}   **Mod Admin Role** ⋮ ${roleLabel(cfg?.mod_admin_role_id)}\n` +
+      `${sp}   **Staff / Mod Role** ⋮ ${roleLabel(cfg?.mod_role_id)}\n` +
+      `${sp}   **Dike Admin Roles (${adminRoles.length})** ⋮ ${adminRoles.length ? adminRoles.map(id => `<@&${id}>`).join(' ') : ''}\n` +
+      `${sp}   **Staff Allowed Actions** ⋮ ${allowedStaffLabels.length ? allowedStaffLabels.join(' · ') : '*None*'}\n` +
       `${sp}   **Immune Roles (${immuneRoles.length})** ⋮ ${immuneRoles.length ? immuneRoles.map(id => `<@&${id}>`).join(' ') : ''}\n` +
       `${sp}   **Mute Role** ⋮ ${roleLabel(cfg?.mod_mute_role_id)}\n` +
       `${sp}   **Appeal Channel** ⋮ ${chLabel(cfg?.mod_appeal_channel_id)}\n` +
@@ -211,6 +218,7 @@ function buildConfigPage(guildId, tab = 'vouch_bump', disabled = false) {
       `${st}   **Reaction Role Messages** ⋮ \`${rrCount}\`\n` +
       `${st}   **Roadmap Panel** ⋮ ${chLabel(cfg?.panel_roadmap_channel_id)}\n` +
       `${st}   **Role Info Panel** ⋮ ${chLabel(cfg?.panel_roleinfo_channel_id)}\n` +
+      `${st}   **Donation Perks Panel** ⋮ ${chLabel(cfg?.panel_donationperks_channel_id)}\n` +
       `${st}   **Rules Panel** ⋮ ${chLabel(cfg?.panel_rules_channel_id)}\n` +
       `${st}   **Hunt Event Panel** ⋮ ${chLabel(cfg?.panel_hunt_channel_id)}\n` +
       `${st}   **Monthly Event Panel** ⋮ ${chLabel(cfg?.panel_monthly_channel_id)}\n` +

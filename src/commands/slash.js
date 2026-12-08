@@ -56,7 +56,7 @@ const {
   sendPrivateMeCard, sendPrivateEditPrompt, handlePrivateInteraction,
 } = require('../features/privateRewards');
 const {
-  handleModAppealInteraction, replyNoModPerms,
+  isModAdmin, handleStaffActionToggleButton, handleModAppealInteraction, replyNoModPerms,
 } = require('../features/moderation');
 const {
   attachModAndLogSetupGroups, handleSetupModAndLogsSlash, buildModSlashCommands, handleModSlash,
@@ -1106,6 +1106,11 @@ function buildSlashCommands() {
       .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
     )
     .addSubcommand(s => s
+      .setName('donation-perks')
+      .setDescription('Post the Cowoncy Donation Roles & Perks panel in a channel')
+      .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
+    )
+    .addSubcommand(s => s
       .setName('rules')
       .setDescription('Post the redesigned Server Rules panel in a channel')
       .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
@@ -1157,6 +1162,7 @@ function buildSlashCommands() {
         { name: 'All Posted Panels', value: 'all' },
         { name: 'Roadmap', value: 'roadmap' },
         { name: 'Role Info', value: 'role-info' },
+        { name: 'Donation Perks', value: 'donation-perks' },
         { name: 'Rules', value: 'rules' },
         { name: 'Hunt Event', value: 'hunt-event' },
         { name: 'Monthly Event', value: 'monthly-event' },
@@ -1355,11 +1361,18 @@ async function handleSetupSlash(interaction) {
     return sendConfigView(interaction, interaction.user.id, gid, section);
   }
 
+  if (!group && sub === 'action') {
+    if (!isModAdmin(interaction.member, cfg)) {
+      return replyV2(interaction, v2Notice('❌ Only Dike Admins, Administrators, or the bot owner can configure Staff moderation actions.'), { ephemeral: true });
+    }
+    return handleSetupModAndLogsSlash(interaction, group, sub);
+  }
+
   if (!isOwnerOrAdmin(interaction.member)) {
     return replyV2(interaction, v2Notice('❌ Only admins or the bot owner can change setup.'), { ephemeral: true });
   }
 
-  if (group === 'mod' || group === 'logs') {
+  if (group === 'mod' || group === 'logs' || group === 'admin') {
     return handleSetupModAndLogsSlash(interaction, group, sub);
   }
 
@@ -2336,6 +2349,9 @@ async function handleSlashInteraction(client, interaction) {
   }
 
   if (interaction.isButton()) {
+    if (interaction.customId.startsWith('modact:toggle:')) {
+      return handleStaffActionToggleButton(interaction);
+    }
     if (interaction.customId === 'p_364463715065532423') {
       return handleWelcomeQuickPingButton(interaction);
     }
@@ -2758,6 +2774,7 @@ async function handleSlashInteraction(client, interaction) {
     const STATIC_PANEL_SUBS = {
       roadmap: { type: 'roadmap', label: 'OwO Town Roadmap' },
       'role-info': { type: 'roleinfo', label: 'Server Roles Info' },
+      'donation-perks': { type: 'donationperks', label: 'Donation Perks' },
       rules: { type: 'rules', label: 'Server Rules' },
       'hunt-event': { type: 'hunt', label: 'Weekly Hunt Event' },
       'monthly-event': { type: 'monthly', label: 'Monthly Special Event' },
@@ -2819,6 +2836,7 @@ async function handleSlashInteraction(client, interaction) {
       for (const [subKey, panelType, label] of [
         ['roadmap', 'roadmap', 'Roadmap'],
         ['role-info', 'roleinfo', 'Role Info'],
+        ['donation-perks', 'donationperks', 'Donation Perks'],
         ['rules', 'rules', 'Rules'],
         ['hunt-event', 'hunt', 'Hunt Event'],
         ['monthly-event', 'monthly', 'Monthly Event'],

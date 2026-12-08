@@ -24,6 +24,7 @@ function makePanelButton({ style, label, customId = null, url = null, emojiStr =
 }
 const { getSelfRolesConfig } = require('./selfRoles');
 const { getEconConfig, saveEconConfig } = require('./economy');
+const { getDonationRecipientId } = require('./donations');
 
 const DONOR_INFO_TIERS = [
   { roleId: '1523985179272548433', emojiKey: 'tierCommon',    amount: '100K' },
@@ -128,6 +129,52 @@ function buildRoleInfoComponents(guild, cfg = null) {
     subtitle: spacedSubtitle(cfg, `${guild.name} • Roles, Perks & Progression`),
     sections: [modSection, earnSection, donorSection],
     footer: `Check your roles & progress anytime with /profile (-p), /level (-lvl), or -donate me`,
+    accentColor: typeof cfg?.embed_color === 'number' ? cfg.embed_color : COLOR_WEEKLY,
+  });
+}
+
+function buildDonationPerksComponents(guild, cfg = null) {
+  cfg = cfg || DB.getConfig(guild.id);
+  const coin  = getEmoji(cfg, 'cowoncy');
+  const noted = getEmoji(cfg, 'noted');
+  const gift  = getEmoji(cfg, 'gift');
+  const warn  = getEmoji(cfg, 'modWarn');
+  const sp    = getStyleEmoji(cfg, 'sparkle', 'softFlare');
+  const sr    = getSelfRolesConfig(guild.id);
+  const selfRolesCh = sr?.channelId ? `<#${sr.channelId}>` : '<#1518993593925107712>';
+  const donateCh    = cfg?.donation_channel_id ? `<#${cfg.donation_channel_id}>` : '<#1522486472287060059>';
+  const recipientId = getDonationRecipientId(guild, cfg) || '749652933959876718';
+
+  const perksList = [
+    { amount: '100K',  tier: 'tierCommon',    roleId: '1523985179272548433', perk: 'Name on donator table and server nickname permission' },
+    { amount: '250K',  tier: 'tierUncommon',  roleId: '1523985188638425158', perk: `Option to choose gradient colour roles from ${selfRolesCh} *(or \`/profile\`)*` },
+    { amount: '500K',  tier: 'tierRare',      roleId: '1523985189670490132', perk: 'Send GIFs in chat' },
+    { amount: '1M',    tier: 'tierMytic',     roleId: '1523985916950089738', perk: 'Send images in chat & permission to use external emojis/stickers' },
+    { amount: '2.5M',  tier: 'tierLegend',    roleId: '1523986048537989240', perk: '+21 days Private Channel & Custom Role along with 3 extra entries in giveaways' },
+    { amount: '5M',    tier: 'tierGem',       roleId: '1523986049481703494', perk: '+1 month Private Channel & Custom Role along with 5 extra entries in giveaways' },
+    { amount: '10M',   tier: 'tierFabled',    roleId: '1523987614213079091', perk: '+2 months Private Channel & Custom Role' },
+    { amount: '15M',   tier: 'tierBot',       roleId: '1562040494299684954', perk: '+3 months Private Channel & Custom Role + 2 Emoji/Sticker Slots' },
+    { amount: '30M',   tier: 'tierHidden',    roleId: '1541000927253631087', perk: '+6 months Private Channel & Custom Role + 3 Emoji/Sticker Slots' },
+    { amount: '50M',   tier: 'tierDistorted', roleId: '1541001000712806471', perk: 'Permanent Private Channel & Custom Role + 5 Emoji/Sticker Slots' },
+  ];
+
+  const tiersSection = perksList.map(p =>
+    `**${p.amount}** ${coin}  ⋮  ${getEmoji(cfg, p.tier)} <@&${p.roleId}>\n> *${p.perk}*`
+  ).join('\n');
+
+  const notesSection =
+    `### ${noted}   ·   ***Notes & Rules***\n\n` +
+    `${sp}   **Stacking Perks** ⋮ Each role includes **all previous perks**!\n` +
+    `${gift}   **Bonus Perk** ⋮ After <@&1523986048537989240>, every **300K** ${coin} donated grants **+3 weeks** of Personal Channel & Custom Role.\n` +
+    `${warn}   **Warning** ⋮ Minimum donation is **100K**. No refund once donated. Upon rejoining the server, all roles and perks will be removed and won't be refunded.\n\n` +
+    `${coin}   **Where to Donate** ⋮ Donations must be sent **only** to <@${recipientId}> in ${donateCh}.\n\n` +
+    `${loopDivider(cfg)}`;
+
+  return v2Panel({
+    title: spacedTitle(cfg, 'Donation Roles & Perks', 'plove'),
+    subtitle: spacedSubtitle(cfg, `${guild.name} • Cowoncy Donator Tiers & Timed Perks`),
+    sections: [tiersSection, notesSection],
+    footer: `Check your donation stats & timed perks with -donate me, -donatelb, or /private me`,
     accentColor: typeof cfg?.embed_color === 'number' ? cfg.embed_color : COLOR_WEEKLY,
   });
 }
@@ -742,6 +789,11 @@ const STATIC_PANELS = {
     msgField: 'panel_roleinfo_message_id',
     build: buildRoleInfoComponents,
   },
+  donationperks: {
+    chField: 'panel_donationperks_channel_id',
+    msgField: 'panel_donationperks_message_id',
+    build: buildDonationPerksComponents,
+  },
   rules: {
     chField: 'panel_rules_channel_id',
     msgField: 'panel_rules_message_id',
@@ -810,6 +862,7 @@ async function postOrRefreshStaticPanel(guild, type, targetChannel = null) {
 module.exports = {
   buildRoadmapComponents,
   buildRoleInfoComponents,
+  buildDonationPerksComponents,
   buildRulesComponents,
   buildHuntEventPanelComponents,
   buildMonthlyEventComponents,

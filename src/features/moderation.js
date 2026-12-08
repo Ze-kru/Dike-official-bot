@@ -10,17 +10,30 @@ const {
   COLOR_SUCCESS, COLOR_WARNING, COLOR_DANGER, COLOR_INFO, PREFIX,
 } = require('../constants');
 const {
-  parseDuration, fmtDuration, getEmoji, isOwner, isOwnerOrAdmin, isAuthorized,
+  parseDuration, fmtDuration, getEmoji, getStyleEmoji, getEmbedColor, parseEmojiObject,
+  spacedTitle, spacedSubtitle, loopDivider, isOwner, isOwnerOrAdmin,
 } = require('../utils');
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle,
-  v2ModPanel, v2Notice, v2Payload, replyV2, sendV2,
+  v2Container, v2Text, v2Separator, v2Section, v2ModPanel, v2Notice, v2Payload, replyV2, sendV2,
 } = require('../v2');
 const {
   markModHandled, logActionCase, editActionLogCase,
 } = require('./logging');
 
 const MAX_TIMEOUT_MS = 28 * 24 * 60 * 60 * 1000;
+const STAFF_ACTION_ORDER = ['mute', 'warn', 'cases', 'kick', 'ban', 'channel', 'purge', 'nick', 'appeals'];
+const STAFF_ACTION_META = Object.freeze({
+  mute:    { key: 'mute',    label: 'Mute & Unmute',          desc: '/mute, /unmute, -mute, -timeout',              defaultAllowed: true,  emojiKey: 'modMute' },
+  warn:    { key: 'warn',    label: 'Warn & Warnings',        desc: '/warn, /warnings, /delwarn, /clearwarns',      defaultAllowed: true,  emojiKey: 'modWarn' },
+  cases:   { key: 'cases',   label: 'Modlogs, Case & Reason', desc: '/modlogs, /case, /reason',                     defaultAllowed: true,  emojiKey: 'modInfo' },
+  kick:    { key: 'kick',    label: 'Kick Members',           desc: '/kick, -kick',                                 defaultAllowed: false, emojiKey: 'modKick' },
+  ban:     { key: 'ban',     label: 'Ban, Softban & Unban',   desc: '/ban, /softban, /unban',                       defaultAllowed: false, emojiKey: 'modBanRed' },
+  channel: { key: 'channel', label: 'Lock, Hide & Slowmode',  desc: '/lock, /unlock, /hide, /unhide, /slowmode',    defaultAllowed: false, emojiKey: 'modLock' },
+  purge:   { key: 'purge',   label: 'Purge Messages',         desc: '/purge, -purge',                               defaultAllowed: false, emojiKey: 'modDelete' },
+  nick:    { key: 'nick',    label: 'Manage Nicknames',       desc: '/nick, -nick',                                 defaultAllowed: false, emojiKey: 'roles' },
+  appeals: { key: 'appeals', label: 'Review Appeals',         desc: '/appeal toggle/accept/deny & appeal buttons',  defaultAllowed: false, emojiKey: 'modMail' },
+});
 const BAN_DELETE_CHOICES = [
   { name: "Don't delete messages", value: 0 },
   { name: '1 minute', value: 60 },
@@ -37,13 +50,116 @@ const BAN_DELETE_CHOICES = [
 
 let modSweeperTimer = null;
 
-function isModAuthorized(member, cfg, requiredPerm = null) {
+function getSetupAdminRoleIds(cfg) {
+  const ids = new Set();
+  if (cfg?.mod_admin_role_id) ids.add(cfg.mod_admin_role_id);
+  if (Array.isArray(cfg?.setup_admin_role_ids)) {
+    for (const id of cfg.setup_admin_role_ids) {
+      if (id) ids.add(id);
+    }
+  }
+  return [...ids];
+}
+
+function isModAdmin(member, cfg) {
   if (!member) return false;
   if (isOwner(member.id) || isOwnerOrAdmin(member)) return true;
-  if (cfg?.mod_admin_role_id && member.roles?.cache?.has(cfg.mod_admin_role_id)) return true;
-  if (cfg?.mod_role_id) return member.roles?.cache?.has(cfg.mod_role_id);
+  const adminRoleIds = getSetupAdminRoleIds(cfg);
+  return adminRoleIds.some(rid => member.roles?.cache?.has(rid));
+}
+
+function getStaffModActions(cfg) {
+  const raw = cfg?.mod_staff_actions || {};
+  const out = {};
+  for (const key of STAFF_ACTION_ORDER) {
+    out[key] = typeof raw[key] === 'boolean' ? raw[key] : STAFF_ACTION_META[key].defaultAllowed;
+  }
+  return out;
+}
+
+function isStaffMember(member, cfg) {
+  if (!member) return false;
+  return Boolean(
+    (cfg?.mod_role_id && member.roles?.cache?.has(cfg.mod_role_id))
+    || (cfg?.staff_role_id && member.roles?.cache?.has(cfg.staff_role_id))
+  );
+}
+
+function isModAuthorized(member, cfg, requiredPerm = null, actionKey = null) {
+  if (!member) return false;
+  if (isModAdmin(member, cfg)) return true;
+  if (isStaffMember(member, cfg)) {
+    if (!actionKey) return true;
+    return Boolean(getStaffModActions(cfg)[actionKey]);
+  }
   if (requiredPerm && member.permissions?.has(requiredPerm)) return true;
-  return isAuthorized(member, cfg);
+  return false;
+}
+
+function buildStaffActionsPanel(guild, cfg = null) {
+  cfg = cfg || DB.getConfig(guild.id);
+  const actions = getStaffModActions(cfg);
+  const sp = getStyleEmoji(cfg, 'sparkle', 'softFlare');
+  const adminRoles = getSetupAdminRoleIds(cfg);
+
+  const inner = [
+    v2Text(
+      `## ${spacedTitle(cfg, 'Staff Action Permissions', 'modHammer')}\n` +
+      `> ${spacedSubtitle(cfg, 'Toggle which moderation actions Staffs can use')}`
+    ),
+    v2Separator(true, 1),
+  ];
+
+  for (const key of STAFF_ACTION_ORDER) {
+    const meta = STAFF_ACTION_META[key];
+    const allowed = Boolean(actions[key]);
+    const icon = getEmoji(cfg, meta.emojiKey);
+    const line = `${icon}   **${meta.label}**\n-# ${meta.desc}`;
+
+    const btn = new ButtonBuilder()
+      .setCustomId(`modact:toggle:${guild.id}:${key}`)
+      .setLabel(allowed ? 'On' : 'Off')
+      .setStyle(allowed ? ButtonStyle.Success : ButtonStyle.Secondary);
+    const emojiObj = parseEmojiObject(icon);
+    if (emojiObj) {
+      try { btn.setEmoji(emojiObj); } catch (_) {}
+    }
+    inner.push(v2Section([line], btn.toJSON()));
+  }
+
+  const adminText = adminRoles.length ? adminRoles.map(id => `<@&${id}>`).join(' ') : '*Discord Administrators only*';
+  inner.push(
+    v2Separator(true, 1),
+    v2Text(
+      `${sp}   **Dike Admins (full actions + can edit Staff actions)** ⋮ ${adminText}\n` +
+      `${loopDivider(cfg)}\n` +
+      `-# Staff roles (${cfg?.mod_role_id ? `<@&${cfg.mod_role_id}>` : cfg?.staff_role_id ? `<@&${cfg.staff_role_id}>` : 'not set'}) obey these toggles immediately`
+    )
+  );
+
+  return [v2Container(inner, getEmbedColor(cfg))];
+}
+
+async function handleStaffActionToggleButton(interaction) {
+  if (!interaction.isButton() || !interaction.customId?.startsWith('modact:toggle:')) return false;
+  const [, , guildId, actionKey] = interaction.customId.split(':');
+  if (!interaction.guild || interaction.guild.id !== guildId || !STAFF_ACTION_META[actionKey]) return true;
+
+  const cfg = DB.getConfig(guildId);
+  if (!isModAdmin(interaction.member, cfg)) {
+    await replyV2(interaction, v2Notice('❌ Only Dike Admins or the Server Owner can edit staff moderation actions.', COLOR_DANGER), { ephemeral: true });
+    return true;
+  }
+
+  const cur = getStaffModActions(cfg);
+  const nextMap = { ...cur, [actionKey]: !cur[actionKey] };
+  DB.setConfigField(guildId, 'mod_staff_actions', nextMap);
+
+  await interaction.update(v2Payload(buildStaffActionsPanel(interaction.guild), {
+    allowedMentions: { parse: [] },
+    guildId,
+  })).catch(() => {});
+  return true;
 }
 
 function noModPermsPayload(cfg, ephemeral = true) {
@@ -749,7 +865,7 @@ async function handleModAppealInteraction(client, interaction) {
 
   if (interaction.isButton() && (action === 'approve' || action === 'deny')) {
     const member = await guild.members.fetch(interaction.user.id).catch(() => null);
-    if (!isModAuthorized(member, cfg)) {
+    if (!isModAuthorized(member, cfg, P.BanMembers, 'appeals')) {
       return replyNoModPerms(interaction, cfg);
     }
     const appealId = Number(idStr);
@@ -773,7 +889,7 @@ async function handleModAppealInteraction(client, interaction) {
 
   if (interaction.isModalSubmit() && action === 'deny_submit') {
     const member = await guild.members.fetch(interaction.user.id).catch(() => null);
-    if (!isModAuthorized(member, cfg)) return replyNoModPerms(interaction, cfg);
+    if (!isModAuthorized(member, cfg, P.BanMembers, 'appeals')) return replyNoModPerms(interaction, cfg);
     const appealId = Number(idStr);
     const note = interaction.fields.fields.has('note') ? interaction.fields.getTextInputValue('note').trim() : null;
     await interaction.deferReply({ ephemeral: true });
@@ -925,7 +1041,17 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
     unlock: P.ManageChannels, hide: P.ManageChannels, unhide: P.ManageChannels,
     slowmode: P.ManageChannels, purge: P.ManageMessages, nick: P.ManageNicknames,
   };
-  if (!isModAuthorized(message.member, cfg, permMap[command] || P.ModerateMembers)) {
+  const actionKeyMap = {
+    ban: 'ban', unban: 'ban', softban: 'ban',
+    kick: 'kick',
+    mute: 'mute', timeout: 'mute', unmute: 'mute',
+    warn: 'warn', warnings: 'warn', delwarn: 'warn', clearwarns: 'warn',
+    modlogs: 'cases', case: 'cases', reason: 'cases',
+    lock: 'channel', unlock: 'channel', hide: 'channel', unhide: 'channel', slowmode: 'channel',
+    purge: 'purge',
+    nick: 'nick',
+  };
+  if (!isModAuthorized(message.member, cfg, permMap[command] || P.ModerateMembers, actionKeyMap[command])) {
     await replyNoModPerms(message, cfg);
     return true;
   }
@@ -1249,7 +1375,14 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
 module.exports = {
   BAN_DELETE_CHOICES,
   MOD_PREFIX_COMMANDS,
+  STAFF_ACTION_ORDER,
+  STAFF_ACTION_META,
+  getSetupAdminRoleIds,
+  isModAdmin,
+  getStaffModActions,
   isModAuthorized,
+  buildStaffActionsPanel,
+  handleStaffActionToggleButton,
   isTargetImmune,
   replyNoModPerms,
   replyImmuneBlocked,

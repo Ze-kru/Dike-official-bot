@@ -9,7 +9,9 @@ const { parseDuration, getEmoji, isOwnerOrAdmin } = require('../utils');
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, v2ModPanel, v2Notice, replyV2 } = require('../v2');
 const { sendConfigView } = require('../configView');
 const {
-  BAN_DELETE_CHOICES, isModAuthorized, isTargetImmune, replyNoModPerms, replyImmuneBlocked, resolveProofUrl, checkHierarchy,
+  BAN_DELETE_CHOICES, STAFF_ACTION_ORDER, STAFF_ACTION_META,
+  getSetupAdminRoleIds, isModAdmin, getStaffModActions, buildStaffActionsPanel,
+  isModAuthorized, isTargetImmune, replyNoModPerms, replyImmuneBlocked, resolveProofUrl, checkHierarchy,
   executeBan, executeUnban, executeKick, executeMute, executeUnmute, executeWarn,
   executeChannelLock, executeChannelVisibility, saveHideMessages, cleanupHideMessages,
   executePurge, resolveAppealDecision, sendPunishmentDm, sendModLogsCard,
@@ -128,12 +130,113 @@ function attachModAndLogSetupGroups(setupBuilder) {
         ))
         .addUserOption(o => o.setName('user').setDescription('Target user'))
       )
+    )
+    .addSubcommand(s => s
+      .setName('action')
+      .setDescription('Configure which moderation actions Staffs can use (interactive panel if omitted)')
+      .addStringOption(o => o
+        .setName('action')
+        .setDescription('Staff moderation action to toggle or set')
+        .addChoices(...STAFF_ACTION_ORDER.map(k => ({ name: STAFF_ACTION_META[k].label, value: k })))
+      )
+      .addBooleanOption(o => o
+        .setName('allowed')
+        .setDescription('Allow or block this action for Staffs')
+      )
+    )
+    .addSubcommandGroup(g => g
+      .setName('admin')
+      .setDescription('Manage Dike Admin roles (full moderation + /setup action access)')
+      .addSubcommand(s => s
+        .setName('add')
+        .setDescription('Add a Dike Admin role')
+        .addRoleOption(o => o.setName('role').setDescription('Role to grant Dike Admin access').setRequired(true))
+      )
+      .addSubcommand(s => s
+        .setName('remove')
+        .setDescription('Remove a Dike Admin role')
+        .addRoleOption(o => o.setName('role').setDescription('Role to remove from Dike Admins').setRequired(true))
+      )
+      .addSubcommand(s => s
+        .setName('list')
+        .setDescription('List all configured Dike Admin roles')
+      )
+      .addSubcommand(s => s
+        .setName('clear')
+        .setDescription('Clear all configured Dike Admin roles')
+      )
     );
 }
 
 async function handleSetupModAndLogsSlash(interaction, group, sub) {
   const gid = interaction.guild.id;
   const cfg = DB.getConfig(gid);
+
+  if (!group && sub === 'action') {
+    if (!isModAdmin(interaction.member, cfg)) {
+      return replyV2(interaction, v2Notice('❌ Only Dike Admins, Administrators, or the Owner can configure Staff moderation actions.'), { ephemeral: true });
+    }
+    const actionKey = interaction.options.getString('action');
+    const allowed = interaction.options.getBoolean('allowed');
+    if (!actionKey) {
+      if (allowed !== null) {
+        return replyV2(interaction, v2Notice('❌ Pick an `action` when specifying `allowed`, or omit both options to open the interactive panel.'), { ephemeral: true });
+      }
+      return replyV2(interaction, buildStaffActionsPanel(interaction.guild, cfg), {
+        ephemeral: true,
+        allowedMentions: { parse: [] },
+      });
+    }
+    const meta = STAFF_ACTION_META[actionKey];
+    if (!meta) {
+      return replyV2(interaction, v2Notice('❌ Unknown moderation action.'), { ephemeral: true });
+    }
+    const current = getStaffModActions(cfg);
+    const nextVal = allowed !== null ? allowed : !current[actionKey];
+    DB.setConfigField(gid, 'mod_staff_actions', { ...current, [actionKey]: nextVal });
+    return replyV2(interaction, buildStaffActionsPanel(interaction.guild), {
+      ephemeral: true,
+      allowedMentions: { parse: [] },
+    });
+  }
+
+  if (group === 'admin') {
+    if (!isOwnerOrAdmin(interaction.member)) {
+      return replyV2(interaction, v2Notice('❌ Only the bot owner, server owner, or Discord Administrators can manage Dike Admin roles.'), { ephemeral: true });
+    }
+    const current = getSetupAdminRoleIds(cfg);
+    if (sub === 'list') {
+      return replyV2(interaction, v2Notice(
+        current.length
+          ? `🛡️ **Dike Admin Roles (${current.length}):** ${current.map(id => `<@&${id}>`).join(' ')}\n-# Full moderation access + \`/setup action\` permission`
+          : '🛡️ No custom Dike Admin roles configured (Discord Administrators & owners still have full access).'
+      ), { ephemeral: true, allowedMentions: { parse: [] } });
+    }
+    if (sub === 'clear') {
+      DB.setConfigField(gid, 'setup_admin_role_ids', []);
+      if (cfg?.mod_admin_role_id) DB.setConfigField(gid, 'mod_admin_role_id', undefined);
+      return replyV2(interaction, v2Notice('✅ Cleared all configured Dike Admin roles.'));
+    }
+    const role = interaction.options.getRole('role', true);
+    if (sub === 'remove') {
+      if (!current.includes(role.id)) {
+        return replyV2(interaction, v2Notice(`⚠️ <@&${role.id}> is not configured as a Dike Admin role.`), { ephemeral: true, allowedMentions: { parse: [] } });
+      }
+      const remaining = (Array.isArray(cfg?.setup_admin_role_ids) ? cfg.setup_admin_role_ids : []).filter(id => id !== role.id);
+      DB.setConfigField(gid, 'setup_admin_role_ids', remaining);
+      if (cfg?.mod_admin_role_id === role.id) DB.setConfigField(gid, 'mod_admin_role_id', undefined);
+      return replyV2(interaction, v2Notice(`✅ Removed <@&${role.id}> from Dike Admin roles.`), { allowedMentions: { parse: [] } });
+    }
+    if (role.id === gid || role.managed) {
+      return replyV2(interaction, v2Notice('❌ Choose a regular assignable role.'), { ephemeral: true });
+    }
+    if (current.includes(role.id)) {
+      return replyV2(interaction, v2Notice(`⚠️ <@&${role.id}> is already a Dike Admin role.`), { ephemeral: true, allowedMentions: { parse: [] } });
+    }
+    const nextIds = [...new Set([...(Array.isArray(cfg?.setup_admin_role_ids) ? cfg.setup_admin_role_ids : []), ...(cfg?.mod_admin_role_id ? [cfg.mod_admin_role_id] : []), role.id])];
+    DB.setConfigField(gid, 'setup_admin_role_ids', nextIds);
+    return replyV2(interaction, v2Notice(`✅ Added <@&${role.id}> as a **Dike Admin** role (full moderation + \`/setup action\` access).`), { allowedMentions: { parse: [] } });
+  }
 
   if (group === 'mod') {
     if (sub === 'view') {
@@ -452,8 +555,19 @@ async function handleModSlash(client, interaction) {
     hide: P.ManageChannels, unhide: P.ManageChannels,
     slowmode: P.ManageChannels, purge: P.ManageMessages, nick: P.ManageNicknames,
   };
+  const actionMap = {
+    ban: 'ban', unban: 'ban', softban: 'ban',
+    kick: 'kick',
+    mute: 'mute', unmute: 'mute',
+    warn: 'warn', warnings: 'warn', delwarn: 'warn', clearwarns: 'warn',
+    modlogs: 'cases', case: 'cases', reason: 'cases',
+    appeal: 'appeals',
+    lock: 'channel', unlock: 'channel', hide: 'channel', unhide: 'channel', slowmode: 'channel',
+    purge: 'purge',
+    nick: 'nick',
+  };
 
-  if (!isModAuthorized(interaction.member, cfg, permMap[cmd] || P.ModerateMembers)) {
+  if (!isModAuthorized(interaction.member, cfg, permMap[cmd] || P.ModerateMembers, actionMap[cmd])) {
     await replyNoModPerms(interaction, cfg);
     return true;
   }

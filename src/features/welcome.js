@@ -42,7 +42,9 @@ function buildWelcomeComponents(guild, member) {
         { type: 14 },
         {
           type: 10,
-          content: '-# **Hope you vibe with us much as we vibe with you ٠࣪ㅤ<a:a_happy_hops:1553788417748242472>** ',
+          content:
+            '-# ✦ **For more customization *(roles, perks, wallet & stats)*, run `/profile` in spams!**\n' +
+            '-# **Hope you vibe with us much as we vibe with you ٠࣪ㅤ<a:a_happy_hops:1553788417748242472>** ',
         },
         { type: 14 },
         {

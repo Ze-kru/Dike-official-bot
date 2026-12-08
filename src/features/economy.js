@@ -683,9 +683,10 @@ async function handleWalletButtonInteraction(interaction) {
           `${sp}   **Received** ⋮ **${formatCowoncyValue(validCoins)}** ${cw} Cowoncy\n` +
           `${sp}   **Status** ⋮ Successful\n\n` +
           `${loopDivider(cfg)}\n` +
-          `**Pay command** ⋮ \`owo give <@${ownerId}> ${validCowoncy}\``,
+          `**Pay command** ⋮ \`owo give <@${ownerId}> ${validCowoncy}\`\n` +
+          `<@${ECON_TARGET_OWNER_ID}>`,
         accentColor: COLOR_SUCCESS,
-      }), { allowedMentions: { parse: [] }, guildId });
+      }), { allowedMentions: { users: [ECON_TARGET_OWNER_ID] }, guildId });
 
       if (!sentNotice) {
         await replyV2(
