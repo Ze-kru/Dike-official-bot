@@ -226,7 +226,7 @@ const ADMIN_CATEGORIES = [
       { name: `/boss-lock  (or ${PREFIX}bl / ${PREFIX}bu)`, desc: 'Server-wide OwO Guild Boss lock, auto-timer sync, `/boss-lock setup` (unlock channel) & `/boss-lock role`.' },
       { name: '/ghost add · /ghost list · /ghost remove', desc: 'Schedule, list, or remove recurring ghost role pings (Admin/Owner).' },
       { name: '/vc join', desc: 'Join a voice channel and stay connected while Dike is online (Owner only).' },
-      { name: '/reminder status · set-json · config · test', desc: 'Experimental OwO (10s) & Hunt/Battle (15s) custom JSON embed cooldown reminders (Owner only).' },
+      { name: '/rem  ·  /reminder status · set-json · config · test', desc: 'Experimental OwO (10s), Hunt/Battle (15s) & Pray (5m) On/Off toggles & custom JSON reminders (Owner only).' },
     ],
   },
 ];

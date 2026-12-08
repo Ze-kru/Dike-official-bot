@@ -102,9 +102,9 @@ const {
   handleLevelCardReply, handleLevelLeaderboardReply,
 } = require('../features/leveling');
 const {
-  REMINDER_TYPES, saveOwnerReminderTypeConfig, downloadAttachmentText, parseAndSanitizeReminderJson,
+  REMINDER_TYPES, getOwnerRemindersConfig, saveOwnerReminderTypeConfig, downloadAttachmentText, parseAndSanitizeReminderJson,
   buildReminderSendPayload, clearOwnerReminderTimer, showReminderJsonModal, handleReminderModalSubmit,
-  buildReminderStatusPanel,
+  handleReminderToggleButton, buildReminderStatusPanel,
 } = require('../features/reminders');
 const {
   sendProfileCard, handleProfileButtonInteraction,
@@ -1278,16 +1278,20 @@ function buildSlashCommands() {
 
   const REM_CHOICES = [
     { name: 'OwO (default 10s)', value: 'owo' },
-    { name: 'Hunt (default 15s)', value: 'hunt' },
-    { name: 'Battle (default 15s)', value: 'battle' },
+    { name: 'Hunt/Battle (default 15s)', value: 'huntbattle' },
+    { name: 'Pray (default 5m / 300s)', value: 'pray' },
   ];
+
+  const remCmd = new SlashCommandBuilder()
+    .setName('rem')
+    .setDescription('Quick On/Off toggles for your OwO, Hunt/Battle & Pray reminders (Owner only)');
 
   const reminderCmd = new SlashCommandBuilder()
     .setName('reminder')
-    .setDescription('Experimental custom OwO / Hunt / Battle cooldown reminders with custom JSON embeds (Owner only)')
+    .setDescription('Experimental custom OwO / Hunt-Battle / Pray cooldown reminders with custom JSON (Owner only)')
     .addSubcommand(s => s
       .setName('status')
-      .setDescription('View current Owner reminder settings (Owner only)')
+      .setDescription('View and toggle current Owner reminders (Owner only)')
     )
     .addSubcommand(s => s
       .setName('set-json')
@@ -1298,10 +1302,11 @@ function buildSlashCommands() {
     .addSubcommand(s => s
       .setName('config')
       .setDescription('Enable/disable, adjust delay, auto-delete, or clear custom JSON (Owner only)')
-      .addStringOption(o => o.setName('type').setDescription('Target reminder (defaults to all)').addChoices({ name: 'All (OwO, Hunt, Battle)', value: 'all' }, ...REM_CHOICES))
+      .addStringOption(o => o.setName('type').setDescription('Target reminder (defaults to all)').addChoices({ name: 'All (OwO, Hunt/Battle, Pray)', value: 'all' }, ...REM_CHOICES))
       .addBooleanOption(o => o.setName('enabled').setDescription('Enable or disable reminder'))
-      .addIntegerOption(o => o.setName('delay_sec').setDescription('Delay in seconds (e.g. 10 for OwO, 15 for Hunt/Battle)').setMinValue(1).setMaxValue(3600))
-      .addIntegerOption(o => o.setName('auto_delete_sec').setDescription('Auto-delete sent reminder after N seconds (0 = keep)').setMinValue(0).setMaxValue(120))
+      .addIntegerOption(o => o.setName('delay_sec').setDescription('Cooldown delay in seconds (e.g. 10 OwO, 15 Hunt/Battle, 300 Pray)').setMinValue(1).setMaxValue(3600))
+      .addBooleanOption(o => o.setName('auto_delete').setDescription('Auto-delete sent reminder messages (True/False)'))
+      .addIntegerOption(o => o.setName('delete_after_sec').setDescription('Seconds before deleting the reminder message (1-300; defaults to 5s if auto_delete True)').setMinValue(1).setMaxValue(300))
       .addBooleanOption(o => o.setName('clear_json').setDescription('Reset custom JSON back to default Dike notice'))
     )
     .addSubcommand(s => s
@@ -1311,7 +1316,7 @@ function buildSlashCommands() {
     );
 
   return [
-    help, ahelp, mail, walletCmd, earnCmd, giveCmd, economyCmd, reminderCmd, profileCmd, levelCmd, accessCmd, minigameCmd, spendingCmd, reactionRoleCmd, panelCmd, donatelb, earnings, earningsScan, messageScan, dailyCheck, weeklyCheck, boostCmd, serverStats, say, whois, bossLock, template, setup, ignore, roles, donate, prv, pcEvent, pcAdd, pcWipe,
+    help, ahelp, mail, walletCmd, earnCmd, giveCmd, economyCmd, remCmd, reminderCmd, profileCmd, levelCmd, accessCmd, minigameCmd, spendingCmd, reactionRoleCmd, panelCmd, donatelb, earnings, earningsScan, messageScan, dailyCheck, weeklyCheck, boostCmd, serverStats, say, whois, bossLock, template, setup, ignore, roles, donate, prv, pcEvent, pcAdd, pcWipe,
     vouchClear, weeklyPaid, announceTest, ghost, vc,
     ...buildModSlashCommands(),
   ].map(c => c.toJSON());
@@ -2349,6 +2354,9 @@ async function handleSlashInteraction(client, interaction) {
     if (interaction.customId.startsWith('econpanel:')) {
       return handleEconPanelButton(interaction);
     }
+    if (interaction.customId.startsWith('rem:toggle:')) {
+      return handleReminderToggleButton(interaction);
+    }
     if (interaction.customId.startsWith('prv:')) {
       return handlePrivateInteraction(client, interaction);
     }
@@ -2968,6 +2976,15 @@ async function handleSlashInteraction(client, interaction) {
     }
   }
 
+  if (cmd === 'rem') {
+    if (!isOwner(interaction.user.id)) {
+      return replyV2(interaction, v2Notice('❌ Experimental custom reminders are restricted exclusively to the Bot Owner.', COLOR_DANGER), { ephemeral: true });
+    }
+    return replyV2(interaction, buildReminderStatusPanel(interaction.guild, cfg), {
+      ephemeral: true, allowedMentions: { parse: [] }, guildId: gid,
+    });
+  }
+
   if (cmd === 'reminder') {
     if (!isOwner(interaction.user.id)) {
       return replyV2(interaction, v2Notice('❌ Experimental custom reminders are restricted exclusively to the Bot Owner.', COLOR_DANGER), { ephemeral: true });
@@ -3016,15 +3033,23 @@ async function handleSlashInteraction(client, interaction) {
       const targetType = interaction.options.getString('type') || 'all';
       const enabled = interaction.options.getBoolean('enabled');
       const delaySec = interaction.options.getInteger('delay_sec');
-      const autoDelSec = interaction.options.getInteger('auto_delete_sec');
+      const autoDeleteBool = interaction.options.getBoolean('auto_delete');
+      const deleteAfterSec = interaction.options.getInteger('delete_after_sec');
       const clearJson = interaction.options.getBoolean('clear_json');
 
       const keys = targetType === 'all' ? Object.keys(REMINDER_TYPES) : [targetType];
+      const curAll = getOwnerRemindersConfig(gid);
       for (const k of keys) {
         const patch = {};
         if (enabled !== null) patch.enabled = enabled;
         if (delaySec !== null) patch.delay_sec = delaySec;
-        if (autoDelSec !== null) patch.auto_delete_sec = autoDelSec;
+        if (autoDeleteBool === false) {
+          patch.auto_delete_sec = 0;
+        } else if (deleteAfterSec !== null) {
+          patch.auto_delete_sec = deleteAfterSec;
+        } else if (autoDeleteBool === true && !(curAll[k]?.auto_delete_sec > 0)) {
+          patch.auto_delete_sec = 5;
+        }
         if (clearJson) patch.custom_json = null;
         if (Object.keys(patch).length) {
           saveOwnerReminderTypeConfig(gid, k, patch);

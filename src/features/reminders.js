@@ -5,14 +5,14 @@ const { ModalBuilder, LabelBuilder, TextInputBuilder, TextInputStyle } = require
 const DB = require('../../db');
 const { COLOR_SUCCESS, COLOR_DANGER, COLOR_WARNING, COMPONENTS_V2_FLAG } = require('../constants');
 const {
-  isOwner, parseHexColor, getEmoji, getStyleEmoji, getEmbedColor, spacedTitle, spacedSubtitle, loopDivider,
+  isOwner, parseHexColor, getEmoji, getStyleEmoji, getEmbedColor, parseEmojiObject, spacedTitle, spacedSubtitle, loopDivider,
 } = require('../utils');
-const { v2Panel, v2Notice, v2Payload, replyV2 } = require('../v2');
+const { ButtonBuilder, ButtonStyle, v2Container, v2Text, v2Separator, v2Section, v2Notice, v2Payload, replyV2 } = require('../v2');
 
 const REMINDER_TYPES = {
-  owo:    { key: 'owo',    label: 'OwO',    defaultDelaySec: 10, emojiKey: 'yey' },
-  hunt:   { key: 'hunt',   label: 'Hunt',   defaultDelaySec: 15, emojiKey: 'sword' },
-  battle: { key: 'battle', label: 'Battle', defaultDelaySec: 15, emojiKey: 'dragon' },
+  owo:        { key: 'owo',        label: 'OwO',         defaultDelaySec: 10,  emojiKey: 'yey' },
+  huntbattle: { key: 'huntbattle', label: 'Hunt/Battle', defaultDelaySec: 15,  emojiKey: 'sword' },
+  pray:       { key: 'pray',       label: 'Pray',        defaultDelaySec: 300, emojiKey: 'pcevent' },
 };
 
 // Active cooldown timers: `${guildId}:${type}` -> timeout handle
@@ -22,7 +22,7 @@ function getOwnerRemindersConfig(guildId) {
   const raw = DB.getConfig(guildId)?.owner_reminders || {};
   const out = {};
   for (const [type, meta] of Object.entries(REMINDER_TYPES)) {
-    const ov = raw[type] || {};
+    const ov = raw[type] || (type === 'huntbattle' ? (raw.hunt || raw.battle) : null) || {};
     out[type] = {
       enabled: Boolean(ov.enabled),
       delay_sec: typeof ov.delay_sec === 'number' && ov.delay_sec >= 1 ? ov.delay_sec : meta.defaultDelaySec,
@@ -225,6 +225,7 @@ function triggerOwnerReminder(client, message, type) {
   const delayMs = Math.max(1000, remCfg.delay_sec * 1000);
   const autoDeleteMs = remCfg.auto_delete_sec > 0 ? remCfg.auto_delete_sec * 1000 : 0;
   const channelId = message.channel.id;
+  const triggerMsgId = message.id;
   const authorUser = message.author;
 
   const timer = setTimeout(async () => {
@@ -238,6 +239,9 @@ function triggerOwnerReminder(client, message, type) {
     if (!latestCfg?.enabled) return;
 
     const payload = buildReminderSendPayload(liveGuild, authorUser, ch, type);
+    payload.reply = { messageReference: triggerMsgId, failIfNotExists: false };
+    payload.allowedMentions = { ...(payload.allowedMentions || {}), users: [authorUser.id], repliedUser: true };
+
     const sent = await ch.send(payload).catch(() => null);
     if (sent && autoDeleteMs > 0) {
       setTimeout(() => { sent.delete().catch(() => {}); }, autoDeleteMs).unref?.();
@@ -330,27 +334,69 @@ async function handleReminderModalSubmit(interaction) {
 function buildReminderStatusPanel(guild, cfg = null) {
   cfg = cfg || DB.getConfig(guild.id);
   const rem = getOwnerRemindersConfig(guild.id);
-  const yes = getEmoji(cfg, 'checkBlk');
-  const no = getEmoji(cfg, 'cross');
   const sp = getStyleEmoji(cfg, 'sparkle', 'softFlare');
 
-  const lines = Object.entries(REMINDER_TYPES).map(([key, meta]) => {
-    const r = rem[key];
-    const modeLabel = r.custom_json ? `Custom \`${r.custom_json.mode.toUpperCase()}\` JSON` : 'Default Notice';
-    const delLabel = r.auto_delete_sec > 0 ? ` · auto-delete ${r.auto_delete_sec}s` : '';
-    return `${r.enabled ? yes : no}   **${meta.label}** ⋮ **${r.delay_sec}s** cooldown · ${modeLabel}${delLabel}`;
-  }).join('\n');
+  const inner = [
+    v2Text(
+      `## ${spacedTitle(cfg, 'Owner Reminders', 'bell')}\n` +
+      `> ${spacedSubtitle(cfg, 'Toggle OwO (10s) · Hunt/Battle (15s) · Pray (5m)')}`
+    ),
+    v2Separator(true, 1),
+  ];
 
-  return v2Panel({
-    title: spacedTitle(cfg, 'Experimental Owner Reminders', 'bell'),
-    subtitle: spacedSubtitle(cfg, 'Owner-Only OwO (10s) · Hunt (15s) · Battle (15s)'),
-    body:
-      `${lines}\n\n` +
-      `${sp}   **Placeholders** ⋮ \`{user}\` · \`{username}\` · \`{type}\` · \`{channel}\`\n\n` +
-      `${loopDivider(cfg)}`,
-    footer: `Use /reminder set-json to paste Discohook/Embed JSON via form or upload .json`,
-    accentColor: getEmbedColor(cfg),
-  });
+  for (const [key, meta] of Object.entries(REMINDER_TYPES)) {
+    const r = rem[key];
+    const icon = getEmoji(cfg, meta.emojiKey);
+    const delayLabel = r.delay_sec >= 60 && r.delay_sec % 60 === 0
+      ? `${r.delay_sec / 60}m (${r.delay_sec}s)`
+      : `${r.delay_sec}s`;
+    const modeLabel = r.custom_json ? `Custom \`${r.custom_json.mode.toUpperCase()}\`` : 'Default';
+    const delLabel = r.auto_delete_sec > 0 ? ` · Auto-del ${r.auto_delete_sec}s` : '';
+    const line = `${icon}   **${meta.label}** ⋮ **${delayLabel}** · ${modeLabel}${delLabel}`;
+
+    const btn = new ButtonBuilder()
+      .setCustomId(`rem:toggle:${guild.id}:${key}`)
+      .setLabel(r.enabled ? 'On' : 'Off')
+      .setStyle(r.enabled ? ButtonStyle.Success : ButtonStyle.Secondary);
+    const emojiObj = parseEmojiObject(icon);
+    if (emojiObj) {
+      try { btn.setEmoji(emojiObj); } catch (_) {}
+    }
+    inner.push(v2Section([line], btn.toJSON()));
+  }
+
+  inner.push(
+    v2Separator(true, 1),
+    v2Text(
+      `${sp}   **Placeholders** ⋮ \`{user}\` · \`{username}\` · \`{type}\` · \`{channel}\`\n` +
+      `${loopDivider(cfg)}\n` +
+      `-# Use /reminder set-json for custom embeds · /reminder config for delay & auto-delete`
+    )
+  );
+
+  return [v2Container(inner, getEmbedColor(cfg))];
+}
+
+async function handleReminderToggleButton(interaction) {
+  if (!interaction.isButton() || !interaction.customId?.startsWith('rem:toggle:')) return false;
+  if (!isOwner(interaction.user.id)) {
+    await replyV2(interaction, v2Notice('❌ Experimental reminders are restricted strictly to the Bot Owner.', COLOR_DANGER), { ephemeral: true });
+    return true;
+  }
+
+  const [, , guildId, type] = interaction.customId.split(':');
+  if (!interaction.guild || interaction.guild.id !== guildId || !REMINDER_TYPES[type]) return true;
+
+  const cur = getOwnerRemindersConfig(guildId)[type];
+  const nextEnabled = !cur.enabled;
+  saveOwnerReminderTypeConfig(guildId, type, { enabled: nextEnabled });
+  if (!nextEnabled) clearOwnerReminderTimer(guildId, type);
+
+  await interaction.update(v2Payload(buildReminderStatusPanel(interaction.guild), {
+    allowedMentions: { parse: [] },
+    guildId,
+  })).catch(() => {});
+  return true;
 }
 
 module.exports = {
@@ -364,5 +410,6 @@ module.exports = {
   clearOwnerReminderTimer,
   showReminderJsonModal,
   handleReminderModalSubmit,
+  handleReminderToggleButton,
   buildReminderStatusPanel,
 };

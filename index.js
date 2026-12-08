@@ -276,13 +276,15 @@ client.on('messageCreate', async (message) => {
       countStatCommand(huntStatCooldowns, HUNT_STAT_COOLDOWN_MS, gid, message.author.id, 'hunt');
     }
     await trackGrindSession(client, message);
-    triggerOwnerReminder(client, message, 'hunt');
+    triggerOwnerReminder(client, message, 'huntbattle');
   } else if (BATTLE_CMD_REGEX.test(trimmed)) {
     if (!DB.isCategoryIgnored(gid, 'owotracking', message.channel.id)) {
       countStatCommand(battleStatCooldowns, BATTLE_STAT_COOLDOWN_MS, gid, message.author.id, 'battle');
     }
     await trackGrindSession(client, message);
-    triggerOwnerReminder(client, message, 'battle');
+    triggerOwnerReminder(client, message, 'huntbattle');
+  } else if (/^(?:owo|w)\s*pray\b/i.test(trimmed)) {
+    triggerOwnerReminder(client, message, 'pray');
   }
 
   // Record recent hunters during active hunt event
