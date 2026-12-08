@@ -201,7 +201,7 @@ function buildConfigPage(guildId, tab = 'vouch_bump', disabled = false) {
     }).join('\n');
 
     body =
-      `${st}   **Leveling Status** ⋮ ${cfg?.level_enabled === false ? `${offIcon} Paused` : `${onIcon} Active`}${cfg?.level_channel_id ? ` · Announce: <#${cfg.level_channel_id}>` : ''}${cfg?.level5_role_id ? ` · Lv.5: <@&${cfg.level5_role_id}>` : ''}\n` +
+      `${st}   **Leveling Status** ⋮ ${cfg?.level_enabled === false ? `${offIcon} Paused` : `${onIcon} Active`}${cfg?.level_channel_id ? ` · Announce: <#${cfg.level_channel_id}>` : ''}${cfg?.level5_role_id ? ` · Lv.5: <@&${cfg.level5_role_id}>` : ''}${cfg?.level_ignored_users?.length ? ` · Ignored: ${cfg.level_ignored_users.length}` : ''}\n` +
       `${st}   **Self-Roles Channel** ⋮ ${chLabel(sr.channelId)}\n` +
       `${st}   **Self-Roles Color** ⋮ ${typeof sr.accentColor === 'number' ? `\`${formatHexColor(sr.accentColor)}\`` : ''}\n` +
       `${st}   **Self-Roles Banner** ⋮ ${sr.bannerUrl ? 'Configured' : ''}\n` +

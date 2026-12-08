@@ -98,8 +98,14 @@ const {
 } = require('../features/privateRewards');
 const {
   DEFAULT_LEVEL_COOLDOWN_MS, syncGuildLevelsFromMessageStats, backfillLevel5Role,
+  isLevelIgnored, resetUserLevel, setUserLevelIgnored,
   handleLevelCardReply, handleLevelLeaderboardReply,
 } = require('../features/leveling');
+const {
+  REMINDER_TYPES, saveOwnerReminderTypeConfig, downloadAttachmentText, parseAndSanitizeReminderJson,
+  buildReminderSendPayload, clearOwnerReminderTimer, showReminderJsonModal, handleReminderModalSubmit,
+  buildReminderStatusPanel,
+} = require('../features/reminders');
 const {
   sendProfileCard, handleProfileButtonInteraction,
 } = require('../features/profile');
@@ -942,6 +948,18 @@ function buildSlashCommands() {
       .addRoleOption(o => o.setName('level5_role').setDescription('Role silently awarded upon reaching Level 5'))
       .addBooleanOption(o => o.setName('clear_level5_role').setDescription('Clear the Level 5 reward role'))
       .addBooleanOption(o => o.setName('sync').setDescription('Sync all levels from scanned message totals now'))
+    )
+    .addSubcommand(s => s
+      .setName('reset')
+      .setDescription('Reset a member\'s level & XP back to 0 without affecting message counts (Admin+)')
+      .addUserOption(o => o.setName('user').setDescription('Member whose level to reset').setRequired(true))
+    )
+    .addSubcommand(s => s
+      .setName('ignore')
+      .setDescription('Ignore or unignore a member\'s level progression, or list ignored members (Admin+)')
+      .addUserOption(o => o.setName('user').setDescription('Member to toggle/set (omit to view list)'))
+      .addBooleanOption(o => o.setName('ignored').setDescription('Set True to ignore or False to unignore'))
+      .addBooleanOption(o => o.setName('reset_level').setDescription('Also reset their level back to 0 when ignoring'))
     );
 
   const spendingCmd = new SlashCommandBuilder()
@@ -1258,8 +1276,42 @@ function buildSlashCommands() {
       .addStringOption(o => o.setName('title').setDescription('Mail headline if delivered via Mailbox'))
     );
 
+  const REM_CHOICES = [
+    { name: 'OwO (default 10s)', value: 'owo' },
+    { name: 'Hunt (default 15s)', value: 'hunt' },
+    { name: 'Battle (default 15s)', value: 'battle' },
+  ];
+
+  const reminderCmd = new SlashCommandBuilder()
+    .setName('reminder')
+    .setDescription('Experimental custom OwO / Hunt / Battle cooldown reminders with custom JSON embeds (Owner only)')
+    .addSubcommand(s => s
+      .setName('status')
+      .setDescription('View current Owner reminder settings (Owner only)')
+    )
+    .addSubcommand(s => s
+      .setName('set-json')
+      .setDescription('Set a custom Embed / V2 JSON reminder via Modal form or .json upload (Owner only)')
+      .addStringOption(o => o.setName('type').setDescription('Which cooldown reminder to customize').setRequired(true).addChoices(...REM_CHOICES))
+      .addAttachmentOption(o => o.setName('file').setDescription('Optional .json file (leave empty to paste JSON in a popup form)'))
+    )
+    .addSubcommand(s => s
+      .setName('config')
+      .setDescription('Enable/disable, adjust delay, auto-delete, or clear custom JSON (Owner only)')
+      .addStringOption(o => o.setName('type').setDescription('Target reminder (defaults to all)').addChoices({ name: 'All (OwO, Hunt, Battle)', value: 'all' }, ...REM_CHOICES))
+      .addBooleanOption(o => o.setName('enabled').setDescription('Enable or disable reminder'))
+      .addIntegerOption(o => o.setName('delay_sec').setDescription('Delay in seconds (e.g. 10 for OwO, 15 for Hunt/Battle)').setMinValue(1).setMaxValue(3600))
+      .addIntegerOption(o => o.setName('auto_delete_sec').setDescription('Auto-delete sent reminder after N seconds (0 = keep)').setMinValue(0).setMaxValue(120))
+      .addBooleanOption(o => o.setName('clear_json').setDescription('Reset custom JSON back to default Dike notice'))
+    )
+    .addSubcommand(s => s
+      .setName('test')
+      .setDescription('Send a live preview of your reminder message in this channel (Owner only)')
+      .addStringOption(o => o.setName('type').setDescription('Reminder to preview').setRequired(true).addChoices(...REM_CHOICES))
+    );
+
   return [
-    help, ahelp, mail, walletCmd, earnCmd, giveCmd, economyCmd, profileCmd, levelCmd, accessCmd, minigameCmd, spendingCmd, reactionRoleCmd, panelCmd, donatelb, earnings, earningsScan, messageScan, dailyCheck, weeklyCheck, boostCmd, serverStats, say, whois, bossLock, template, setup, ignore, roles, donate, prv, pcEvent, pcAdd, pcWipe,
+    help, ahelp, mail, walletCmd, earnCmd, giveCmd, economyCmd, reminderCmd, profileCmd, levelCmd, accessCmd, minigameCmd, spendingCmd, reactionRoleCmd, panelCmd, donatelb, earnings, earningsScan, messageScan, dailyCheck, weeklyCheck, boostCmd, serverStats, say, whois, bossLock, template, setup, ignore, roles, donate, prv, pcEvent, pcAdd, pcWipe,
     vouchClear, weeklyPaid, announceTest, ghost, vc,
     ...buildModSlashCommands(),
   ].map(c => c.toJSON());
@@ -2266,6 +2318,9 @@ async function handleSlashInteraction(client, interaction) {
     if (interaction.customId?.startsWith('tpl:modal:')) {
       return handleTemplateModalSubmit(interaction);
     }
+    if (interaction.customId?.startsWith('rem:modal:')) {
+      return handleReminderModalSubmit(interaction);
+    }
     if (interaction.customId?.startsWith('prv:')) {
       return handlePrivateInteraction(client, interaction);
     }
@@ -2870,6 +2925,125 @@ async function handleSlashInteraction(client, interaction) {
         body: notes.join('\n'),
         accentColor: COLOR_SUCCESS,
       }), { ephemeral: true, allowedMentions: { parse: [] } });
+    }
+    if (sub === 'reset') {
+      const targetUser = interaction.options.getUser('user', true);
+      if (targetUser.bot) {
+        return replyV2(interaction, v2Notice('❌ Bots do not have levels to reset.'), { ephemeral: true });
+      }
+      await resetUserLevel(interaction.guild, targetUser.id);
+      return replyV2(
+        interaction,
+        v2Notice(`✅ Reset <@${targetUser.id}>'s level & XP back to **Level 0 (0 msgs)**.\n-# Their server message counts and OwO stats remain intact.`, COLOR_SUCCESS),
+        { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid }
+      );
+    }
+    if (sub === 'ignore') {
+      const targetUser = interaction.options.getUser('user');
+      if (!targetUser) {
+        const list = Array.isArray(cfg?.level_ignored_users) ? cfg.level_ignored_users : [];
+        return replyV2(interaction, v2Panel({
+          title: '🔕 Level-Ignored Members',
+          body: list.length
+            ? list.map(id => `• <@${id}>`).join('\n')
+            : '*No members are currently excluded from leveling.*',
+          footer: `Message counts and OwO stats still count for level-ignored members`,
+        }), { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid });
+      }
+      if (targetUser.bot) {
+        return replyV2(interaction, v2Notice('❌ Bots are already excluded from leveling.'), { ephemeral: true });
+      }
+      const explicitFlag = interaction.options.getBoolean('ignored');
+      const resetFlag = interaction.options.getBoolean('reset_level') ?? false;
+      const currentlyIgnored = isLevelIgnored(cfg, targetUser.id);
+      const nextIgnored = explicitFlag !== null ? explicitFlag : !currentlyIgnored;
+
+      await setUserLevelIgnored(interaction.guild, targetUser.id, nextIgnored, { reset: resetFlag });
+      const statusText = nextIgnored
+        ? `🔕 <@${targetUser.id}> will now be **completely ignored** for level progression${resetFlag ? ' *(and level reset to 0)*' : ''}. Message counts & other stats will still count normally.`
+        : `🔔 <@${targetUser.id}> is no longer ignored for level progression.`;
+      return replyV2(interaction, v2Notice(statusText, COLOR_SUCCESS), {
+        ephemeral: true, allowedMentions: { parse: [] }, guildId: gid,
+      });
+    }
+  }
+
+  if (cmd === 'reminder') {
+    if (!isOwner(interaction.user.id)) {
+      return replyV2(interaction, v2Notice('❌ Experimental custom reminders are restricted exclusively to the Bot Owner.', COLOR_DANGER), { ephemeral: true });
+    }
+    const sub = interaction.options.getSubcommand(true);
+
+    if (sub === 'status') {
+      return replyV2(interaction, buildReminderStatusPanel(interaction.guild, cfg), {
+        ephemeral: true, allowedMentions: { parse: [] }, guildId: gid,
+      });
+    }
+
+    if (sub === 'set-json') {
+      const type = interaction.options.getString('type', true);
+      const file = interaction.options.getAttachment('file');
+      if (!file) {
+        return showReminderJsonModal(interaction, type);
+      }
+
+      await interaction.deferReply({ ephemeral: true });
+      let rawText;
+      try {
+        rawText = await downloadAttachmentText(file.url);
+      } catch (err) {
+        return replyV2(interaction, v2Notice(`❌ ${err.message}`, COLOR_DANGER), { ephemeral: true });
+      }
+
+      const parsed = parseAndSanitizeReminderJson(rawText, gid);
+      if (!parsed.ok) {
+        return replyV2(interaction, v2Notice(`❌ ${parsed.error}`, COLOR_DANGER), { ephemeral: true });
+      }
+
+      saveOwnerReminderTypeConfig(gid, type, {
+        custom_json: parsed.spec,
+        enabled: true,
+      });
+      const meta = REMINDER_TYPES[type];
+      return replyV2(
+        interaction,
+        v2Notice(`✅ Imported custom **${parsed.spec.mode.toUpperCase()}** JSON from file for your **${meta.label}** reminder and enabled it!`, COLOR_SUCCESS),
+        { ephemeral: true, guildId: gid }
+      );
+    }
+
+    if (sub === 'config') {
+      const targetType = interaction.options.getString('type') || 'all';
+      const enabled = interaction.options.getBoolean('enabled');
+      const delaySec = interaction.options.getInteger('delay_sec');
+      const autoDelSec = interaction.options.getInteger('auto_delete_sec');
+      const clearJson = interaction.options.getBoolean('clear_json');
+
+      const keys = targetType === 'all' ? Object.keys(REMINDER_TYPES) : [targetType];
+      for (const k of keys) {
+        const patch = {};
+        if (enabled !== null) patch.enabled = enabled;
+        if (delaySec !== null) patch.delay_sec = delaySec;
+        if (autoDelSec !== null) patch.auto_delete_sec = autoDelSec;
+        if (clearJson) patch.custom_json = null;
+        if (Object.keys(patch).length) {
+          saveOwnerReminderTypeConfig(gid, k, patch);
+          clearOwnerReminderTimer(gid, k);
+        }
+      }
+      return replyV2(interaction, buildReminderStatusPanel(interaction.guild), {
+        ephemeral: true, allowedMentions: { parse: [] }, guildId: gid,
+      });
+    }
+
+    if (sub === 'test') {
+      const type = interaction.options.getString('type', true);
+      const payload = buildReminderSendPayload(interaction.guild, interaction.user, interaction.channel, type);
+      const sent = await interaction.channel.send(payload).catch(() => null);
+      if (!sent) {
+        return replyV2(interaction, v2Notice('❌ Failed to send reminder preview in this channel (check custom JSON & bot permissions).', COLOR_DANGER), { ephemeral: true });
+      }
+      return replyV2(interaction, v2Notice(`✅ Sent **${REMINDER_TYPES[type].label}** reminder preview below!`, COLOR_SUCCESS), { ephemeral: true });
     }
   }
 

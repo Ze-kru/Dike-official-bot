@@ -3,9 +3,14 @@
 const DB = require('../../db');
 const { PREFIX, COLOR_SUCCESS, COLOR_WEEKLY } = require('../constants');
 const {
-  fmt, getEmoji, getStyleEmoji, getEmbedColor, isSoftStyle, spacedTitle, spacedSubtitle, loopDivider,
+  fmt, getEmoji, getStyleEmoji, getEmbedColor, isSoftStyle, isOwner, spacedTitle, spacedSubtitle, loopDivider,
 } = require('../utils');
-const { v2Panel, v2Notice, replyV2, sendV2 } = require('../v2');
+const { v2Panel, v2Notice, v2Container, v2Text, replyV2, sendV2 } = require('../v2');
+
+function isLevelIgnored(cfg, userId) {
+  const list = cfg?.level_ignored_users;
+  return Array.isArray(list) && list.includes(userId);
+}
 
 const MAX_LEVEL = 100;
 const MAX_MESSAGES_CAP = 500_000;
@@ -101,7 +106,16 @@ function formatLevelProgressBar(cfg, calc) {
  * when initializing or after a fresh message-scan, without sending level-up spam.
  */
 function ensureMemberLevelInitialized(guildId, userId, { defer = true } = {}) {
+  const cfg = DB.getConfig(guildId);
+  if (isLevelIgnored(cfg, userId)) {
+    return { count: 0, level: 0, initialized_from_stats: true, ignored: true, updated_at: 0 };
+  }
+
   const existing = DB.getLevelEntry(guildId, userId);
+  if (existing && (existing.initialized_from_stats || existing.reset_at)) {
+    return existing;
+  }
+
   const msgStatsTotal = Math.max(0, Number(DB.getUserMessageStats(guildId, userId)?.total) || 0);
 
   if (!existing) {
@@ -116,7 +130,7 @@ function ensureMemberLevelInitialized(guildId, userId, { defer = true } = {}) {
     return entry;
   }
 
-  if (msgStatsTotal > (existing.count || 0) && !existing.initialized_from_stats) {
+  if (msgStatsTotal > (existing.count || 0)) {
     const calc = calculateLevelProgress(msgStatsTotal);
     const updated = {
       ...existing,
@@ -134,17 +148,21 @@ function ensureMemberLevelInitialized(guildId, userId, { defer = true } = {}) {
 
 /**
  * Sync all members in message_stats -> level_data (e.g. after /message-scan or bot startup).
- * Keeps any higher live count, assigns higher historical scan count if found,
+ * Keeps any higher live count, respects manual resets & level-ignored users,
  * and recalculates levels silently without duplicate announcements.
  */
 function syncGuildLevelsFromMessageStats(guildId) {
+  const cfg = DB.getConfig(guildId);
   const msgMap = DB.getAllMessageStatsForGuild(guildId);
   const curLevels = { ...DB.getGuildLevelEntries(guildId) };
   let updatedCount = 0;
 
   for (const [userId, st] of Object.entries(msgMap)) {
-    const histTotal = Math.max(0, Number(st?.total) || 0);
+    if (isLevelIgnored(cfg, userId)) continue;
     const prev = curLevels[userId];
+    if (prev && (prev.initialized_from_stats || prev.reset_at)) continue;
+
+    const histTotal = Math.max(0, Number(st?.total) || 0);
     const nextCount = Math.max(prev?.count || 0, histTotal);
     const nextCalc = calculateLevelProgress(nextCount);
     if (!prev || prev.count !== nextCount || prev.level !== nextCalc.level || !prev.initialized_from_stats) {
@@ -164,23 +182,50 @@ function syncGuildLevelsFromMessageStats(guildId) {
   return { syncedUsers: Object.keys(curLevels).length, updatedCount };
 }
 
-function getMemberLevelSnapshot(guildId, userId) {
-  const entry = ensureMemberLevelInitialized(guildId, userId, { defer: true });
-  const calc = calculateLevelProgress(entry.count || 0);
-
-  // Build server rank across all known leveled/messaged users
+function buildEffectiveLevelScores(guildId) {
+  const cfg = DB.getConfig(guildId);
+  const ignoredSet = new Set(Array.isArray(cfg?.level_ignored_users) ? cfg.level_ignored_users : []);
   const allEntries = DB.getGuildLevelEntries(guildId);
   const msgMap = DB.getAllMessageStatsForGuild(guildId);
   const scores = new Map();
+
   for (const [uid, st] of Object.entries(msgMap)) {
+    if (ignoredSet.has(uid)) continue;
     const c = Math.max(0, Number(st?.total) || 0);
     if (c > 0) scores.set(uid, c);
   }
   for (const [uid, lv] of Object.entries(allEntries)) {
+    if (ignoredSet.has(uid)) {
+      scores.delete(uid);
+      continue;
+    }
     const c = Math.max(0, Number(lv?.count) || 0);
-    if (c > (scores.get(uid) || 0)) scores.set(uid, c);
+    if (lv?.initialized_from_stats || lv?.reset_at) {
+      if (c > 0) scores.set(uid, c);
+      else scores.delete(uid);
+    } else if (c > (scores.get(uid) || 0)) {
+      scores.set(uid, c);
+    }
   }
-  if (calc.count > (scores.get(userId) || 0)) scores.set(userId, calc.count);
+  return { scores, ignoredSet };
+}
+
+function getMemberLevelSnapshot(guildId, userId) {
+  const { scores, ignoredSet } = buildEffectiveLevelScores(guildId);
+  if (ignoredSet.has(userId)) {
+    return {
+      ...calculateLevelProgress(0),
+      rank: null,
+      totalRanked: scores.size,
+      ignored: true,
+    };
+  }
+
+  const entry = ensureMemberLevelInitialized(guildId, userId, { defer: true });
+  const calc = calculateLevelProgress(entry.count || 0);
+  if (calc.count > 0 && !entry.reset_at) {
+    scores.set(userId, Math.max(scores.get(userId) || 0, calc.count));
+  }
 
   const sorted = [...scores.entries()].sort((a, b) => b[1] - a[1]);
   const rankIdx = sorted.findIndex(([uid]) => uid === userId);
@@ -188,27 +233,51 @@ function getMemberLevelSnapshot(guildId, userId) {
     ...calc,
     rank: rankIdx >= 0 ? rankIdx + 1 : null,
     totalRanked: sorted.length,
+    ignored: false,
   };
 }
 
 function getLevelLeaderboard(guildId, limit = 10) {
-  const allEntries = DB.getGuildLevelEntries(guildId);
-  const msgMap = DB.getAllMessageStatsForGuild(guildId);
-  const merged = new Map();
-
-  for (const [uid, st] of Object.entries(msgMap)) {
-    const c = Math.max(0, Number(st?.total) || 0);
-    if (c > 0) merged.set(uid, c);
-  }
-  for (const [uid, lv] of Object.entries(allEntries)) {
-    const c = Math.max(0, Number(lv?.count) || 0);
-    if (c > (merged.get(uid) || 0)) merged.set(uid, c);
-  }
-
-  return [...merged.entries()]
+  const { scores } = buildEffectiveLevelScores(guildId);
+  return [...scores.entries()]
     .map(([userId, count]) => ({ userId, ...calculateLevelProgress(count) }))
     .sort((a, b) => b.level - a.level || b.count - a.count)
     .slice(0, limit);
+}
+
+async function resetUserLevel(guild, userId) {
+  const cfg = DB.getConfig(guild.id);
+  DB.setLevelEntry(guild.id, userId, {
+    count: 0,
+    level: 0,
+    initialized_from_stats: true,
+    reset_at: Date.now(),
+    updated_at: Date.now(),
+  }, false);
+  levelCooldowns.delete(`${guild.id}:${userId}`);
+
+  if (cfg?.level5_role_id) {
+    const member = guild.members.cache.get(userId) || await guild.members.fetch(userId).catch(() => null);
+    if (member && member.roles?.cache?.has(cfg.level5_role_id)) {
+      await member.roles.remove(cfg.level5_role_id, 'User level reset').catch(() => {});
+    }
+  }
+}
+
+async function setUserLevelIgnored(guild, userId, ignored, { reset = false } = {}) {
+  const cfg = DB.getConfig(guild.id);
+  const list = Array.isArray(cfg?.level_ignored_users) ? [...cfg.level_ignored_users] : [];
+  let nextList;
+  if (ignored) {
+    nextList = list.includes(userId) ? list : [...list, userId];
+  } else {
+    nextList = list.filter(id => id !== userId);
+  }
+  DB.setConfigField(guild.id, 'level_ignored_users', nextList.length ? nextList : undefined);
+  if (ignored && reset) {
+    await resetUserLevel(guild, userId);
+  }
+  return nextList;
 }
 
 /**
@@ -221,6 +290,7 @@ async function processLevelMessage(client, message, cfg = null) {
   const gid = message.guild.id;
   cfg = cfg || DB.getConfig(gid);
   if (cfg?.level_enabled === false) return;
+  if (isLevelIgnored(cfg, message.author.id)) return;
 
   const trimmed = String(message.content || '').trim();
   if (!trimmed) return;
@@ -253,7 +323,10 @@ async function processLevelMessage(client, message, cfg = null) {
     oldLevel = calculateLevelProgress(Math.max(0, newCount - 1)).level;
   } else {
     oldLevel = Math.min(MAX_LEVEL, Math.max(0, Number(prev.level) || 0));
-    newCount = Math.max(prev.count || 0, Math.max(0, statsTotal - 1)) + 1;
+    const baseCount = prev.reset_at
+      ? (prev.count || 0)
+      : Math.max(prev.count || 0, Math.max(0, statsTotal - 1));
+    newCount = baseCount + 1;
   }
 
   const nextCalc = calculateLevelProgress(newCount);
@@ -263,6 +336,7 @@ async function processLevelMessage(client, message, cfg = null) {
     count: newCount,
     level: nextCalc.level,
     initialized_from_stats: true,
+    ...(prev?.reset_at ? { reset_at: prev.reset_at } : {}),
     updated_at: now,
   }, !leveledUp);
 
@@ -306,6 +380,11 @@ async function processLevelMessage(client, message, cfg = null) {
 function buildLevelCardComponents(guild, targetUser, member, cfg = null) {
   const gid = guild.id;
   cfg = cfg || DB.getConfig(gid);
+
+  if (isOwner(targetUser.id)) {
+    return [v2Container([v2Text('\u200b')], getEmbedColor(cfg))];
+  }
+
   const snap = getMemberLevelSnapshot(gid, targetUser.id);
   const sp = getStyleEmoji(cfg, 'sparkle', 'softFlare');
   const st = getStyleEmoji(cfg, 'starOut', 'softStarGlow');
@@ -322,7 +401,9 @@ function buildLevelCardComponents(guild, targetUser, member, cfg = null) {
       : `${st}   **To Level ${snap.level + 1}** ⋮ ${barLine}`,
   ];
 
-  if (!snap.isMax) {
+  if (snap.ignored) {
+    lines.push(`${sp}   *Level progression is currently ignored for this member.*`);
+  } else if (!snap.isMax) {
     lines.push(`${sp}   **Needed** ⋮ **${fmt(snap.remaining)}** more *(Milestone: ${fmt(snap.nextMilestone)} total)*`);
   }
 
@@ -363,6 +444,7 @@ async function grantLevel5RoleIfEligible(guild, member, cfg = null) {
   cfg = cfg || DB.getConfig(guild.id);
   const roleId = cfg?.level5_role_id;
   if (!roleId || !member || member.user?.bot) return false;
+  if (isOwner(member.id) || isLevelIgnored(cfg, member.id)) return false;
   if (member.roles.cache.has(roleId)) return false;
   const snap = getMemberLevelSnapshot(guild.id, member.id);
   if (snap.level < 5) return false;
@@ -376,7 +458,7 @@ async function backfillLevel5Role(guild) {
   await guild.members.fetch().catch(() => {});
   let granted = 0;
   for (const member of guild.members.cache.values()) {
-    if (member.user?.bot || member.roles.cache.has(roleId)) continue;
+    if (member.user?.bot || isOwner(member.id) || isLevelIgnored(cfg, member.id) || member.roles.cache.has(roleId)) continue;
     const snap = getMemberLevelSnapshot(guild.id, member.id);
     if (snap.level >= 5) {
       const ok = await member.roles.add(roleId, 'Reached Level 5').then(() => true).catch(() => false);
@@ -410,6 +492,9 @@ module.exports = {
   formatLevelProgressBar,
   ensureMemberLevelInitialized,
   syncGuildLevelsFromMessageStats,
+  isLevelIgnored,
+  resetUserLevel,
+  setUserLevelIgnored,
   getMemberLevelSnapshot,
   getLevelLeaderboard,
   processLevelMessage,

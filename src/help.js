@@ -222,10 +222,11 @@ const ADMIN_CATEGORIES = [
       { name: `/panel roadmap · role-info · rules · hunt-event · monthly-event · bump-event · grinder-event · economy · booster-perks · self-roles · server-stats · refresh`, desc: 'Organized hub to post or refresh all Dike server info & perk panels in one place (Admin+).' },
       { name: `/economy view · setup · drop-config · source · rarities · next-drop · spawn · mail-user · mail-role · mail-daily50 · send-all`, desc: 'Configure Dike Coin drops, sources, rarities, check/spawn drops & send Coin Mails (Staff+/Admin+/Owner).' },
       { name: `/boost perks · channel · test · grant · revoke · extend · status`, desc: 'Post Boost Benefits panel, congrats channel, 7d grace period & 2-boost management (Admin+).' },
-      { name: `/level channel · /level config  ·  /access grant · revoke · list · clear`, desc: 'Configure message leveling and grant specific roles access to commands like sticky or template (Admin+).' },
+      { name: `/level channel · config · reset · ignore  ·  /access grant · revoke · list · clear`, desc: 'Configure leveling, reset or level-ignore users, and manage role command access (Admin+).' },
       { name: `/boss-lock  (or ${PREFIX}bl / ${PREFIX}bu)`, desc: 'Server-wide OwO Guild Boss lock, auto-timer sync, `/boss-lock setup` (unlock channel) & `/boss-lock role`.' },
       { name: '/ghost add · /ghost list · /ghost remove', desc: 'Schedule, list, or remove recurring ghost role pings (Admin/Owner).' },
       { name: '/vc join', desc: 'Join a voice channel and stay connected while Dike is online (Owner only).' },
+      { name: '/reminder status · set-json · config · test', desc: 'Experimental OwO (10s) & Hunt/Battle (15s) custom JSON embed cooldown reminders (Owner only).' },
     ],
   },
 ];

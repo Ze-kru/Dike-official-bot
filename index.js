@@ -30,6 +30,7 @@ const { recordLiveUserMessage } = require('./src/features/messages');
 const { syncGuildLevelsFromMessageStats, processLevelMessage } = require('./src/features/leveling');
 const { processGuessNumberMessage } = require('./src/features/minigames');
 const { initEconomyScheduler, recordUserEconCommand, handleOwOEconMessage } = require('./src/features/economy');
+const { triggerOwnerReminder } = require('./src/features/reminders');
 const { handleBoostSystemMessage, handleMemberBoostUpdate } = require('./src/features/boosts');
 const { startServerStatsUpdater } = require('./src/features/serverStats');
 const {
@@ -269,16 +270,19 @@ client.on('messageCreate', async (message) => {
   if (trimmed === 'owo' || trimmed === 'uwu') {
     await handleOwoSay(message, cfg);
     await trackGrindSession(client, message);
+    triggerOwnerReminder(client, message, 'owo');
   } else if (HUNT_CMD_REGEX.test(trimmed)) {
     if (!DB.isCategoryIgnored(gid, 'owotracking', message.channel.id)) {
       countStatCommand(huntStatCooldowns, HUNT_STAT_COOLDOWN_MS, gid, message.author.id, 'hunt');
     }
     await trackGrindSession(client, message);
+    triggerOwnerReminder(client, message, 'hunt');
   } else if (BATTLE_CMD_REGEX.test(trimmed)) {
     if (!DB.isCategoryIgnored(gid, 'owotracking', message.channel.id)) {
       countStatCommand(battleStatCooldowns, BATTLE_STAT_COOLDOWN_MS, gid, message.author.id, 'battle');
     }
     await trackGrindSession(client, message);
+    triggerOwnerReminder(client, message, 'battle');
   }
 
   // Record recent hunters during active hunt event
