@@ -18,11 +18,30 @@ const {
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
+const WEEK = 7 * DAY;
 const MONTH = 30 * DAY;
+const PERMANENT_MS = -1;
 const MAX_DURATION = 3650 * DAY;
 const EDIT_COOLDOWN_MS = 7 * DAY;
 const BOOST_GRACE_MS = 7 * DAY;
 const KINDS = ['channel', 'role'];
+
+function isPermanentMs(ms) {
+  return Number(ms) === PERMANENT_MS;
+}
+
+function hasPrivateTime(ms) {
+  return isPermanentMs(ms) || Number(ms) > 0;
+}
+
+function isExpiryActive(expiresAt, now = Date.now()) {
+  return isPermanentMs(expiresAt) || Number(expiresAt) > now;
+}
+
+function addDurationMs(base, delta) {
+  if (isPermanentMs(base) || isPermanentMs(delta)) return PERMANENT_MS;
+  return Math.max(0, (Number(base) || 0) + (Number(delta) || 0));
+}
 
 const NAMED_COLORS = Object.freeze({
   black: 0x000001, white: 0xffffff, red: 0xff0000, green: 0x008000, blue: 0x0000ff,
@@ -42,17 +61,21 @@ const pendingPreviews = new Map();     // token -> { guildId, userId, kind, acti
 let sweeperTimer = null;
 
 function parsePrivateDuration(value, allowZero = false) {
-  const match = /^(\d+)([hdm])$/i.exec(String(value || '').trim());
-  if (!match) throw new Error('Use a duration like `1h`, `7d`, `30d`, or `3m` (1m = 30 days).');
-  const mult = { h: HOUR, d: DAY, m: MONTH }[match[2].toLowerCase()];
+  const raw = String(value || '').trim().toLowerCase();
+  if (/^(perm|permanent|forever|inf|infinity)$/.test(raw)) return PERMANENT_MS;
+  if (allowZero && /^(off|none|0|0[hdwm])$/.test(raw)) return 0;
+  const match = /^(\d+)\s*(h|d|w|m)$/i.exec(raw);
+  if (!match) throw new Error('Use a duration like `7d`, `3w`, `1m`, `6m`, `permanent`' + (allowZero ? ', or `off`.' : ' (1m = 30 days).'));
+  const mult = { h: HOUR, d: DAY, w: WEEK, m: MONTH }[match[2].toLowerCase()];
   const amount = Number(match[1]) * mult;
   if (!Number.isSafeInteger(amount)) throw new Error('Duration is too large.');
   if (amount < (allowZero ? 0 : 1)) throw new Error('Duration must be positive.');
-  if (amount > MAX_DURATION) throw new Error('Duration cannot exceed 3650 days.');
+  if (amount > MAX_DURATION) throw new Error('Duration cannot exceed 3650 days (use `permanent`).');
   return amount;
 }
 
 function formatPrivateDuration(ms, fallback = '0 days') {
+  if (isPermanentMs(ms)) return 'Permanent';
   const days = Math.floor(ms / DAY);
   const hours = Math.floor((ms % DAY) / HOUR);
   const months = Math.floor(days / 30);
@@ -170,6 +193,9 @@ function channelTopic(resource, graceUntil = null) {
     const gEnd = Math.floor(graceUntil / 1000);
     return `Dike:${resource.token} · Boost Grace (7d) · Re-boost 2x before <t:${gEnd}:R>`;
   }
+  if (isPermanentMs(resource.expiresAt)) {
+    return `Dike:${resource.token} · Permanent Perk · Start <t:${start}:R>`;
+  }
   if (resource.boostBound && resource.expiresAt && resource.expiresAt > Date.now()) {
     const end = Math.floor(resource.expiresAt / 1000);
     return `Dike:${resource.token} · Boost + Donor perk · Start <t:${start}:R> · Donor ends <t:${end}:R>`;
@@ -183,6 +209,7 @@ function channelTopic(resource, graceUntil = null) {
 
 function formatExpiryLabel(resource, graceUntil = null) {
   if (!resource) return 'Expired';
+  if (isPermanentMs(resource.expiresAt)) return '**Permanent** *(Never expires)*';
   if (resource.boostBound && graceUntil && graceUntil > Date.now()) {
     return `Grace Period ends <t:${Math.ceil(graceUntil / 1000)}:R> *(re-boost 2x to keep)*`;
   }
@@ -290,7 +317,7 @@ async function notifyPrivateGrant(guild, userId, items, { skipChannel = false, s
     const label = it.kind === 'channel' ? 'private channel' : 'custom role';
     const dur = formatPrivateDuration(it.amount, 'under an hour');
     const detail = it.delivery === 'active'
-      ? `Active item extended · New expiry <t:${Math.ceil(it.expiresAt / 1000)}:F>`
+      ? (isPermanentMs(it.expiresAt) ? 'Active item upgraded to **Permanent**' : `Active item extended · New expiry <t:${Math.ceil(it.expiresAt / 1000)}:F>`)
       : `Added to your \`-mail\` inbox`;
     return `• **${dur}** of ${label} time — ${detail}${it.reason ? ` *(${it.reason})*` : ''}`;
   });
@@ -389,7 +416,7 @@ async function reconcileMember(guild, userId) {
 
     const inGrace = Boolean(res.boostBound && state.boostGraceUntil && now < state.boostGraceUntil);
     const boostProtects = Boolean(res.boostBound && (boostQualified || inGrace));
-    const expired = !boostProtects && (res.status === 'deleting' || !res.expiresAt || res.expiresAt <= now);
+    const expired = !boostProtects && !isPermanentMs(res.expiresAt) && (res.status === 'deleting' || !res.expiresAt || res.expiresAt <= now);
 
     if (expired) {
       const item = res.id
@@ -436,17 +463,21 @@ async function syncPrivateMember(member, { isBackfill = false } = {}) {
 
       for (const kind of KINDS) {
         const amount = Number(rule[kind] || 0);
-        if (amount <= 0) continue;
-        if (!DB.markPrivateIssued(guild.id, member.id, roleId, kind)) continue;
+        if (!hasPrivateTime(amount)) continue;
+        if (!DB.markPrivateIssued(guild.id, member.id, roleId, kind, amount)) continue;
 
         const existing = state.resources[kind];
-        if (existing?.status === 'active' && (existing.expiresAt > now || existing.boostBound)) {
-          existing.expiresAt = (existing.expiresAt && existing.expiresAt > now) ? (existing.expiresAt + amount) : (now + amount);
+        if (existing?.status === 'active' && (isExpiryActive(existing.expiresAt, now) || existing.boostBound)) {
+          existing.expiresAt = isPermanentMs(amount) || isPermanentMs(existing.expiresAt)
+            ? PERMANENT_MS
+            : (existing.expiresAt && existing.expiresAt > now)
+              ? (existing.expiresAt + amount)
+              : (now + amount);
           existing.silent = false;
           if (kind === 'channel') activeExtendedChannel = true;
           grants.push({ kind, amount, delivery: 'active', expiresAt: existing.expiresAt, reason: roleName });
         } else {
-          state.bank[kind] = (state.bank[kind] || 0) + amount;
+          state.bank[kind] = addDurationMs(state.bank[kind] || 0, amount);
           state.revision++;
           grants.push({ kind, amount, delivery: 'mailbox', reason: roleName });
         }
@@ -481,6 +512,150 @@ async function backfillRewardRoles(guild, roleIds) {
   }
 }
 
+function applyMemberRewardDelta(state, kind, prevMs, newMs, now = Date.now()) {
+  const curPrev = Number(prevMs || 0);
+  const curNew = Number(newMs || 0);
+  if (curPrev === curNew) return false;
+
+  const active = state.resources[kind];
+  const hasActive = active?.status === 'active' && (isExpiryActive(active.expiresAt, now) || active.boostBound);
+
+  if (isPermanentMs(curNew)) {
+    if (hasActive) {
+      active.expiresAt = PERMANENT_MS;
+      active.silent = false;
+    } else {
+      state.bank[kind] = PERMANENT_MS;
+    }
+    state.revision++;
+    return true;
+  }
+
+  if (isPermanentMs(curPrev)) {
+    if (hasActive && isPermanentMs(active.expiresAt)) {
+      active.expiresAt = curNew > 0 ? ((active.startedAt || now) + curNew) : now;
+      if (curNew <= 0 && !active.boostBound) active.status = 'deleting';
+    } else if (isPermanentMs(state.bank[kind])) {
+      state.bank[kind] = Math.max(0, curNew);
+    }
+    state.revision++;
+    return true;
+  }
+
+  const diff = curNew - curPrev;
+  if (diff > 0) {
+    if (hasActive && !isPermanentMs(active.expiresAt)) {
+      active.expiresAt = (active.expiresAt && active.expiresAt > now) ? (active.expiresAt + diff) : (now + diff);
+      active.silent = false;
+    } else if (!isPermanentMs(state.bank[kind])) {
+      state.bank[kind] = (state.bank[kind] || 0) + diff;
+    }
+    state.revision++;
+    return true;
+  }
+
+  let shrink = Math.abs(diff);
+  if ((state.bank[kind] || 0) > 0) {
+    const take = Math.min(state.bank[kind], shrink);
+    state.bank[kind] -= take;
+    shrink -= take;
+  }
+  if (shrink > 0 && hasActive && !isPermanentMs(active.expiresAt)) {
+    active.expiresAt = Math.max(now, (active.expiresAt || now) - shrink);
+    if (curNew === 0 && active.expiresAt <= now && !active.boostBound) {
+      active.status = 'deleting';
+    }
+  }
+  state.revision++;
+  return true;
+}
+
+async function syncRoleRewardDelta(guild, roleId, prevRule = {}, nextRule = {}) {
+  const members = await guild.members.fetch().catch(() => null);
+  const candidateIds = new Set();
+  if (members) {
+    for (const m of members.values()) {
+      if (!m.user?.bot && m.roles.cache.has(roleId)) candidateIds.add(m.id);
+    }
+  }
+  for (const { userId } of DB.getAllPrivateMembers(guild.id)) {
+    if (KINDS.some(k => DB.getPrivateIssuedValue(guild.id, userId, roleId, k))) {
+      candidateIds.add(userId);
+    }
+  }
+
+  let updatedCount = 0;
+  for (const userId of candidateIds) {
+    const member = members?.get(userId) || await guild.members.fetch(userId).catch(() => null);
+    const hasRole = Boolean(member && !member.user?.bot && member.roles.cache.has(roleId));
+
+    const didChange = await withMemberLock(guild.id, userId, async () => {
+      await reconcileMember(guild, userId);
+      const state = DB.getPrivateMember(guild.id, userId);
+      const now = Date.now();
+      let changed = false;
+
+      for (const kind of KINDS) {
+        const prevRuleMs = Number(prevRule?.[kind] || 0);
+        const targetMs = hasRole ? Number(nextRule?.[kind] || 0) : 0;
+        const recorded = DB.getPrivateIssuedValue(guild.id, userId, roleId, kind);
+
+        if (!recorded) {
+          if (hasRole && hasPrivateTime(targetMs) && DB.markPrivateIssued(guild.id, userId, roleId, kind, targetMs)) {
+            if (applyMemberRewardDelta(state, kind, 0, targetMs, now)) changed = true;
+          }
+          continue;
+        }
+
+        const effectivePrev = recorded === true ? prevRuleMs : Number(recorded || 0);
+        if (effectivePrev !== targetMs) {
+          if (applyMemberRewardDelta(state, kind, effectivePrev, targetMs, now)) changed = true;
+          DB.setPrivateIssuedValue(guild.id, userId, roleId, kind, hasPrivateTime(targetMs) ? targetMs : 0);
+        }
+      }
+
+      if (changed) {
+        DB.savePrivateMember(guild.id, userId, state);
+        await reconcileMember(guild, userId);
+      }
+      return changed;
+    }).catch(() => false);
+
+    if (didChange) updatedCount++;
+  }
+  return updatedCount;
+}
+
+async function reverseIssuedRoleRewards(guild, userId, roleIds) {
+  if (!roleIds?.length) return false;
+  const settings = DB.getPrivateSettings(guild.id);
+  return withMemberLock(guild.id, userId, async () => {
+    await reconcileMember(guild, userId);
+    const state = DB.getPrivateMember(guild.id, userId);
+    const now = Date.now();
+    let changed = false;
+
+    for (const roleId of roleIds) {
+      const rule = settings.rewards?.[roleId] || {};
+      for (const kind of KINDS) {
+        const recorded = DB.getPrivateIssuedValue(guild.id, userId, roleId, kind);
+        if (!recorded) continue;
+        const issuedMs = recorded === true ? Number(rule[kind] || 0) : Number(recorded || 0);
+        if (hasPrivateTime(issuedMs)) {
+          if (applyMemberRewardDelta(state, kind, issuedMs, 0, now)) changed = true;
+        }
+        DB.setPrivateIssuedValue(guild.id, userId, roleId, kind, 0);
+      }
+    }
+
+    if (changed) {
+      DB.savePrivateMember(guild.id, userId, state);
+      await reconcileMember(guild, userId);
+    }
+    return changed;
+  }).catch(() => false);
+}
+
 async function claimPrivateItem(guild, userId, kind, input, expectedRevision) {
   if (!KINDS.includes(kind)) throw new Error('Unknown reward type.');
   input = validatePrivateInput(kind, input);
@@ -493,8 +668,8 @@ async function claimPrivateItem(guild, userId, kind, input, expectedRevision) {
     if (state.resources[kind]) throw new Error('You already have this active item; new rewards extend it automatically.');
     const amount = state.bank[kind] || 0;
     const hasBoostPerk = Boolean(state.boostBank[kind]);
-    if (amount <= 0 && !hasBoostPerk) throw new Error('No unclaimed time available for this item.');
-    if (hasBoostPerk && amount <= 0) {
+    if (!hasPrivateTime(amount) && !hasBoostPerk) throw new Error('No unclaimed time available for this item.');
+    if (hasBoostPerk && !hasPrivateTime(amount)) {
       const member = await guild.members.fetch(userId).catch(() => null);
       if (!member?.premiumSinceTimestamp) {
         state.boostBank[kind] = false;
@@ -507,9 +682,9 @@ async function claimPrivateItem(guild, userId, kind, input, expectedRevision) {
     const settings = DB.getPrivateSettings(guild.id);
     const now = Date.now();
     const token = crypto.randomBytes(8).toString('hex');
-    const giftUsed = Math.min(amount, state.giftBank?.[kind] || 0);
+    const giftUsed = isPermanentMs(amount) ? 0 : Math.min(amount, state.giftBank?.[kind] || 0);
     const silent = amount > 0 && amount === giftUsed;
-    const expiresAt = amount > 0 ? (now + amount) : null;
+    const expiresAt = isPermanentMs(amount) ? PERMANENT_MS : amount > 0 ? (now + amount) : null;
 
     let created;
     if (kind === 'channel') {
@@ -630,12 +805,12 @@ async function giftOrExtendPrivate(guild, userId, changes, { isGift = false } = 
 
     for (const { kind, amount } of changes) {
       const res = state.resources[kind];
-      if (res?.status === 'active' && res.expiresAt > now) {
-        res.expiresAt += amount;
+      if (res?.status === 'active' && isExpiryActive(res.expiresAt, now)) {
+        res.expiresAt = addDurationMs(res.expiresAt, amount);
         notices.push({ kind, amount, delivery: 'active', expiresAt: res.expiresAt, reason: isGift ? 'Gift from owner' : 'Staff extension' });
       } else {
-        state.bank[kind] = (state.bank[kind] || 0) + amount;
-        if (isGift) state.giftBank[kind] = (state.giftBank[kind] || 0) + amount;
+        state.bank[kind] = addDurationMs(state.bank[kind] || 0, amount);
+        if (isGift && !isPermanentMs(amount)) state.giftBank[kind] = (state.giftBank[kind] || 0) + amount;
         state.revision++;
         notices.push({ kind, amount, delivery: 'mailbox', reason: isGift ? 'Gift from owner' : 'Staff credit' });
       }
@@ -667,6 +842,8 @@ async function grantTwoBoostPerks(guild, userId, extendMs = MONTH) {
       if (active?.status === 'active') {
         if (active.boostBound) {
           results.push({ kind, mode: 'already_boost_active' });
+        } else if (isPermanentMs(active.expiresAt)) {
+          results.push({ kind, mode: 'already_boost_active' });
         } else if (active.expiresAt && active.expiresAt > now) {
           // Existing donation channel/role: extend duration instead of creating a duplicate
           active.expiresAt += extendMs;
@@ -678,6 +855,8 @@ async function grantTwoBoostPerks(guild, userId, extendMs = MONTH) {
           if (kind === 'channel') extendedChannelTopic = true;
           results.push({ kind, mode: 'boost_activated' });
         }
+      } else if (isPermanentMs(banked)) {
+        results.push({ kind, mode: 'already_boost_mailbox' });
       } else if (banked > 0) {
         // Existing unclaimed donor time in -mail: increase its duration
         state.bank[kind] += extendMs;
@@ -753,7 +932,7 @@ async function revokeBoostPerks(guild, userId, { immediate = false, reason = 'Bo
       if (!res?.boostBound) continue;
 
       res.boostBound = false;
-      if (res.expiresAt && res.expiresAt > now) {
+      if (isExpiryActive(res.expiresAt, now)) {
         keptKinds.push(kind);
         if (kind === 'channel' && res.id) {
           const ch = await guild.channels.fetch(res.id).catch(() => null);
@@ -799,9 +978,11 @@ async function extendBoostGraceOrTime(guild, userId, amountMs) {
     for (const kind of KINDS) {
       const res = state.resources[kind];
       if (!res || res.status !== 'active') continue;
-      if (res.boostBound && (!res.expiresAt || res.expiresAt <= now)) {
+      if (res.boostBound && (!res.expiresAt || (!isPermanentMs(res.expiresAt) && res.expiresAt <= now))) {
         res.expiresAt = now + amountMs;
         notes.push(`**${kind}** protected with **+${formatPrivateDuration(amountMs)}** timed buffer (ends <t:${Math.ceil(res.expiresAt / 1000)}:R>)`);
+      } else if (isPermanentMs(res.expiresAt)) {
+        // Already permanent
       } else if (res.expiresAt && res.expiresAt > now) {
         res.expiresAt += amountMs;
         notes.push(`**${kind}** expiry extended → <t:${Math.ceil(res.expiresAt / 1000)}:R>`);
@@ -816,7 +997,9 @@ async function extendBoostGraceOrTime(guild, userId, amountMs) {
       const hasBank = KINDS.some(k => state.boostBank?.[k] || (state.bank?.[k] || 0) > 0);
       if (hasBank) {
         for (const kind of KINDS) {
-          state.bank[kind] = (state.bank[kind] || 0) + amountMs;
+          if (!isPermanentMs(state.bank?.[kind])) {
+            state.bank[kind] = (state.bank[kind] || 0) + amountMs;
+          }
         }
         notes.push(`Added **+${formatPrivateDuration(amountMs)}** to Mail balance for channel & role`);
       }
@@ -948,7 +1131,7 @@ async function sendPrivateMeCard(target, guildId, userId) {
   const cfg = DB.getConfig(guildId);
   const state = DB.getPrivateMember(guildId, userId);
   const now = Date.now();
-  const active = KINDS.filter(k => state.resources[k]?.status === 'active' && (state.resources[k].boostBound || state.resources[k].expiresAt > now));
+  const active = KINDS.filter(k => state.resources[k]?.status === 'active' && (state.resources[k].boostBound || isExpiryActive(state.resources[k].expiresAt, now)));
   const sp = getStyleEmoji(cfg, 'sparkle', 'softBowTwin');
 
   const lines = active.length
@@ -1048,7 +1231,7 @@ async function handlePrivateInteraction(client, interaction) {
       const state = DB.getPrivateMember(guildId, userId);
       state.boostBank ||= { channel: false, role: false };
       if (state.revision !== Number(revOrToken)) throw new Error('This panel is outdated — open `-mail` again.');
-      if (action === 'claim' && (!KINDS.includes(kind) || (!(state.bank[kind] > 0) && !state.boostBank[kind]) || state.resources[kind])) {
+      if (action === 'claim' && (!KINDS.includes(kind) || (!hasPrivateTime(state.bank[kind]) && !state.boostBank[kind]) || state.resources[kind])) {
         throw new Error('This reward is not currently claimable.');
       }
       if (action === 'edit') {
@@ -1156,10 +1339,10 @@ async function handlePrivateInteraction(client, interaction) {
       }
       const state = DB.getPrivateMember(guildId, userId);
       state.boostBank ||= { channel: false, role: false };
-      const dur = state.boostBank[kind] && !(state.bank[kind] > 0)
+      const dur = state.boostBank[kind] && !hasPrivateTime(state.bank[kind])
         ? 'While Boosting'
-        : state.boostBank[kind] && (state.bank[kind] > 0)
-          ? `While Boosting + ${formatPrivateDuration(state.bank[kind])}`
+        : state.boostBank[kind] && hasPrivateTime(state.bank[kind])
+          ? (isPermanentMs(state.bank[kind]) ? 'Permanent' : `While Boosting + ${formatPrivateDuration(state.bank[kind])}`)
           : formatPrivateDuration(state.bank[kind] || 0);
       const token = crypto.randomBytes(8).toString('hex');
       pendingPreviews.set(token, {
@@ -1375,24 +1558,29 @@ async function handlePrivatePrefixCommand(message, args, cfg) {
       if (!roleId || ![2, 4].includes(pairs.length)) {
         throw new Error('Usage: `-private reward @role <channel|role> <duration> [<channel|role> <duration>]` (`0d` removes)');
       }
-      const updated = { ...(settings.rewards[roleId] || {}) };
+      const prevRule = { ...(settings.rewards[roleId] || {}) };
+      const updated = { ...prevRule };
       const changes = [];
       for (let i = 0; i < pairs.length; i += 2) {
         const k = String(pairs[i]).toLowerCase();
         if (!KINDS.includes(k)) throw new Error('Kind must be `channel` or `role`.');
         const amt = parsePrivateDuration(pairs[i + 1], true);
-        if (amt > 0) updated[k] = amt;
+        if (hasPrivateTime(amt)) updated[k] = amt;
         else delete updated[k];
         changes.push({ k, amt });
       }
       if (Object.keys(updated).length) settings.rewards[roleId] = updated;
       else delete settings.rewards[roleId];
       DB.savePrivateSettings(gid, settings);
-      if (changes.some(c => c.amt > 0)) {
-        void backfillRewardRoles(message.guild, [roleId]).catch(() => {});
-      }
+      void syncRoleRewardDelta(message.guild, roleId, prevRule, updated).catch(() => {});
+      void (async () => {
+        try {
+          const { postOrRefreshStaticPanel } = require('./serverPanels');
+          await postOrRefreshStaticPanel(message.guild, 'donationperks').catch(() => {});
+        } catch (_) {}
+      })();
       return sendV2(message.channel, v2Notice(
-        `✅ Updated <@&${roleId}> rewards: ${changes.map(c => c.amt ? `${c.k} ${formatPrivateDuration(c.amt)}` : `${c.k} removed`).join(', ')}.`
+        `✅ Updated <@&${roleId}> rewards: ${changes.map(c => hasPrivateTime(c.amt) ? `${c.k} ${formatPrivateDuration(c.amt)}` : `${c.k} removed`).join(', ')}.`
       ), { allowedMentions: { parse: [] } });
     }
 
@@ -1421,9 +1609,12 @@ async function handlePrivatePrefixCommand(message, args, cfg) {
         if (targetId && userId !== targetId) continue;
         for (const k of KINDS) {
           if (state.resources[k]?.status === 'active') {
-            lines.push(`<@${userId}> · ${k} · expires <t:${Math.floor(state.resources[k].expiresAt / 1000)}:R>`);
+            const expTxt = isPermanentMs(state.resources[k].expiresAt)
+              ? '**Permanent**'
+              : `expires <t:${Math.floor(state.resources[k].expiresAt / 1000)}:R>`;
+            lines.push(`<@${userId}> · ${k} · ${expTxt}`);
           }
-          if ((state.bank[k] || 0) > 0) {
+          if (hasPrivateTime(state.bank[k])) {
             lines.push(`<@${userId}> · ${k} mail balance · **${formatPrivateDuration(state.bank[k])}**`);
           }
         }
@@ -1475,14 +1666,22 @@ async function handlePrivatePrefixCommand(message, args, cfg) {
 
 module.exports = {
   KINDS,
+  DAY,
+  WEEK,
   MONTH,
+  PERMANENT_MS,
   BOOST_GRACE_MS,
   EDIT_COOLDOWN_MS,
+  isPermanentMs,
+  hasPrivateTime,
+  isExpiryActive,
   parsePrivateDuration,
   formatPrivateDuration,
   parseRoleColorInput,
   syncPrivateMember,
   backfillRewardRoles,
+  syncRoleRewardDelta,
+  reverseIssuedRoleRewards,
   giftOrExtendPrivate,
   grantTwoBoostPerks,
   revokeBoostPerks,

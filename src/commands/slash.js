@@ -46,13 +46,14 @@ const {
 const { refreshAllLiveBoards } = require('../features/styleRefresh');
 const { sendMailBox, handleMailInteraction } = require('../features/mail');
 const {
-  getDonationTiers, getDonationRecipientId, syncDonorTierRoles, applyDonationRecord,
-  scanDonationChannelHistory, updateDonationLeaderboard, scheduleDonationLeaderboard,
+  formatCompactCowoncy, getDonationTiers, ensureDefaultDonationTiers, getDonationRecipientId,
+  syncDonorTierRoles, syncAllDonorsToCurrentTiers, upsertDonationTier, refreshDonationPanelsNow,
+  applyDonationRecord, scanDonationChannelHistory, updateDonationLeaderboard, scheduleDonationLeaderboard,
   sendDonationMeCard, handleDonationMeInteraction, buildDonationStatusPanel, sendDonationLeaderboardCard,
 } = require('../features/donations');
 const {
-  KINDS, MONTH, parsePrivateDuration, formatPrivateDuration,
-  syncPrivateMember, backfillRewardRoles, giftOrExtendPrivate, revokeAllPrivateRewards,
+  KINDS, MONTH, isPermanentMs, hasPrivateTime, parsePrivateDuration, formatPrivateDuration,
+  syncPrivateMember, backfillRewardRoles, syncRoleRewardDelta, giftOrExtendPrivate, revokeAllPrivateRewards,
   sendPrivateMeCard, sendPrivateEditPrompt, handlePrivateInteraction,
 } = require('../features/privateRewards');
 const {
@@ -660,9 +661,12 @@ function buildSlashCommands() {
     )
     .addSubcommand(s => s
       .setName('setup')
-      .setDescription('Add or update a stacking donor tier role threshold')
+      .setDescription('Add or customize a donor tier threshold, perk description, and channel/role times')
       .addStringOption(o => o.setName('threshold').setDescription('Required cumulative cowoncy (e.g. 5m, 10m, 50m)').setRequired(true))
       .addRoleOption(o => o.setName('role').setDescription('Role to grant at this threshold').setRequired(true))
+      .addStringOption(o => o.setName('description').setDescription('Perk description for the panel ("clear" to empty)'))
+      .addStringOption(o => o.setName('channel_time').setDescription('Private Channel reward duration (e.g. 21d, 1m, permanent, off)'))
+      .addStringOption(o => o.setName('role_time').setDescription('Custom Role reward duration (e.g. 21d, 1m, permanent, off)'))
     )
     .addSubcommand(s => s
       .setName('remove')
@@ -719,8 +723,8 @@ function buildSlashCommands() {
       .setName('reward')
       .setDescription('Link a donor tier role to private channel / custom role timed rewards')
       .addRoleOption(o => o.setName('tier_role').setDescription('Donor tier role').setRequired(true))
-      .addStringOption(o => o.setName('channel_duration').setDescription('e.g. 7d, 14d, 30d, or "off"'))
-      .addStringOption(o => o.setName('role_duration').setDescription('e.g. 7d, 14d, 30d, or "off"'))
+      .addStringOption(o => o.setName('channel_duration').setDescription('e.g. 21d, 1m, permanent, or "off"'))
+      .addStringOption(o => o.setName('role_duration').setDescription('e.g. 21d, 1m, permanent, or "off"'))
     )
     .addSubcommand(s => s
       .setName('gift')
@@ -1107,8 +1111,15 @@ function buildSlashCommands() {
     )
     .addSubcommand(s => s
       .setName('donation-perks')
-      .setDescription('Post the Cowoncy Donation Roles & Perks panel in a channel')
-      .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
+      .setDescription('Post the Donation Perks panel or customize any tier amount, description & channel/role time')
+      .addChannelOption(o => o.setName('channel').setDescription('Target channel to post/move the panel (defaults to current)').addChannelTypes(...TEXT_CH))
+      .addRoleOption(o => o.setName('tier').setDescription('Donor tier role to add or edit'))
+      .addStringOption(o => o.setName('amount').setDescription('Required cumulative cowoncy for this tier (e.g. 100k, 2.5m, 50m)'))
+      .addStringOption(o => o.setName('description').setDescription('Description shown for this tier ("clear" to empty)'))
+      .addStringOption(o => o.setName('channel_time').setDescription('Private Channel reward time (e.g. 21d, 1m, permanent, off)'))
+      .addStringOption(o => o.setName('role_time').setDescription('Custom Role reward time (e.g. 21d, 1m, permanent, off)'))
+      .addBooleanOption(o => o.setName('remove').setDescription('Remove the chosen tier from donor tiers & rewards'))
+      .addBooleanOption(o => o.setName('seed_defaults').setDescription('Reset/populate the 10 standard OwO Town tiers (100K–50M)'))
     )
     .addSubcommand(s => s
       .setName('rules')
@@ -1993,6 +2004,7 @@ async function handleDonateSlash(interaction) {
       syncPrivateMember,
     });
 
+    await refreshDonationPanelsNow(interaction.guild);
     return replyV2(interaction, v2Notice(
       `✅ Donation channel set to <#${ch.id}> (recipient: <@${res.recipientId}>).\n` +
       `• Scanned **${res.scannedMessages}** messages · Recorded **${res.recordedCount}** transfers (**${fmt(res.totalAdded)}** cowoncy from **${res.donorCount}** donors)\n` +
@@ -2014,6 +2026,7 @@ async function handleDonateSlash(interaction) {
           clearPrevious: true,
           syncPrivateMember,
         });
+        await refreshDonationPanelsNow(interaction.guild);
         return replyV2(interaction, v2Notice(
           `✅ Recipient updated to <@${user.id}> and rescanned <#${ch.id}>.\n` +
           `• Recorded **${res.recordedCount}** transfers (**${fmt(res.totalAdded)}** cowoncy from **${res.donorCount}** donors) and updated the leaderboard.`
@@ -2021,6 +2034,7 @@ async function handleDonateSlash(interaction) {
       }
     }
 
+    await refreshDonationPanelsNow(interaction.guild);
     return replyV2(interaction, v2Notice(`✅ Donation recipient set to <@${user.id}>.`), { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid });
   }
 
@@ -2028,21 +2042,35 @@ async function handleDonateSlash(interaction) {
     const rawThreshold = interaction.options.getString('threshold', true).replace(/,/g, '');
     const threshold = parseAmount(rawThreshold);
     const role = interaction.options.getRole('role', true);
+    const description = interaction.options.getString('description');
+    const channelTime = interaction.options.getString('channel_time');
+    const roleTime = interaction.options.getString('role_time');
     if (!threshold || threshold <= 0) {
       return replyV2(interaction, v2Notice('❌ Invalid threshold amount. Examples: `5m`, `10m`, `50m`.'), { ephemeral: true });
     }
-    if (role.id === gid || role.managed) {
-      return replyV2(interaction, v2Notice('❌ Choose a regular assignable role (not `@everyone` or bot-managed).'), { ephemeral: true });
+
+    await interaction.deferReply({ ephemeral: true });
+    try {
+      const res = await upsertDonationTier({
+        guild: interaction.guild,
+        role,
+        threshold,
+        description: description !== null ? description : undefined,
+        channelTime: channelTime !== null ? channelTime : undefined,
+        roleTime: roleTime !== null ? roleTime : undefined,
+      });
+      const details = [
+        `• Amount: **${formatCompactCowoncy(res.tier.threshold)}** cowoncy`,
+        `• Channel Time: **${hasPrivateTime(res.channelMs) ? formatPrivateDuration(res.channelMs) : 'None'}** · Role Time: **${hasPrivateTime(res.roleMs) ? formatPrivateDuration(res.roleMs) : 'None'}**`,
+        res.tier.description ? `• Description: *${res.tier.description}*` : null,
+        `• Live sync: **${res.donorSync.granted}** granted, **${res.donorSync.removed}** removed, **${res.syncedHolders}** reward holder(s) adjusted, panels updated.`,
+      ].filter(Boolean);
+      return replyV2(interaction, v2Notice(
+        `✅ Donor tier updated: <@&${role.id}>\n${details.join('\n')}`
+      ), { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid });
+    } catch (err) {
+      return replyV2(interaction, v2Notice(`❌ ${err.message}`), { ephemeral: true });
     }
-
-    const tiers = getDonationTiers(cfg).filter(t => t.threshold !== threshold && t.roleId !== role.id);
-    tiers.push({ threshold, roleId: role.id });
-    tiers.sort((a, b) => a.threshold - b.threshold);
-    DB.setConfigField(gid, 'donation_tiers', tiers);
-
-    return replyV2(interaction, v2Notice(
-      `✅ Donor tier configured: <@&${role.id}> at **${fmt(threshold)}** cowoncy.\nRun \`/donate retry\` anytime to sync existing donors into new tiers.`
-    ), { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid });
   }
 
   if (sub === 'remove') {
@@ -2057,8 +2085,13 @@ async function handleDonateSlash(interaction) {
     if (remaining.length === existing.length) {
       return replyV2(interaction, v2Notice('❌ No matching donor tier was found.'), { ephemeral: true });
     }
+    await interaction.deferReply({ ephemeral: true });
     DB.setConfigField(gid, 'donation_tiers', remaining);
-    return replyV2(interaction, v2Notice(`✅ Removed matching donor tier(s). Remaining tiers: **${remaining.length}**.`), { ephemeral: true });
+    const syncRes = await syncAllDonorsToCurrentTiers(interaction.guild);
+    await refreshDonationPanelsNow(interaction.guild);
+    return replyV2(interaction, v2Notice(
+      `✅ Removed matching donor tier(s). Remaining tiers: **${remaining.length}** · Live sync: **${syncRes.granted}** granted, **${syncRes.removed}** removed.`
+    ), { ephemeral: true });
   }
 
   if (sub === 'add') {
@@ -2214,26 +2247,24 @@ async function handlePrivateSlash(interaction) {
     }
 
     try {
-      const updated = { ...(settings.rewards?.[role.id] || {}) };
-      let added = false;
+      const prevRule = { ...(settings.rewards?.[role.id] || {}) };
+      const updated = { ...prevRule };
       for (const [k, raw] of [['channel', chDur], ['role', rlDur]]) {
         if (!raw) continue;
-        if (raw.trim().toLowerCase() === 'off') {
-          delete updated[k];
-        } else {
-          const ms = parsePrivateDuration(raw, true);
-          if (ms > 0) { updated[k] = ms; added = true; }
-          else delete updated[k];
-        }
+        const ms = parsePrivateDuration(raw, true);
+        if (hasPrivateTime(ms)) updated[k] = ms;
+        else delete updated[k];
       }
       if (Object.keys(updated).length) settings.rewards[role.id] = updated;
       else delete settings.rewards[role.id];
       DB.savePrivateSettings(gid, settings);
-      if (added) void backfillRewardRoles(interaction.guild, [role.id]).catch(() => {});
+      await interaction.deferReply({ ephemeral: true });
+      const synced = await syncRoleRewardDelta(interaction.guild, role.id, prevRule, updated);
+      await refreshDonationPanelsNow(interaction.guild);
       const summary = Object.keys(updated).length
         ? Object.entries(updated).map(([k, ms]) => `${k}: **${formatPrivateDuration(ms)}**`).join(' · ')
         : 'All private perks removed for this role';
-      return replyV2(interaction, v2Notice(`✅ Updated <@&${role.id}> ⋮ ${summary}`), { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid });
+      return replyV2(interaction, v2Notice(`✅ Updated <@&${role.id}> ⋮ ${summary} (synced **${synced}** member(s) & refreshed panels)`), { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid });
     } catch (err) {
       return replyV2(interaction, v2Notice(`❌ ${err.message}`), { ephemeral: true });
     }
@@ -2270,9 +2301,12 @@ async function handlePrivateSlash(interaction) {
     for (const { userId, state } of DB.getAllPrivateMembers(gid)) {
       for (const k of KINDS) {
         if (state.resources[k]?.status === 'active') {
-          lines.push(`<@${userId}> · ${k} · expires <t:${Math.floor(state.resources[k].expiresAt / 1000)}:R>`);
+          const expTxt = isPermanentMs(state.resources[k].expiresAt)
+            ? '**Permanent**'
+            : `expires <t:${Math.floor(state.resources[k].expiresAt / 1000)}:R>`;
+          lines.push(`<@${userId}> · ${k} · ${expTxt}`);
         }
-        if ((state.bank[k] || 0) > 0) {
+        if (hasPrivateTime(state.bank[k])) {
           lines.push(`<@${userId}> · ${k} mail balance · **${formatPrivateDuration(state.bank[k])}**`);
         }
       }
@@ -2771,10 +2805,102 @@ async function handleSlashInteraction(client, interaction) {
     const sub = interaction.options.getSubcommand(true);
     await interaction.deferReply({ ephemeral: true });
 
+    if (sub === 'donation-perks') {
+      const ch = interaction.options.getChannel('channel');
+      const tierRole = interaction.options.getRole('tier');
+      const rawAmount = interaction.options.getString('amount');
+      const description = interaction.options.getString('description');
+      const channelTime = interaction.options.getString('channel_time');
+      const roleTime = interaction.options.getString('role_time');
+      const removeFlag = interaction.options.getBoolean('remove') ?? false;
+      const seedDefaults = interaction.options.getBoolean('seed_defaults') ?? false;
+
+      const hasTierEdit = Boolean(
+        tierRole || rawAmount !== null || description !== null || channelTime !== null || roleTime !== null || removeFlag
+      );
+
+      if (seedDefaults) {
+        const seeded = ensureDefaultDonationTiers(interaction.guild, { force: true });
+        await syncAllDonorsToCurrentTiers(interaction.guild);
+        await refreshDonationPanelsNow(interaction.guild);
+        if (!ch && !hasTierEdit) {
+          return replyV2(interaction, v2Notice(
+            `✅ Seeded **${seeded.length}** standard Donation Perks tiers, synced donor roles & private rewards, and refreshed the panel.`
+          ), { ephemeral: true });
+        }
+      }
+
+      const logLines = [];
+      if (hasTierEdit) {
+        if (!tierRole) {
+          return replyV2(interaction, v2Notice('❌ Select a `tier` role to customize its amount, description, or channel/role times.'), { ephemeral: true });
+        }
+        let parsedThreshold = null;
+        if (rawAmount !== null) {
+          parsedThreshold = parseAmount(rawAmount.replace(/,/g, ''));
+          if (!parsedThreshold || parsedThreshold <= 0) {
+            return replyV2(interaction, v2Notice('❌ Invalid `amount`. Examples: `100k`, `2.5m`, `50m`.'), { ephemeral: true });
+          }
+        }
+        try {
+          const res = await upsertDonationTier({
+            guild: interaction.guild,
+            role: tierRole,
+            threshold: parsedThreshold,
+            description: description !== null ? description : undefined,
+            channelTime: channelTime !== null ? channelTime : undefined,
+            roleTime: roleTime !== null ? roleTime : undefined,
+            remove: removeFlag,
+          });
+          if (res.removed) {
+            logLines.push(
+              `✅ Removed donor tier <@&${tierRole.id}>`,
+              `• Stripped role from **${res.strippedCount}** member(s) · Adjusted **${res.syncedHolders}** private reward holder(s)`
+            );
+          } else {
+            logLines.push(
+              `✅ Updated <@&${tierRole.id}> (**${formatCompactCowoncy(res.tier.threshold)}** cowoncy)`,
+              `• Channel Time: **${hasPrivateTime(res.channelMs) ? formatPrivateDuration(res.channelMs) : 'None'}** · Role Time: **${hasPrivateTime(res.roleMs) ? formatPrivateDuration(res.roleMs) : 'None'}**`,
+              ...(res.tier.description ? [`• Description: *${res.tier.description}*`] : []),
+              `• Real-time sync: **${res.donorSync.granted}** granted, **${res.donorSync.removed}** removed, **${res.syncedHolders}** reward holder(s) updated`
+            );
+          }
+        } catch (err) {
+          return replyV2(interaction, v2Notice(`❌ ${err.message}`), { ephemeral: true });
+        }
+      } else {
+        ensureDefaultDonationTiers(interaction.guild);
+      }
+
+      if (ch || !hasTierEdit) {
+        const targetCh = ch || interaction.channel;
+        if (!targetCh?.isTextBased?.()) {
+          return replyV2(interaction, v2Notice('❌ Select a valid text channel.'), { ephemeral: true });
+        }
+        const postRes = await postOrRefreshStaticPanel(interaction.guild, 'donationperks', targetCh);
+        if (postRes.action !== 'posted') {
+          return replyV2(interaction, v2Notice('❌ Failed to post **Donation Perks** panel (check bot permissions).'), { ephemeral: true });
+        }
+        logLines.push(`✅ Posted **Donation Perks** panel in <#${targetCh.id}>.`);
+      } else {
+        const panelChId = DB.getConfig(gid)?.panel_donationperks_channel_id;
+        logLines.push(
+          panelChId
+            ? `• Live panel in <#${panelChId}> refreshed automatically.`
+            : '• Tip: run `/panel donation-perks channel:#donator-perks` when ready to post the panel.'
+        );
+      }
+
+      return replyV2(interaction, v2Notice(logLines.join('\n')), {
+        ephemeral: true,
+        allowedMentions: { parse: [] },
+        guildId: gid,
+      });
+    }
+
     const STATIC_PANEL_SUBS = {
       roadmap: { type: 'roadmap', label: 'OwO Town Roadmap' },
       'role-info': { type: 'roleinfo', label: 'Server Roles Info' },
-      'donation-perks': { type: 'donationperks', label: 'Donation Perks' },
       rules: { type: 'rules', label: 'Server Rules' },
       'hunt-event': { type: 'hunt', label: 'Weekly Hunt Event' },
       'monthly-event': { type: 'monthly', label: 'Monthly Special Event' },

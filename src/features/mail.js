@@ -11,7 +11,7 @@ const {
 } = require('../v2');
 const { getMailPcClaimRows, claimMailPcReward, pcActionWord } = require('./prayCurse');
 const {
-  KINDS, EDIT_COOLDOWN_MS, formatPrivateDuration, syncPrivateMember,
+  KINDS, EDIT_COOLDOWN_MS, formatPrivateDuration, syncPrivateMember, isPermanentMs, hasPrivateTime,
 } = require('./privateRewards');
 const { claimEconMail } = require('./economy');
 
@@ -42,7 +42,7 @@ function buildMailComponents(guildId, userId, interactive = true) {
   ));
 
   const itemKinds = [...new Set([...KINDS, ...Object.keys(state.bank || {}), ...Object.keys(state.boostBank || {}), ...Object.keys(state.resources || {})])]
-    .filter(k => (state.bank?.[k] || 0) > 0 || state.boostBank?.[k] || state.resources?.[k]);
+    .filter(k => hasPrivateTime(state.bank?.[k]) || state.boostBank?.[k] || state.resources?.[k]);
 
   if (!pcClaims.length && !econMails.length && !itemKinds.length) {
     inner.push(
@@ -103,20 +103,24 @@ function buildMailComponents(guildId, userId, interactive = true) {
       let headlineValue;
       if (active?.status === 'active') {
         const ref = kind === 'channel' ? `<#${active.id}>` : `<@&${active.id}>`;
-        const expiryDesc = active.boostBound && (!active.expiresAt || active.expiresAt <= now)
-          ? 'Active while boosting'
-          : active.boostBound
-            ? `Active while boosting · Donor ends <t:${Math.floor(active.expiresAt / 1000)}:R>`
-            : `Expires <t:${Math.floor(active.expiresAt / 1000)}:R>`;
+        const expiryDesc = isPermanentMs(active.expiresAt)
+          ? 'Permanent'
+          : active.boostBound && (!active.expiresAt || active.expiresAt <= now)
+            ? 'Active while boosting'
+            : active.boostBound
+              ? `Active while boosting · Donor ends <t:${Math.floor(active.expiresAt / 1000)}:R>`
+              : `Expires <t:${Math.floor(active.expiresAt / 1000)}:R>`;
         statusLine = `${ref} · ${expiryDesc}`;
         headlineValue = 'Active';
-      } else if (banked > 0 || boostBanked) {
+      } else if (hasPrivateTime(banked) || boostBanked) {
         statusLine = 'Ready to claim · Click to customize';
-        headlineValue = boostBanked && banked > 0
-          ? `While Boosting + ${formatPrivateDuration(banked)}`
-          : boostBanked
-            ? 'While Boosting'
-            : formatPrivateDuration(banked);
+        headlineValue = isPermanentMs(banked)
+          ? 'Permanent'
+          : boostBanked && banked > 0
+            ? `While Boosting + ${formatPrivateDuration(banked)}`
+            : boostBanked
+              ? 'While Boosting'
+              : formatPrivateDuration(banked);
       } else {
         statusLine = 'No unclaimed time';
         headlineValue = 'None';
@@ -134,7 +138,7 @@ function buildMailComponents(guildId, userId, interactive = true) {
             .setCustomId(`prv:claim:${guildId}:${userId}:${state.revision}:${kind}`)
             .setLabel('Claim')
             .setStyle(ButtonStyle.Secondary)
-            .setDisabled((!banked && !boostBanked) || Boolean(active))
+            .setDisabled((!hasPrivateTime(banked) && !boostBanked) || Boolean(active))
         ));
       } else {
         inner.push(v2Text(textLines.join('\n')));

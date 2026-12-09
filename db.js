@@ -961,11 +961,28 @@ function hasPrivateIssued(guildId, userId, roleId, kind) {
   return Boolean(g.issued[`${userId}:${roleId}:${kind}`]);
 }
 
-function markPrivateIssued(guildId, userId, roleId, kind) {
+function getPrivateIssuedValue(guildId, userId, roleId, kind) {
+  const g = ensurePrivateGuild(guildId);
+  const v = g.issued[`${userId}:${roleId}:${kind}`];
+  return v === undefined ? null : v;
+}
+
+function setPrivateIssuedValue(guildId, userId, roleId, kind, val) {
+  const g = ensurePrivateGuild(guildId);
+  const k = `${userId}:${roleId}:${kind}`;
+  if (val === 0 || val === null || val === undefined || val === false) {
+    delete g.issued[k];
+  } else {
+    g.issued[k] = val;
+  }
+  save();
+}
+
+function markPrivateIssued(guildId, userId, roleId, kind, amountMs = true) {
   const g = ensurePrivateGuild(guildId);
   const k = `${userId}:${roleId}:${kind}`;
   if (g.issued[k]) return false;
-  g.issued[k] = true;
+  g.issued[k] = amountMs;
   save();
   return true;
 }
@@ -1479,7 +1496,7 @@ module.exports = {
   getDonorTotal, recordDonationTransfer, getDonorHistory, getDonationLeaderboardRows, getAllGuildDonorIds, clearGuildDonations,
   addMailClaim, getUnclaimedMailForUser, getMailClaimById, markMailClaimed, clearGuildMailClaims,
   getPrivateSettings, savePrivateSettings, getPrivateMember, savePrivateMember, getAllPrivateMembers, getAllPrivateGuildIds,
-  hasPrivateIssued, markPrivateIssued,
+  hasPrivateIssued, getPrivateIssuedValue, setPrivateIssuedValue, markPrivateIssued,
   addModCase, getModCase, getModCasesForUser, getActiveWarningsForUser, updateModCase, deactivateWarningsForUser,
   addModTimer, getAllModTimers, deleteModTimer,
   addAppeal, getAppealById, getAppealByCase, getPendingAppeals, updateAppeal,

@@ -186,7 +186,7 @@ const ADMIN_CATEGORIES = [
     summary: 'Donation tracking, tiers & timed private perks',
     commands: [
       { name: '/donate channel · recipient · lb · rescan', desc: 'Set the single donation channel + recipient (auto-scans full history & creates LB).' },
-      { name: '/donate setup · remove · add · log · status · enable/disable', desc: 'Configure stacking tier roles, manual adjustments, logs, and donation tracking.' },
+      { name: '/donate setup · remove · add · log · status · enable/disable', desc: 'Configure stacking tier roles (amount, description, channel/role times), manual adjustments, and tracking.' },
       { name: '/private setup · reward · extend · revoke · list · log · notice', desc: 'Configure and manage timed private channels & custom gradient roles.' },
       { name: `/private gift  (or ${PREFIX}prv gift @user ...)`, desc: 'Gift or extend a member\'s private channel or custom role duration (Admin/Owner).' },
     ],

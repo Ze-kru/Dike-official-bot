@@ -24,20 +24,40 @@ function makePanelButton({ style, label, customId = null, url = null, emojiStr =
 }
 const { getSelfRolesConfig } = require('./selfRoles');
 const { getEconConfig, saveEconConfig } = require('./economy');
-const { getDonationRecipientId } = require('./donations');
+const {
+  DEFAULT_DONATION_TIERS, formatCompactCowoncy, getDonationTiers, getDonationRecipientId,
+} = require('./donations');
+const {
+  hasPrivateTime, isPermanentMs, formatPrivateDuration,
+} = require('./privateRewards');
 
-const DONOR_INFO_TIERS = [
-  { roleId: '1523985179272548433', emojiKey: 'tierCommon',    amount: '100K' },
-  { roleId: '1523985188638425158', emojiKey: 'tierUncommon',  amount: '250K' },
-  { roleId: '1523985189670490132', emojiKey: 'tierRare',      amount: '500K' },
-  { roleId: '1523985916950089738', emojiKey: 'tierMytic',     amount: '1M' },
-  { roleId: '1523986048537989240', emojiKey: 'tierLegend',    amount: '2.5M' },
-  { roleId: '1523986049481703494', emojiKey: 'tierGem',       amount: '5M' },
-  { roleId: '1523987614213079091', emojiKey: 'tierFabled',    amount: '10M' },
-  { roleId: '1562040494299684954', emojiKey: 'tierBot',       amount: '15M' },
-  { roleId: '1541000927253631087', emojiKey: 'tierHidden',    amount: '30M' },
-  { roleId: '1541001000712806471', emojiKey: 'tierDistorted', amount: '50M' },
-];
+function resolvePanelTiers(guild, cfg) {
+  const configured = getDonationTiers(cfg);
+  if (configured.length || Array.isArray(cfg?.donation_tiers)) {
+    const settings = DB.getPrivateSettings(guild.id);
+    return configured.map(t => ({
+      ...t,
+      channelMs: settings.rewards?.[t.roleId]?.channel || 0,
+      roleMs: settings.rewards?.[t.roleId]?.role || 0,
+    }));
+  }
+  return DEFAULT_DONATION_TIERS.map(t => ({ ...t }));
+}
+
+function formatTierTimeSummary(chMs, rlMs) {
+  const hasCh = hasPrivateTime(chMs);
+  const hasRl = hasPrivateTime(rlMs);
+  if (!hasCh && !hasRl) return '';
+  if (hasCh && hasRl && Number(chMs) === Number(rlMs)) {
+    return isPermanentMs(chMs)
+      ? 'Permanent Private Channel & Custom Role'
+      : `+${formatPrivateDuration(chMs)} Private Channel & Custom Role`;
+  }
+  const bits = [];
+  if (hasCh) bits.push(isPermanentMs(chMs) ? 'Permanent Private Channel' : `+${formatPrivateDuration(chMs)} Private Channel`);
+  if (hasRl) bits.push(isPermanentMs(rlMs) ? 'Permanent Custom Role' : `+${formatPrivateDuration(rlMs)} Custom Role`);
+  return bits.join(' · ');
+}
 
 function buildRoadmapComponents(guild, cfg = null) {
   cfg = cfg || DB.getConfig(guild.id);
@@ -115,9 +135,12 @@ function buildRoleInfoComponents(guild, cfg = null) {
     (cfg?.level5_role_id ? `\n• <@&${cfg.level5_role_id}>  ⋮  *Unlocked silently at **Level 5** (\`/level\`)*` : '') +
     `\n\n${sp}   *Ping & Booster/Donator gradient roles can be toggled in **` + '`/profile`' + `** (**\`-p\`**) or ${selfRolesCh}*`;
 
-  const donorLines = DONOR_INFO_TIERS.map(t =>
-    `${getEmoji(cfg, t.emojiKey)}   <@&${t.roleId}>  ⋮  **${t.amount}** ${coin}`
-  ).join('\n');
+  const panelTiers = resolvePanelTiers(guild, cfg);
+  const donorLines = panelTiers.length
+    ? panelTiers.map(t =>
+        `${getEmoji(cfg, t.emojiKey || 'coin')}   <@&${t.roleId}>  ⋮  **${formatCompactCowoncy(t.threshold)}** ${coin}`
+      ).join('\n')
+    : `${sp}   *No donor tiers configured yet.*`;
 
   const donorSection =
     `### ${coin}   ·   ***Donor Roles***\n\n` +
@@ -145,28 +168,27 @@ function buildDonationPerksComponents(guild, cfg = null) {
   const donateCh    = cfg?.donation_channel_id ? `<#${cfg.donation_channel_id}>` : '<#1522486472287060059>';
   const recipientId = getDonationRecipientId(guild, cfg) || '749652933959876718';
 
-  const perksList = [
-    { amount: '100K',  tier: 'tierCommon',    roleId: '1523985179272548433', perk: 'Name on donator table and server nickname permission' },
-    { amount: '250K',  tier: 'tierUncommon',  roleId: '1523985188638425158', perk: `Option to choose gradient colour roles from ${selfRolesCh} *(or \`/profile\`)*` },
-    { amount: '500K',  tier: 'tierRare',      roleId: '1523985189670490132', perk: 'Send GIFs in chat' },
-    { amount: '1M',    tier: 'tierMytic',     roleId: '1523985916950089738', perk: 'Send images in chat & permission to use external emojis/stickers' },
-    { amount: '2.5M',  tier: 'tierLegend',    roleId: '1523986048537989240', perk: '+21 days Private Channel & Custom Role along with 3 extra entries in giveaways' },
-    { amount: '5M',    tier: 'tierGem',       roleId: '1523986049481703494', perk: '+1 month Private Channel & Custom Role along with 5 extra entries in giveaways' },
-    { amount: '10M',   tier: 'tierFabled',    roleId: '1523987614213079091', perk: '+2 months Private Channel & Custom Role' },
-    { amount: '15M',   tier: 'tierBot',       roleId: '1562040494299684954', perk: '+3 months Private Channel & Custom Role + 2 Emoji/Sticker Slots' },
-    { amount: '30M',   tier: 'tierHidden',    roleId: '1541000927253631087', perk: '+6 months Private Channel & Custom Role + 3 Emoji/Sticker Slots' },
-    { amount: '50M',   tier: 'tierDistorted', roleId: '1541001000712806471', perk: 'Permanent Private Channel & Custom Role + 5 Emoji/Sticker Slots' },
-  ];
+  const panelTiers = resolvePanelTiers(guild, cfg);
+  const tiersSection = panelTiers.length
+    ? panelTiers.map(t => {
+        const icon = getEmoji(cfg, t.emojiKey || 'coin');
+        const timePart = formatTierTimeSummary(t.channelMs, t.roleMs);
+        const rawDesc = String(t.description || '').replace(/#self-roles/gi, selfRolesCh);
+        const combined = [timePart, rawDesc].filter(Boolean).join(' · ');
+        return `**${formatCompactCowoncy(t.threshold)}** ${coin}  ⋮  ${icon} <@&${t.roleId}>${combined ? `\n> *${combined}*` : ''}`;
+      }).join('\n')
+    : `${sp}   *No donation tiers configured yet — use \`/panel donation-perks\` or \`/donate setup\`.*`;
 
-  const tiersSection = perksList.map(p =>
-    `**${p.amount}** ${coin}  ⋮  ${getEmoji(cfg, p.tier)} <@&${p.roleId}>\n> *${p.perk}*`
-  ).join('\n');
+  const minThreshold = panelTiers.length ? panelTiers[0].threshold : 100_000;
+  const bonusTier = panelTiers.find(t => t.roleId === '1523986048537989240')
+    || panelTiers.find(t => hasPrivateTime(t.channelMs) || hasPrivateTime(t.roleMs));
+  const bonusRef = bonusTier ? `<@&${bonusTier.roleId}>` : '**Legendary Donator**';
 
   const notesSection =
     `### ${noted}   ·   ***Notes & Rules***\n\n` +
     `${sp}   **Stacking Perks** ⋮ Each role includes **all previous perks**!\n` +
-    `${gift}   **Bonus Perk** ⋮ After <@&1523986048537989240>, every **300K** ${coin} donated grants **+3 weeks** of Personal Channel & Custom Role.\n` +
-    `${warn}   **Warning** ⋮ Minimum donation is **100K**. No refund once donated. Upon rejoining the server, all roles and perks will be removed and won't be refunded.\n\n` +
+    `${gift}   **Bonus Perk** ⋮ After ${bonusRef}, every **300K** ${coin} donated grants **+3 weeks** of Personal Channel & Custom Role.\n` +
+    `${warn}   **Warning** ⋮ Minimum donation is **${formatCompactCowoncy(minThreshold)}**. No refund once donated. Upon rejoining the server, all roles and perks will be removed and won't be refunded.\n\n` +
     `${coin}   **Where to Donate** ⋮ Donations must be sent **only** to <@${recipientId}> in ${donateCh}.\n\n` +
     `${loopDivider(cfg)}`;
 

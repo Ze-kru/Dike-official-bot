@@ -11,6 +11,36 @@ const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle,
   v2Panel, v2Notice, v2Payload, sendV2, replyV2,
 } = require('../v2');
+const {
+  DAY, MONTH, PERMANENT_MS, hasPrivateTime,
+  parsePrivateDuration, formatPrivateDuration,
+  syncPrivateMember: defaultSyncPrivateMember, syncRoleRewardDelta, reverseIssuedRoleRewards,
+} = require('./privateRewards');
+
+const DEFAULT_DONATION_TIERS = Object.freeze([
+  { threshold: 100_000,    roleId: '1523985179272548433', emojiKey: 'tierCommon',    description: 'Name on donator table and server nickname permission', channelMs: 0, roleMs: 0 },
+  { threshold: 250_000,    roleId: '1523985188638425158', emojiKey: 'tierUncommon',  description: 'Option to choose gradient colour roles from #self-roles (/profile)', channelMs: 0, roleMs: 0 },
+  { threshold: 500_000,    roleId: '1523985189670490132', emojiKey: 'tierRare',      description: 'Send GIFs in chat', channelMs: 0, roleMs: 0 },
+  { threshold: 1_000_000,  roleId: '1523985916950089738', emojiKey: 'tierMytic',     description: 'Send images in chat and permission to use external emojis/stickers', channelMs: 0, roleMs: 0 },
+  { threshold: 2_500_000,  roleId: '1523986048537989240', emojiKey: 'tierLegend',    description: '3 extra entries in giveaways', channelMs: 21 * DAY, roleMs: 21 * DAY },
+  { threshold: 5_000_000,  roleId: '1523986049481703494', emojiKey: 'tierGem',       description: '5 extra entries in giveaways', channelMs: MONTH, roleMs: MONTH },
+  { threshold: 10_000_000, roleId: '1523987614213079091', emojiKey: 'tierFabled',    description: '', channelMs: 2 * MONTH, roleMs: 2 * MONTH },
+  { threshold: 15_000_000, roleId: '1562040494299684954', emojiKey: 'tierBot',       description: '+2 Emoji/Sticker Slots', channelMs: 3 * MONTH, roleMs: 3 * MONTH },
+  { threshold: 30_000_000, roleId: '1541000927253631087', emojiKey: 'tierHidden',    description: '+3 Emoji/Sticker Slots', channelMs: 6 * MONTH, roleMs: 6 * MONTH },
+  { threshold: 50_000_000, roleId: '1541001000712806471', emojiKey: 'tierDistorted', description: '+5 Emoji/Sticker Slots', channelMs: PERMANENT_MS, roleMs: PERMANENT_MS },
+]);
+const DEFAULT_TIER_BY_ROLE = new Map(DEFAULT_DONATION_TIERS.map(t => [t.roleId, t]));
+
+function formatCompactCowoncy(amount) {
+  const n = Number(amount || 0);
+  if (n >= 1_000_000 && n % 1_000 === 0) {
+    return `${Number((n / 1_000_000).toFixed(3))}M`;
+  }
+  if (n >= 1_000 && n % 100 === 0) {
+    return `${Number((n / 1_000).toFixed(2))}K`;
+  }
+  return fmt(n);
+}
 
 const donorLocks = new Map();
 const lbQueues = new Map();
@@ -22,10 +52,56 @@ function getDonationTiers(cfg) {
   for (const e of entries) {
     const threshold = Number(e?.threshold);
     if (e?.roleId && Number.isSafeInteger(threshold) && threshold > 0) {
-      byRole.set(String(e.roleId), { roleId: String(e.roleId), threshold });
+      const roleId = String(e.roleId);
+      const def = DEFAULT_TIER_BY_ROLE.get(roleId);
+      byRole.set(roleId, {
+        roleId,
+        threshold,
+        emojiKey: e.emojiKey || def?.emojiKey || null,
+        description: e.description !== undefined ? String(e.description || '') : (def?.description || ''),
+      });
     }
   }
   return [...byRole.values()].sort((a, b) => a.threshold - b.threshold || a.roleId.localeCompare(b.roleId));
+}
+
+function ensureDefaultDonationTiers(guild, { force = false } = {}) {
+  const cfg = DB.getConfig(guild.id);
+  if (!force && Array.isArray(cfg?.donation_tiers)) {
+    return getDonationTiers(cfg);
+  }
+  const matched = force
+    ? DEFAULT_DONATION_TIERS
+    : DEFAULT_DONATION_TIERS.filter(t => guild.roles?.cache?.has(t.roleId));
+  if (!matched.length) return getDonationTiers(cfg);
+
+  const tiers = matched.map(t => ({
+    roleId: t.roleId,
+    threshold: t.threshold,
+    emojiKey: t.emojiKey,
+    description: t.description,
+  }));
+  DB.setConfigField(guild.id, 'donation_tiers', tiers);
+
+  const settings = DB.getPrivateSettings(guild.id);
+  let settingsChanged = false;
+  for (const t of matched) {
+    const cur = settings.rewards[t.roleId] || {};
+    const next = { ...cur };
+    if (force || cur.channel === undefined) {
+      if (hasPrivateTime(t.channelMs)) next.channel = t.channelMs;
+      else if (force) delete next.channel;
+    }
+    if (force || cur.role === undefined) {
+      if (hasPrivateTime(t.roleMs)) next.role = t.roleMs;
+      else if (force) delete next.role;
+    }
+    if (Object.keys(next).length) settings.rewards[t.roleId] = next;
+    else delete settings.rewards[t.roleId];
+    settingsChanged = true;
+  }
+  if (settingsChanged) DB.savePrivateSettings(guild.id, settings);
+  return getDonationTiers(DB.getConfig(guild.id));
 }
 
 function getDonationRecipientId(guild, cfg) {
@@ -54,7 +130,7 @@ async function withDonorLock(guildId, userId, fn) {
   }
 }
 
-async function syncDonorTierRoles(guild, cfg, userId, { isAdjustment = false, syncPrivateMember = null } = {}) {
+async function syncDonorTierRoles(guild, cfg, userId, { isAdjustment = false, syncPrivateMember = null, onRolesRemoved = null } = {}) {
   const tiers = getDonationTiers(cfg);
   const totalAmount = DB.getDonorTotal(guild.id, userId);
   const awardedRoleIds = [];
@@ -88,11 +164,138 @@ async function syncDonorTierRoles(guild, cfg, userId, { isAdjustment = false, sy
     }
   }
 
+  if (removedRoleIds.length && typeof onRolesRemoved === 'function') {
+    await onRolesRemoved(member, removedRoleIds).catch(() => {});
+  }
+
   if (awardedRoleIds.length && typeof syncPrivateMember === 'function') {
     await syncPrivateMember(member).catch(() => {});
   }
 
   return { totalAmount, awardedRoleIds, removedRoleIds };
+}
+
+async function refreshDonationPanelsNow(guild) {
+  try {
+    const { postOrRefreshStaticPanel } = require('./serverPanels');
+    await postOrRefreshStaticPanel(guild, 'donationperks').catch(() => {});
+    await postOrRefreshStaticPanel(guild, 'roleinfo').catch(() => {});
+  } catch (_) {}
+}
+
+async function syncAllDonorsToCurrentTiers(guild, { syncPrivateMember = defaultSyncPrivateMember } = {}) {
+  const latestCfg = DB.getConfig(guild.id);
+  const donorIds = DB.getAllGuildDonorIds(guild.id);
+  let granted = 0;
+  let removed = 0;
+  for (const userId of donorIds) {
+    const r = await syncDonorTierRoles(guild, latestCfg, userId, {
+      isAdjustment: true,
+      syncPrivateMember: (m) => syncPrivateMember(m, { isBackfill: true }),
+      onRolesRemoved: (m, removedIds) => reverseIssuedRoleRewards(guild, m.id, removedIds),
+    });
+    if (r.awardedRoleIds.length) granted++;
+    if (r.removedRoleIds.length) removed++;
+  }
+  return { totalDonors: donorIds.length, granted, removed };
+}
+
+async function upsertDonationTier({
+  guild, role, threshold = null, description = undefined,
+  channelTime = undefined, roleTime = undefined, remove = false,
+  syncPrivateMember = defaultSyncPrivateMember,
+}) {
+  if (!guild || !role) throw new Error('Select a target tier role.');
+  if (role.id === guild.id || role.managed) {
+    throw new Error('Choose a regular assignable role (not `@everyone` or bot-managed).');
+  }
+
+  ensureDefaultDonationTiers(guild);
+  const cfg = DB.getConfig(guild.id);
+  const existingTiers = getDonationTiers(cfg);
+  const existing = existingTiers.find(t => t.roleId === role.id);
+
+  const settings = DB.getPrivateSettings(guild.id);
+  const prevRule = { ...(settings.rewards?.[role.id] || {}) };
+
+  if (remove) {
+    if (!existing && !Object.keys(prevRule).length) {
+      throw new Error(`<@&${role.id}> is not configured as a donor tier.`);
+    }
+    const remaining = existingTiers.filter(t => t.roleId !== role.id);
+    DB.setConfigField(guild.id, 'donation_tiers', remaining);
+
+    // Strip role from holders & reverse its issued private rewards
+    const members = await guild.members.fetch().catch(() => null);
+    let strippedCount = 0;
+    if (members) {
+      for (const m of members.values()) {
+        if (m.user?.bot) continue;
+        if (m.roles.cache.has(role.id)) {
+          await m.roles.remove(role, 'Donor tier removed').then(() => { strippedCount++; }).catch(() => {});
+        }
+      }
+    }
+    delete settings.rewards[role.id];
+    DB.savePrivateSettings(guild.id, settings);
+    const syncedHolders = await syncRoleRewardDelta(guild, role.id, prevRule, {});
+    await refreshDonationPanelsNow(guild);
+    return { removed: true, roleId: role.id, strippedCount, syncedHolders };
+  }
+
+  const nextThreshold = threshold !== null && threshold !== undefined
+    ? Number(threshold)
+    : existing?.threshold;
+  if (!nextThreshold || !Number.isSafeInteger(nextThreshold) || nextThreshold <= 0) {
+    throw new Error('Provide the required cowoncy `amount` for this tier (e.g. `100k`, `2.5m`, `50m`).');
+  }
+
+  let nextDescription = existing?.description ?? (DEFAULT_TIER_BY_ROLE.get(role.id)?.description || '');
+  if (description !== undefined && description !== null) {
+    const cleanedDesc = String(description).trim();
+    nextDescription = /^(clear|none|off|-)$/i.test(cleanedDesc) ? '' : cleanedDesc;
+  }
+
+  const nextRule = { ...prevRule };
+  let rewardTimeEdited = false;
+  for (const [kind, rawDur] of [['channel', channelTime], ['role', roleTime]]) {
+    if (rawDur === undefined || rawDur === null || String(rawDur).trim() === '') continue;
+    rewardTimeEdited = true;
+    const ms = parsePrivateDuration(String(rawDur), true);
+    if (hasPrivateTime(ms)) nextRule[kind] = ms;
+    else delete nextRule[kind];
+  }
+
+  if (rewardTimeEdited) {
+    if (Object.keys(nextRule).length) settings.rewards[role.id] = nextRule;
+    else delete settings.rewards[role.id];
+    DB.savePrivateSettings(guild.id, settings);
+  }
+
+  const updatedTiers = existingTiers.filter(t => t.roleId !== role.id && t.threshold !== nextThreshold);
+  updatedTiers.push({
+    roleId: role.id,
+    threshold: nextThreshold,
+    emojiKey: existing?.emojiKey || DEFAULT_TIER_BY_ROLE.get(role.id)?.emojiKey || null,
+    description: nextDescription,
+  });
+  updatedTiers.sort((a, b) => a.threshold - b.threshold || a.roleId.localeCompare(b.roleId));
+  DB.setConfigField(guild.id, 'donation_tiers', updatedTiers);
+
+  const syncedHolders = rewardTimeEdited
+    ? await syncRoleRewardDelta(guild, role.id, prevRule, nextRule)
+    : 0;
+  const donorSync = await syncAllDonorsToCurrentTiers(guild, { syncPrivateMember });
+  await refreshDonationPanelsNow(guild);
+
+  return {
+    removed: false,
+    tier: updatedTiers.find(t => t.roleId === role.id),
+    channelMs: nextRule.channel || 0,
+    roleMs: nextRule.role || 0,
+    syncedHolders,
+    donorSync,
+  };
 }
 
 function buildDonationLogPanel(guild, cfg, { senderId, senderAvatarUrl = null, amount, totalAmount, tiers, awardedRoleIds, removedRoleIds, source = 'owo', actorId = null }) {
@@ -533,12 +736,20 @@ async function handleDonationMeInteraction(interaction) {
 
 function buildDonationStatusPanel(guild, cfg) {
   const tiers = getDonationTiers(cfg);
+  const settings = DB.getPrivateSettings(guild.id);
   const sp = getStyleEmoji(cfg, 'sparkle', 'softBowTwin');
   const coin = getStyleEmoji(cfg, 'coin', 'softStarGlow');
   const recipientId = getDonationRecipientId(guild, cfg);
 
   const tierList = tiers.length
-    ? tiers.map(t => `${sp}   <@&${t.roleId}>   ⋮   **${fmt(t.threshold)}** ${coin}`).join('\n')
+    ? tiers.map(t => {
+        const rw = settings.rewards?.[t.roleId] || {};
+        const timeBits = [];
+        if (hasPrivateTime(rw.channel)) timeBits.push(`Ch: ${formatPrivateDuration(rw.channel)}`);
+        if (hasPrivateTime(rw.role)) timeBits.push(`Role: ${formatPrivateDuration(rw.role)}`);
+        const meta = [...timeBits, t.description].filter(Boolean).join(' · ');
+        return `${sp}   <@&${t.roleId}>   ⋮   **${formatCompactCowoncy(t.threshold)}** ${coin}${meta ? `\n-# ${meta}` : ''}`;
+      }).join('\n')
     : `${sp}   *No milestone roles configured yet.*`;
 
   const body =
@@ -547,14 +758,14 @@ function buildDonationStatusPanel(guild, cfg) {
     `**Recipient** ⋮ ${recipientId ? `<@${recipientId}>` : 'Not set'}\n` +
     `**Log Channel** ⋮ ${cfg?.donation_log_channel_id ? `<#${cfg.donation_log_channel_id}>` : 'Disabled'}\n` +
     `**Leaderboard Channel** ⋮ ${cfg?.donation_lb_channel_id ? `<#${cfg.donation_lb_channel_id}>` : (cfg?.donation_channel_id ? `<#${cfg.donation_channel_id}>` : 'Not set')}\n\n` +
-    `**Stacking Tiers**\n${tierList}\n\n${loopDivider(cfg)}`;
+    `**Stacking Tiers (${tiers.length})**\n${tierList}\n\n${loopDivider(cfg)}`;
 
   return v2Panel({
     title: spacedTitle(cfg, 'Donation Settings', 'coin'),
     subtitle: spacedSubtitle(cfg, 'OwO Transfer Milestones'),
     dividerUrl: getBanner(cfg, 'divider'),
     body,
-    footer: 'Use /donate setup, /donate channel, /donate recipient to configure',
+    footer: 'Use /panel donation-perks or /donate setup to customize tiers & perks',
     accentColor: getEmbedColor(cfg),
   });
 }
@@ -646,9 +857,15 @@ async function sendDonationLeaderboardCard(target) {
 }
 
 module.exports = {
+  DEFAULT_DONATION_TIERS,
+  formatCompactCowoncy,
   getDonationTiers,
+  ensureDefaultDonationTiers,
   getDonationRecipientId,
   syncDonorTierRoles,
+  syncAllDonorsToCurrentTiers,
+  upsertDonationTier,
+  refreshDonationPanelsNow,
   applyDonationRecord,
   handleLiveDonationMessage,
   scanDonationChannelHistory,
