@@ -17,6 +17,9 @@ const {
   scheduleOwoReset, catchUpOwoResets, restoreOwoWeeklyTimers,
 } = require('./src/features/owo');
 const { trackGrindSession, startGrindSweeper } = require('./src/features/grinding');
+const {
+  handleVerifiedGrindUserMessage, handleVerifiedGrindBotMessage,
+} = require('./src/features/verifiedGrind');
 const { catchUpHuntPayoutAnnouncements } = require('./src/features/huntAnnounce');
 const { handlePcBotConfirmation } = require('./src/features/prayCurse');
 const { HUNT_ALIASES, recordHunter, handleHuntEventConfirmation } = require('./src/features/huntEvent');
@@ -183,13 +186,16 @@ client.on('messageCreate', async (message) => {
 
   bumpSticky(client, message);
 
-  // React with mod_no_perms whenever OwO sends a verification/captcha check, and track Cookie/Clover economy rewards
+  // React with mod_no_perms whenever OwO sends a verification/captcha check, track Cookie/Clover economy rewards, and handle Verified OwO Grind snapshots
   if (message.author?.bot && message.author.id === OWO_BOT_ID) {
     void handleOwOVerificationMessage(message, cfg).catch(err =>
       console.error('[OwO Verify] react error:', err?.message || err)
     );
     void handleOwOEconMessage(message, cfg).catch(err =>
       console.error('[Economy] OwO activity error:', err?.message || err)
+    );
+    void handleVerifiedGrindBotMessage(message, cfg).catch(err =>
+      console.error('[VerifiedGrind] Bot snapshot error:', err?.message || err)
     );
   }
 
@@ -266,6 +272,9 @@ client.on('messageCreate', async (message) => {
   }
 
   // OwO & Grinding tracking across ALL channels by default (skip if ignored by category)
+  await handleVerifiedGrindUserMessage(message, cfg).catch(err =>
+    console.error('[VerifiedGrind] User trigger error:', err?.message || err)
+  );
   const trimmed = message.content.trim().toLowerCase();
   if (trimmed === 'owo' || trimmed === 'uwu') {
     await handleOwoSay(message, cfg);
@@ -333,6 +342,7 @@ client.on('messageUpdate', async (oldMessage, newMessage) => {
         );
         await handleOwOBossMessage(client, full).catch(() => {});
         await handleOwOEconMessage(full, cfg).catch(() => {});
+        await handleVerifiedGrindBotMessage(full, cfg).catch(() => {});
       }
     }
     return;

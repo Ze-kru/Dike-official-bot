@@ -222,11 +222,22 @@ async function runOwoResetForGuild(guild, resetAt = Date.now()) {
     const ch = guild.channels.cache.get(cfg.owolb_channel_id)
       || await guild.channels.fetch(cfg.owolb_channel_id).catch(() => null);
     if (ch) {
+      const yestDate = new Date(resetAt);
+      yestDate.setUTCDate(yestDate.getUTCDate() - 1);
+      const yestKey   = dayKey(getPTDateParts(yestDate.getTime()));
+      const estIcon   = getEmoji(cfg, 'estimate');
+      const goodIcon  = getEmoji(cfg, 'sectionGood');
+      const avgIcon   = getEmoji(cfg, 'sectionAvg');
+      const badIcon   = getEmoji(cfg, 'sectionBad');
       const top10     = rows.slice(0, 10);
       const rankIcons = [getEmoji(cfg, 'crown'), getEmoji(cfg, 'sparkle'), getEmoji(cfg, 'starOut')];
       const lines     = top10.map((r, i) => {
         const icon = i < 3 ? rankIcons[i] : `\`${String(i + 1).padStart(2, '0')}.\``;
-        return `${icon}   <@${r.user_id}>   ⋮   **${nf(r.count)}** OwO${r.count !== 1 ? 's' : ''}`;
+        const v = DB.getVerifiedGrindSummaryForDays(guild.id, r.user_id, [yestKey]);
+        const vLine = v.sectionCount > 0
+          ? `\n> ${estIcon} \`${nf(v.totalRegistered)}\` registered · **${v.sectionCount}** sec (${goodIcon} ${v.goodCount} · ${avgIcon} ${v.avgCount} · ${badIcon} ${v.badCount})`
+          : '';
+        return `${icon}   <@${r.user_id}>   ⋮   **${nf(r.count)}** typed OwO${r.count !== 1 ? 's' : ''}${vLine}`;
       });
       await sendV2(ch, v2Panel({
         title: spacedTitle(cfg, "Yesterday's Top Grinders", 'crown'),
@@ -241,6 +252,7 @@ async function runOwoResetForGuild(guild, resetAt = Date.now()) {
   }
 
   DB.clearOwoCounts(guild.id);
+  DB.resetVerifiedGrindForPeriod(guild.id, currentDay);
   DB.setConfigField(guild.id, 'owo_last_reset_day', currentDay);
   if (cfg?.server_stats_channel_id) {
     await postOrRefreshServerStats(guild, cfg.server_stats_channel_id).catch(() => {});
@@ -368,6 +380,7 @@ async function runOwoReset(client, resetAt = Date.now()) {
   const cutoffKey = dayKey(getPTDateParts(cutoff.getTime()));
   DB.pruneDailyStats(cutoffKey);
   DB.pruneMessageStats(cutoffKey);
+  DB.pruneVerifiedGrindSections(cutoffKey);
   DB.pruneWelcomeSent();
 
   if (isMondayInPT(resetAt)) {
@@ -503,18 +516,32 @@ async function collectLeaderboardRows(guild, mode, customKeys = null) {
     await guild.members.fetch().catch(() => {});
   }
 
+  const isHistorical = mode !== 'today';
   const keys  = customKeys || getStatRangeKeys(mode);
   const names = new Map();
   for (const m of guild.members.cache.values()) if (!m.user.bot) names.set(m.id, m.user.username);
   for (const r of [...DB.getOwoLeaderboard(guild.id), ...DB.getOwoWeeklyLeaderboard(guild.id)]) {
     if (!names.has(r.user_id)) names.set(r.user_id, r.user_name || r.username || r.user_id);
   }
+  if (isHistorical) {
+    for (const uid of DB.getVerifiedGrindUserIdsForDays(guild.id, keys)) {
+      if (!names.has(uid)) names.set(uid, uid);
+    }
+  }
 
   const rows = [];
   for (const [id, name] of names) {
     const t = DB.getStatsForDays(guild.id, id, keys);
-    if ((t.owo || 0) + (t.hunt || 0) + (t.battle || 0) > 0) {
-      rows.push({ id, name, owo: t.owo || 0, hunt: t.hunt || 0, battle: t.battle || 0 });
+    const v = isHistorical ? DB.getVerifiedGrindSummaryForDays(guild.id, id, keys) : null;
+    if ((t.owo || 0) + (t.hunt || 0) + (t.battle || 0) > 0 || (v && v.sectionCount > 0)) {
+      rows.push({
+        id,
+        name,
+        owo: t.owo || 0,
+        hunt: t.hunt || 0,
+        battle: t.battle || 0,
+        ...(v ? { verified: v } : {}),
+      });
     }
   }
   rows.sort((a, b) => b.owo - a.owo || (b.hunt + b.battle) - (a.hunt + a.battle));
@@ -531,6 +558,7 @@ function lbDateLabel(mode, customKeys = null) {
 
 function buildLeaderboardComponents(guildId, mode, rows, page, disabled = false, customKeys = null, highlightedUserId = null) {
   const cfg        = DB.getConfig(guildId);
+  const isHistorical = mode !== 'today';
   const pageSize   = 8;
   const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
   const sum        = (k) => rows.reduce((a, r) => a + r[k], 0);
@@ -539,6 +567,10 @@ function buildLeaderboardComponents(guildId, mode, rows, page, disabled = false,
     getEmoji(cfg, 'lb2'),
     getEmoji(cfg, 'lb3'),
   ];
+  const estIcon  = getEmoji(cfg, 'estimate');
+  const goodIcon = getEmoji(cfg, 'sectionGood');
+  const avgIcon  = getEmoji(cfg, 'sectionAvg');
+  const badIcon  = getEmoji(cfg, 'sectionBad');
 
   const slice = rows.slice(page * pageSize, page * pageSize + pageSize);
   const lines = slice.length
@@ -546,7 +578,25 @@ function buildLeaderboardComponents(guildId, mode, rows, page, disabled = false,
         const rank = page * pageSize + i;
         const icon = rank < 3 ? rankIcons[rank] : `\`${String(rank + 1).padStart(2, '0')}.\``;
         const namePart = r.id === highlightedUserId ? `➤ ***${r.name}*** *(You)*` : `**${r.name}**`;
-        return `${icon}   ${namePart}\n› \`${nf(r.owo)}\` owo · \`${nf(r.hunt)}\` hunt · \`${nf(r.battle)}\` battle`;
+        if (!isHistorical) {
+          return `${icon}   ${namePart}\n› \`${nf(r.owo)}\` owo · \`${nf(r.hunt)}\` hunt · \`${nf(r.battle)}\` battle`;
+        }
+        const v = r.verified;
+        let vLine;
+        if (v && v.sectionCount > 0) {
+          const secChips = v.sections.slice(0, 4).map(s => {
+            const qIcon = s.quality === 'good' ? goodIcon : s.quality === 'avg' ? avgIcon : badIcon;
+            return `+${nf(s.registered)} ${qIcon}`;
+          }).join(' ');
+          const moreTxt = v.sections.length > 4 ? ` *+${v.sections.length - 4}*` : '';
+          vLine =
+            `\n› ${estIcon} \`${nf(v.totalRegistered)}\` registered · **${v.sectionCount}** sec ` +
+            `(${goodIcon} ${v.goodCount} · ${avgIcon} ${v.avgCount} · ${badIcon} ${v.badCount})` +
+            (secChips ? `\n-# ${secChips}${moreTxt}` : '');
+        } else {
+          vLine = `\n› ${estIcon} *No verified sections*`;
+        }
+        return `${icon}   ${namePart}\n› \`${nf(r.owo)}\` typed owo · \`${nf(r.hunt)}\` hunt · \`${nf(r.battle)}\` battle${vLine}`;
       }).join('\n\n')
     : `${getStyleEmoji(cfg, 'sparkle', 'softStarsTrio')}   No activity tracked yet.`;
 
@@ -561,6 +611,22 @@ function buildLeaderboardComponents(guildId, mode, rows, page, disabled = false,
     new ButtonBuilder().setCustomId('lb_last').setLabel('⏭').setStyle(ButtonStyle.Secondary).setDisabled(disabled || page >= totalPages - 1),
   );
 
+  let verifiedHeaderLine = '';
+  if (isHistorical) {
+    let vTotal = 0, vSec = 0, vGood = 0, vAvg = 0, vBad = 0;
+    for (const r of rows) {
+      if (!r.verified) continue;
+      vTotal += r.verified.totalRegistered || 0;
+      vSec += r.verified.sectionCount || 0;
+      vGood += r.verified.goodCount || 0;
+      vAvg += r.verified.avgCount || 0;
+      vBad += r.verified.badCount || 0;
+    }
+    verifiedHeaderLine =
+      `\n> **Verified** ⋮ ${estIcon} \`${nf(vTotal)}\` registered · **${vSec}** section${vSec === 1 ? '' : 's'} ` +
+      `(${goodIcon} ${vGood} · ${avgIcon} ${vAvg} · ${badIcon} ${vBad})`;
+  }
+
   const inner = [];
   if (getBanner(cfg, 'leaderboard')) {
     inner.push(v2Media(getBanner(cfg, 'leaderboard')));
@@ -569,8 +635,9 @@ function buildLeaderboardComponents(guildId, mode, rows, page, disabled = false,
   inner.push(
     v2Text(
       `## ${spacedTitle(cfg, `${LB_TITLES[mode]} Leaderboard`, 'crown')}\n` +
-      `> **Totals** ⋮ \`${nf(sum('owo'))}\` owo · \`${nf(sum('hunt'))}\` hunt · \`${nf(sum('battle'))}\` battle\n` +
-      `> **Date** ⋮ ${lbDateLabel(mode, customKeys)}`
+      `> **${isHistorical ? 'Typed' : 'Totals'}** ⋮ \`${nf(sum('owo'))}\` owo · \`${nf(sum('hunt'))}\` hunt · \`${nf(sum('battle'))}\` battle` +
+      verifiedHeaderLine +
+      `\n> **Date** ⋮ ${lbDateLabel(mode, customKeys)}`
     ),
     myRank.toJSON(),
     v2Separator(true, 1),
@@ -605,8 +672,12 @@ async function sendOwoLeaderboard(message, mode = 'today', customKeys = null) {
       page = Math.floor(idx / 8);
       highlightedUserId = i.user.id;
       await i.update(v2Payload(buildLeaderboardComponents(message.guild.id, mode, rows, page, false, customKeys, highlightedUserId), { allowedMentions: { parse: [] } })).catch(() => {});
+      const v = mode !== 'today' ? rows[idx].verified : null;
+      const vPart = v && v.sectionCount > 0
+        ? ` | ${nf(v.totalRegistered)} verified (${v.sectionCount} sections: ${v.goodCount} Good, ${v.avgCount} Avg, ${v.badCount} Bad)`
+        : '';
       return i.followUp({
-        content: `You're **#${idx + 1}** of ${rows.length} — \`${nf(rows[idx].owo)}\` owo · \`${nf(rows[idx].hunt)}\` hunt · \`${nf(rows[idx].battle)}\` battle`,
+        content: `You're **#${idx + 1}** of ${rows.length} — \`${nf(rows[idx].owo)}\` ${mode !== 'today' ? 'typed ' : ''}owo · \`${nf(rows[idx].hunt)}\` hunt · \`${nf(rows[idx].battle)}\` battle${vPart}`,
         ephemeral: true,
       }).catch(() => {});
     }

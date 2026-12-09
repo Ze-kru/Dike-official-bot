@@ -43,6 +43,7 @@ const PLAYER_CATEGORIES = [
       { name: `${PREFIX}lb`, desc: 'Today\'s OwO • Hunt • Battle leaderboard with a My Rank button.' },
       { name: `${PREFIX}lb y  ·  ${PREFIX}lb w  ·  ${PREFIX}lb m`, desc: 'Yesterday\'s, weekly, or monthly server leaderboard.' },
       { name: `${PREFIX}lb -oct 8`, desc: 'View a single date or date range (e.g. `-lb -oct 8 -oct 15`).' },
+      { name: 'w my owo l', desc: 'Start or finish a Verified OwO Grind section using your OwO registered total.' },
     ],
   },
   {
@@ -89,7 +90,7 @@ const ADMIN_CATEGORIES = [
       { name: '/setup vouch payout · vouch-channel · log · staffrole · banrole · bantime', desc: 'Configure payout tracking, vouch/log channels, staff/ban roles, and ban duration.' },
       { name: '/setup bump channel · role · board', desc: 'Configure Disboard bump channel, 2h ping role, and leaderboard channel.' },
       { name: '/setup owo leaderboard · daily50/100/500 · topg · weeklyrole/duration/log · announce', desc: 'Configure OwO leaderboards, daily/weekly milestone roles, and Monday announcements.' },
-      { name: '/setup grind tracking · alert-toggle · alert-channel · log', desc: 'Toggle grind tracking/alerts and set the 15m (>100 cmd) alert and log channels.' },
+      { name: '/setup grind tracking · alert-toggle · alert-channel · log · verified-channels · verified-categories · verified-bands', desc: 'Toggle grind tracking/alerts, configure log/alert channels, and set Verified OwO Grind reminder destinations & pace bands.' },
       { name: '/setup welcome channel · pingrole · color', desc: 'Set the welcome channel, optional Quick Ping Grab role, and welcome embed color.' },
       { name: '/setup color  ·  /setup style', desc: 'Set global embed color or switch embed style (`gothic` / `softwhite`) with zero pings.' },
       { name: '/setup mod  ·  /setup logs', desc: 'Configure mod/mute roles, appeal channel, appeal defaults, and clean V2 audit log channels.' },

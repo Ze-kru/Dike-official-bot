@@ -187,6 +187,12 @@ const EMOJIS = {
   lb2:        '<:lb2:1578377965933170808>',
   lb3:        '<:lb3:1578377969712365628>',
   bossAlert:  '<a:dike_boss_alert:1578417239944732763>',
+
+  // Verified OwO Grind Tracking
+  estimate:    '<a:Estimate:1580014895871561859>',
+  sectionGood: '<:SectionGood:1580015829066584164>',
+  sectionAvg:  '<:SectionAvg:1580015825778249818>',
+  sectionBad:  '<:SectionBad:1580015822024347659>',
 };
 
 const DEFAULT_BANNERS = {

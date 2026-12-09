@@ -51,6 +51,7 @@ function emptyState() {
     econ_transactions: [], // array of { id, guild_id, user_id, kind, coins, cowoncy, peer_id, note, created_at }
     econ_drop_state: {}, // guildId -> { next_drop_at, last_drop_at, active_drop }
     econ_mails: [],      // array of { id, guild_id, user_id, amount, title, message, panel_channel_id, from_id, batch_key, created_at, claimed_at }
+    verified_grind: {},  // guildId -> { baselines: { [userId]: {...} }, sections: [...], reminders: { [userId]: {...} } }
     _nextId: { vouch_pending: 1, unban_pending: 1, bump_log: 1, ghost_ping: 1, owoweekly_pending: 1, mail_claims: 1, mod_appeals: 1, econ_transactions: 1, econ_mails: 1 },
   };
 }
@@ -1473,6 +1474,126 @@ function hasEconMailBatch(guildId, batchKey) {
   return (state.econ_mails || []).some(m => m.guild_id === guildId && m.batch_key === batchKey);
 }
 
+// ── Verified OwO Grind Tracking ─────────────────────────────────
+function ensureVerifiedGrindGuild(guildId) {
+  if (!state.verified_grind || typeof state.verified_grind !== 'object') {
+    state.verified_grind = {};
+  }
+  if (!state.verified_grind[guildId]) {
+    state.verified_grind[guildId] = { baselines: {}, sections: [], reminders: {} };
+  }
+  const g = state.verified_grind[guildId];
+  g.baselines ||= {};
+  if (!Array.isArray(g.sections)) g.sections = [];
+  g.reminders ||= {};
+  return g;
+}
+
+function getVerifiedGrindBaseline(guildId, userId) {
+  const g = ensureVerifiedGrindGuild(guildId);
+  return g.baselines[userId] || null;
+}
+
+function setVerifiedGrindBaseline(guildId, userId, baseline) {
+  const g = ensureVerifiedGrindGuild(guildId);
+  g.baselines[userId] = baseline;
+  save();
+  return g.baselines[userId];
+}
+
+function clearVerifiedGrindBaseline(guildId, userId) {
+  const g = ensureVerifiedGrindGuild(guildId);
+  if (g.baselines[userId]) {
+    delete g.baselines[userId];
+    save();
+  }
+}
+
+function addVerifiedGrindSection(entry) {
+  const g = ensureVerifiedGrindGuild(entry.guildId);
+  g.sections.push(entry);
+  save();
+  return entry;
+}
+
+function getVerifiedGrindReminderState(guildId, userId) {
+  const g = ensureVerifiedGrindGuild(guildId);
+  return g.reminders[userId] || { lastRemindedPeriod: null, pendingPeriod: null, updatedAt: 0 };
+}
+
+function saveVerifiedGrindReminderState(guildId, userId, patch) {
+  const g = ensureVerifiedGrindGuild(guildId);
+  const cur = g.reminders[userId] || { lastRemindedPeriod: null, pendingPeriod: null, updatedAt: 0 };
+  g.reminders[userId] = { ...cur, ...patch, updatedAt: Date.now() };
+  save();
+  return g.reminders[userId];
+}
+
+function resetVerifiedGrindForPeriod(guildId, currentPeriodKey) {
+  const g = ensureVerifiedGrindGuild(guildId);
+  let changed = false;
+  for (const [uid, base] of Object.entries(g.baselines)) {
+    if (!base?.periodKey || base.periodKey < currentPeriodKey) {
+      delete g.baselines[uid];
+      changed = true;
+    }
+  }
+  for (const [uid, rem] of Object.entries(g.reminders)) {
+    if (rem?.pendingPeriod && rem.pendingPeriod < currentPeriodKey) {
+      rem.pendingPeriod = null;
+      changed = true;
+    }
+  }
+  if (changed) save();
+  return changed;
+}
+
+function pruneVerifiedGrindSections(cutoffPeriodKey) {
+  if (!state.verified_grind || typeof state.verified_grind !== 'object') return;
+  let changed = false;
+  for (const g of Object.values(state.verified_grind)) {
+    if (!Array.isArray(g?.sections)) continue;
+    const before = g.sections.length;
+    g.sections = g.sections.filter(s => s?.periodKey && s.periodKey >= cutoffPeriodKey);
+    if (g.sections.length !== before) changed = true;
+  }
+  if (changed) save();
+}
+
+function getVerifiedGrindSummaryForDays(guildId, userId, dayKeys) {
+  const g = ensureVerifiedGrindGuild(guildId);
+  const keySet = new Set(dayKeys || []);
+  const sections = g.sections.filter(s => s && s.userId === userId && keySet.has(s.periodKey));
+  let totalRegistered = 0;
+  let goodCount = 0;
+  let avgCount = 0;
+  let badCount = 0;
+  for (const s of sections) {
+    totalRegistered += Number(s.registered || 0);
+    if (s.quality === 'good') goodCount++;
+    else if (s.quality === 'avg') avgCount++;
+    else badCount++;
+  }
+  return {
+    totalRegistered,
+    sectionCount: sections.length,
+    goodCount,
+    avgCount,
+    badCount,
+    sections,
+  };
+}
+
+function getVerifiedGrindUserIdsForDays(guildId, dayKeys) {
+  const g = ensureVerifiedGrindGuild(guildId);
+  const keySet = new Set(dayKeys || []);
+  const ids = new Set();
+  for (const s of g.sections) {
+    if (s && keySet.has(s.periodKey) && s.userId) ids.add(s.userId);
+  }
+  return ids;
+}
+
 module.exports = {
   getConfig, setConfigField, getBanDuration,
   addPending, findMatch, markVouched, markBanned, getUnvouched, getPendingForPlayer, getBanned, getPendingById, deletePending,
@@ -1507,4 +1628,8 @@ module.exports = {
   getEconWallet, saveEconWallet, getGuildEconWallets, addEconTransaction, getEconTransactions,
   getEconDropState, setEconDropState,
   addEconMail, addEconMailsBatch, getUnclaimedEconMail, getEconMailById, markEconMailClaimed, hasEconMailBatch,
+  getVerifiedGrindBaseline, setVerifiedGrindBaseline, clearVerifiedGrindBaseline,
+  addVerifiedGrindSection, getVerifiedGrindReminderState, saveVerifiedGrindReminderState,
+  resetVerifiedGrindForPeriod, pruneVerifiedGrindSections,
+  getVerifiedGrindSummaryForDays, getVerifiedGrindUserIdsForDays,
 };

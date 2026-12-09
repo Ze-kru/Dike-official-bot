@@ -98,6 +98,9 @@ const {
   MONTH: PRV_MONTH, extendBoostGraceOrTime,
 } = require('../features/privateRewards');
 const {
+  DEFAULT_GOOD_MIN, DEFAULT_AVG_MIN, getVerifiedGrindBands,
+} = require('../features/verifiedGrind');
+const {
   DEFAULT_LEVEL_COOLDOWN_MS, syncGuildLevelsFromMessageStats, backfillLevel5Role,
   isLevelIgnored, resetUserLevel, setUserLevelIgnored,
   handleLevelCardReply, handleLevelLeaderboardReply,
@@ -345,6 +348,34 @@ function buildSlashCommands() {
         .setDescription('Set or disable the grinder session log channel')
         .addChannelOption(o => o.setName('channel').setDescription('Grinder log channel').addChannelTypes(...TEXT_CH))
         .addBooleanOption(o => o.setName('disable').setDescription('Turn off grinder logging'))
+      )
+      .addSubcommand(s => s
+        .setName('verified-channels')
+        .setDescription('Manage allowed channels for Verified OwO Grind reminders')
+        .addStringOption(o => o.setName('action').setDescription('Action').setRequired(true).addChoices(
+          { name: 'Add allowed channel', value: 'add' },
+          { name: 'Remove allowed channel', value: 'remove' },
+          { name: 'List allowed channels & categories', value: 'list' },
+          { name: 'Clear all allowed channels', value: 'clear' },
+        ))
+        .addChannelOption(o => o.setName('channel').setDescription('Target text channel').addChannelTypes(...TEXT_CH))
+      )
+      .addSubcommand(s => s
+        .setName('verified-categories')
+        .setDescription('Manage allowed categories for Verified OwO Grind reminders')
+        .addStringOption(o => o.setName('action').setDescription('Action').setRequired(true).addChoices(
+          { name: 'Add allowed category', value: 'add' },
+          { name: 'Remove allowed category', value: 'remove' },
+          { name: 'List allowed channels & categories', value: 'list' },
+          { name: 'Clear all allowed categories', value: 'clear' },
+        ))
+        .addChannelOption(o => o.setName('category').setDescription('Target category').addChannelTypes(ChannelType.GuildCategory))
+      )
+      .addSubcommand(s => s
+        .setName('verified-bands')
+        .setDescription('Configure Good / Average 10-minute rate thresholds (view if omitted)')
+        .addIntegerOption(o => o.setName('good_min').setDescription('Minimum 10m pace for Good section (default 50)').setMinValue(1).setMaxValue(1000))
+        .addIntegerOption(o => o.setName('avg_min').setDescription('Minimum 10m pace for Average section (default 35)').setMinValue(0).setMaxValue(1000))
       )
     )
     .addSubcommandGroup(g => g
@@ -1549,6 +1580,71 @@ async function handleSetupSlash(interaction) {
       if (!ch) return replyV2(interaction, v2Notice('❌ Pick a `channel` or set `disable: True`.'), { ephemeral: true });
       setGrindLogChannel(gid, ch.id);
       return replyV2(interaction, v2Notice(`✅ Grinder log channel set to <#${ch.id}>.`));
+    }
+    if (sub === 'verified-channels' || sub === 'verified-categories') {
+      const action = interaction.options.getString('action', true);
+      const isCat = sub === 'verified-categories';
+      const field = isCat ? 'verified_grind_category_ids' : 'verified_grind_channel_ids';
+      const chList = Array.isArray(cfg?.verified_grind_channel_ids) ? [...cfg.verified_grind_channel_ids] : [];
+      const catList = Array.isArray(cfg?.verified_grind_category_ids) ? [...cfg.verified_grind_category_ids] : [];
+      const current = isCat ? catList : chList;
+
+      if (action === 'list') {
+        const chText = chList.length ? chList.map(id => `<#${id}>`).join(' ') : '*None*';
+        const catText = catList.length ? catList.map(id => `<#${id}>`).join(' ') : '*None*';
+        const bands = getVerifiedGrindBands(cfg);
+        return replyV2(interaction, v2Notice(
+          `📊 **Verified OwO Grind Reminder Destinations**\n` +
+          `• **Allowed Channels (${chList.length}):** ${chText}\n` +
+          `• **Allowed Categories (${catList.length}):** ${catText}\n` +
+          `• **Quality Bands (10m rate):** Good \`≥ ${bands.goodMin}\` · Average \`${bands.avgMin}–${bands.goodMin - 1}\` · Bad \`< ${bands.avgMin}\`\n` +
+          `• **Warnings Status:** ${cfg?.grind_alert_enabled === false ? 'Disabled' : 'Enabled'}`
+        ), { ephemeral: true, allowedMentions: { parse: [] } });
+      }
+      if (action === 'clear') {
+        DB.setConfigField(gid, field, []);
+        return replyV2(interaction, v2Notice(`✅ Cleared all allowed Verified Grind ${isCat ? 'categories' : 'channels'} (tracking data preserved).`));
+      }
+      const target = isCat ? interaction.options.getChannel('category') : interaction.options.getChannel('channel');
+      if (!target) {
+        return replyV2(interaction, v2Notice(`❌ Pick a \`${isCat ? 'category' : 'channel'}\` for \`${action}\`.`), { ephemeral: true });
+      }
+      if (action === 'remove') {
+        if (!current.includes(target.id)) {
+          return replyV2(interaction, v2Notice(`⚠️ <#${target.id}> is not in the allowed ${isCat ? 'categories' : 'channels'} list.`), { ephemeral: true });
+        }
+        DB.setConfigField(gid, field, current.filter(id => id !== target.id));
+        return replyV2(interaction, v2Notice(`✅ Removed <#${target.id}> from allowed Verified Grind ${isCat ? 'categories' : 'channels'}.`));
+      }
+      if (current.includes(target.id)) {
+        return replyV2(interaction, v2Notice(`⚠️ <#${target.id}> is already allowed for Verified Grind reminders.`), { ephemeral: true });
+      }
+      DB.setConfigField(gid, field, [...current, target.id]);
+      return replyV2(interaction, v2Notice(`✅ Added <#${target.id}> to allowed Verified Grind ${isCat ? 'categories' : 'channels'}.`));
+    }
+    if (sub === 'verified-bands') {
+      const goodIn = interaction.options.getInteger('good_min');
+      const avgIn = interaction.options.getInteger('avg_min');
+      const cur = getVerifiedGrindBands(cfg);
+      if (goodIn === null && avgIn === null) {
+        return replyV2(interaction, v2Notice(
+          `📊 **Verified Grind 10m Pace Bands**\n` +
+          `• **Good:** \`≥ ${cur.goodMin}\`\n` +
+          `• **Average:** \`${cur.avgMin}–${Math.max(cur.avgMin, cur.goodMin - 1)}\`\n` +
+          `• **Bad:** \`< ${cur.avgMin}\``
+        ), { ephemeral: true });
+      }
+      const nextGood = goodIn ?? cur.goodMin ?? DEFAULT_GOOD_MIN;
+      const nextAvg = avgIn ?? cur.avgMin ?? DEFAULT_AVG_MIN;
+      if (nextAvg >= nextGood) {
+        return replyV2(interaction, v2Notice(`❌ \`avg_min\` (${nextAvg}) must be lower than \`good_min\` (${nextGood}).`), { ephemeral: true });
+      }
+      DB.setConfigField(gid, 'verified_grind_good_min', nextGood);
+      DB.setConfigField(gid, 'verified_grind_avg_min', nextAvg);
+      return replyV2(interaction, v2Notice(
+        `✅ Updated Verified Grind 10m pace thresholds:\n` +
+        `• **Good:** \`≥ ${nextGood}\` · **Average:** \`${nextAvg}–${nextGood - 1}\` · **Bad:** \`< ${nextAvg}\``
+      ));
     }
   }
 

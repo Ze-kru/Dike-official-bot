@@ -89,16 +89,20 @@ async function sendGrindAlert(message, session, minutesMark) {
   const seriousIcon = getEmoji(cfg, 'bossAlert') || warnIcon;
 
   // Send milestone-style warning directly in the channel where the player is grinding
+  const verifiedNote = '\nRemember to type `w my owo l` to record your current grind section and check how many OwOs were actually registered!';
   let channelMsg;
   if (minutesMark >= 20) {
     channelMsg =
-      `${seriousIcon} | <@${userId}>, **SERIOUS WARNING:** you've been grinding continuously in <#${message.channel.id}> for **20 minutes**! **Switch channels or take a break immediately!**`;
+      `${seriousIcon} | <@${userId}>, **SERIOUS WARNING:** you've been grinding continuously in <#${message.channel.id}> for **20 minutes**! **Switch channels or take a break immediately!**` +
+      verifiedNote;
   } else if (minutesMark >= 15) {
     channelMsg =
-      `${warnIcon} | <@${userId}>, you've been grinding in this channel for **15 minutes**! Please switch channels.`;
+      `${warnIcon} | <@${userId}>, you've been grinding in this channel for **15 minutes**! Please switch channels.` +
+      verifiedNote;
   } else {
     channelMsg =
-      `${warnIcon} | <@${userId}>, you've been grinding in this channel for **10 minutes**! Please switch channels.`;
+      `${warnIcon} | <@${userId}>, you've been grinding in this channel for **10 minutes**! Please switch channels.` +
+      verifiedNote;
   }
 
   await message.reply({
