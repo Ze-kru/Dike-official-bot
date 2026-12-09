@@ -84,6 +84,7 @@ function buildConfigPage(guildId, tab = 'vouch_bump', disabled = false) {
       `${st}   **Grind Alerts (10m/15m/20m)** ⋮ ${grindAlertEnabled(guildId) ? `${onIcon} On` : `${offIcon} Off`}\n` +
       `${st}   **Alert Channel** ⋮ ${chLabel(cfg?.grind_alert_channel_id)}\n` +
       `${st}   **Grinder Log** ⋮ ${chLabel(getGrindLogChannel(guildId))}\n` +
+      `${st}   **Verified Grind Tracking** ⋮ ${cfg?.verified_grind_enabled === false ? `${offIcon} Off` : `${onIcon} On`}\n` +
       `${st}   **Verified Channels (${cfg?.verified_grind_channel_ids?.length || 0})** ⋮ ${cfg?.verified_grind_channel_ids?.length ? cfg.verified_grind_channel_ids.map(id => `<#${id}>`).join(' ') : ''}\n` +
       `${st}   **Verified Categories (${cfg?.verified_grind_category_ids?.length || 0})** ⋮ ${cfg?.verified_grind_category_ids?.length ? cfg.verified_grind_category_ids.map(id => `<#${id}>`).join(' ') : ''}\n` +
       `${st}   **Verified Bands (10m)** ⋮ Good ≥ \`${cfg?.verified_grind_good_min || 50}\` · Avg ≥ \`${cfg?.verified_grind_avg_min ?? 35}\``;

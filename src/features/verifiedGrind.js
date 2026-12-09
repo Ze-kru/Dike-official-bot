@@ -9,22 +9,50 @@ const {
 
 const DEFAULT_GOOD_MIN = 50;
 const DEFAULT_AVG_MIN = 35;
-const REQUEST_TTL_MS = 35_000;
+const REQUEST_TTL_MS = 45_000;
 const RESPONSE_DEDUPE_LIMIT = 500;
 
 const VERIFIED_LB_CMD_REGEX = /^\s*(?:w|owo)\s+(?:(?:my|top)\s+)?owo\s+l(?:\s+\d+)?\s*$/i;
 const RECOGNISED_OWO_CMD_REGEX = /^(?:owo|uwu)$|^(?:owo|w)\s*(?:hunt|catch|h|battle|fight|b|pray|curse|daily|cookie|clover|slots?|cf|coinflip|bj|blackjack|sell|sac|sacrifice|zoo|inv|inventory|checklist|cl|quest|q|level|lvl|team|pets?|autohunt|ah|upgrade|upg|lootbox|lb|crate|wc|my)\b/i;
 
-// channelId -> Array<{ id, guildId, channelId, userId, messageId, aliases, requestedAt, consumed, timer }>
+// channelId -> Array<{ id, guildId, channelId, userId, displayName, messageId, aliases, compactAliases, requestedAt, consumed, timer }>
 const pendingLbRequests = new Map();
 const processedResponseIds = new Set();
 
+function verifiedGrindEnabled(guildId, cfg = null) {
+  return (cfg || DB.getConfig(guildId))?.verified_grind_enabled !== false;
+}
+
+function clearGuildVerifiedRequests(guildId) {
+  for (const [chId, list] of pendingLbRequests.entries()) {
+    const keep = [];
+    for (const r of list) {
+      if (r.guildId === guildId) {
+        r.consumed = true;
+        if (r.timer) clearTimeout(r.timer);
+      } else {
+        keep.push(r);
+      }
+    }
+    if (keep.length) pendingLbRequests.set(chId, keep);
+    else pendingLbRequests.delete(chId);
+  }
+}
+
+function unescapeMarkdown(raw) {
+  return String(raw || '').replace(/\\([\\*_~`|>.#-])/g, '$1');
+}
+
 function normalizeIdentityText(raw) {
-  return stripMarkdownEmphasis(String(raw || ''))
+  return stripMarkdownEmphasis(unescapeMarkdown(raw))
     .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u00AD]/g, '')
     .replace(/^@+/, '')
     .trim()
     .toLowerCase();
+}
+
+function normalizeCompactIdentity(raw) {
+  return normalizeIdentityText(raw).replace(/[^a-z0-9]/g, '');
 }
 
 function getVerifiedGrindBands(cfg) {
@@ -144,7 +172,7 @@ function parseLocalOwoLeaderboard(message) {
   if (!blocks.length) return null;
 
   const fullText = blocks.join('\n');
-  const fullClean = stripMarkdownEmphasis(fullText).replace(/`/g, '');
+  const fullClean = stripMarkdownEmphasis(unescapeMarkdown(fullText)).replace(/`/g, '');
   if (/global\s+owo\s+leaderboard/i.test(fullClean)) return null;
 
   const isLocalLb = /local\s+owo\s+leaderboard/i.test(fullClean)
@@ -154,7 +182,7 @@ function parseLocalOwoLeaderboard(message) {
   const startIdx = fullClean.search(/your\s+current\s+stats/i);
   if (startIdx === -1) return null;
   let sliced = fullClean.slice(startIdx);
-  const rankIdx = sliced.search(/\n\s*(?:🏆|<a?:[^>]+>)?\s*rankings\b/i);
+  const rankIdx = sliced.search(/\n\s*(?:#{1,3}\s*)?(?:🏆|<a?:[^>]+>)?\s*rankings\b/i);
   if (rankIdx !== -1) sliced = sliced.slice(0, rankIdx);
 
   const saidMatch = sliced.match(/owos?\s+said\s*:\s*([\d,]+)/i);
@@ -165,14 +193,17 @@ function parseLocalOwoLeaderboard(message) {
 
   let userId = null;
   let usernameNorm = null;
+  let compactUsername = null;
   const userMatch = sliced.match(/user\s*:\s*([^\r\n]+)/i);
   if (userMatch) {
-    const rawUser = userMatch[1].trim();
+    let rawUser = userMatch[1].trim();
+    rawUser = rawUser.split(/\b(?:rank|owos?\s+said)\s*:/i)[0].trim();
     const idMatch = rawUser.match(/<@!?(\d+)>/);
     if (idMatch) {
       userId = idMatch[1];
     } else {
       usernameNorm = normalizeIdentityText(rawUser);
+      compactUsername = normalizeCompactIdentity(rawUser);
     }
   }
 
@@ -180,11 +211,13 @@ function parseLocalOwoLeaderboard(message) {
     owosSaid,
     userId,
     usernameNorm,
+    compactUsername,
   };
 }
 
 function buildUserAliases(message) {
   const aliases = new Set();
+  const compactAliases = new Set();
   for (const val of [
     message.author?.username,
     message.author?.globalName,
@@ -193,8 +226,10 @@ function buildUserAliases(message) {
   ]) {
     const norm = normalizeIdentityText(val);
     if (norm) aliases.add(norm);
+    const comp = normalizeCompactIdentity(val);
+    if (comp) compactAliases.add(comp);
   }
-  return aliases;
+  return { aliases, compactAliases };
 }
 
 function pruneChannelRequests(channelId, now = Date.now()) {
@@ -229,12 +264,25 @@ async function handleVerifiedGrindUserMessage(message, cfg = null) {
   const guildId = guild.id;
   const userId = message.author.id;
   cfg = cfg || DB.getConfig(guildId);
+  if (!verifiedGrindEnabled(guildId, cfg)) return { isLbRequest: false };
 
   const now = message.createdTimestamp || Date.now();
   const periodKey = todayKey(now);
 
   if (isVerifiedLbRequest(message.content)) {
-    const aliases = buildUserAliases(message);
+    // Replace any earlier unconsumed request by the same user in this channel cleanly
+    const existingList = pruneChannelRequests(message.channel.id, now);
+    for (const oldReq of existingList) {
+      if (oldReq.userId === userId) {
+        oldReq.consumed = true;
+        if (oldReq.timer) {
+          clearTimeout(oldReq.timer);
+          oldReq.timer = null;
+        }
+      }
+    }
+
+    const { aliases, compactAliases } = buildUserAliases(message);
     const displayName = message.member?.displayName || message.author?.globalName || message.author?.username || 'Player';
     const req = {
       id: `${message.id}_${now}`,
@@ -244,6 +292,7 @@ async function handleVerifiedGrindUserMessage(message, cfg = null) {
       displayName,
       messageId: message.id,
       aliases,
+      compactAliases,
       requestedAt: now,
       consumed: false,
       timer: null,
@@ -254,6 +303,7 @@ async function handleVerifiedGrindUserMessage(message, cfg = null) {
       req.consumed = true;
       pruneChannelRequests(req.channelId, Date.now());
       const latestCfg = DB.getConfig(req.guildId);
+      if (!verifiedGrindEnabled(req.guildId, latestCfg)) return;
       if (!canSendVerifiedReminder(message.channel, latestCfg)) return;
       const warnIcon = getEmoji(latestCfg, 'warn') || '⚠️';
       message.reply({
@@ -319,7 +369,6 @@ function matchPendingRequest(message, parsed) {
       const req = list[i];
       if (req.consumed || req.messageId !== refId) continue;
       if (effectiveUserId && req.userId !== effectiveUserId) return null;
-      if (parsed.usernameNorm && !req.aliases.has(parsed.usernameNorm)) return null;
       return req;
     }
   }
@@ -337,14 +386,25 @@ function matchPendingRequest(message, parsed) {
       const req = list[i];
       if (!req.consumed && req.aliases.has(parsed.usernameNorm)) return req;
     }
+    if (parsed.compactUsername) {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const req = list[i];
+        if (!req.consumed && req.compactAliases?.has(parsed.compactUsername)) return req;
+      }
+    }
     return null;
   }
+
+  const unconsumed = list.filter(r => !r.consumed);
+  if (unconsumed.length === 1) return unconsumed[0];
 
   return null;
 }
 
 async function handleVerifiedGrindBotMessage(message, cfg = null) {
   if (!message?.guild || !message.author?.bot || message.author.id !== OWO_BOT_ID) return false;
+  cfg = cfg || DB.getConfig(message.guild.id);
+  if (!verifiedGrindEnabled(message.guild.id, cfg)) return false;
   if (processedResponseIds.has(message.id)) return true;
 
   const list = pruneChannelRequests(message.channel.id, Date.now());
@@ -361,10 +421,16 @@ async function handleVerifiedGrindBotMessage(message, cfg = null) {
       if (rawMsg) parsed = parseLocalOwoLeaderboard(rawMsg);
     }
   }
-  if (!parsed) return false;
+  if (!parsed) {
+    console.warn(`[VerifiedGrind] Unparsed OwO response ${full.id} in ch=${full.channel.id} (pending=${list.length}, flags=${full.flags?.bitfield ?? 0})`);
+    return false;
+  }
 
   const req = matchPendingRequest(full, parsed);
-  if (!req || req.consumed) return false;
+  if (!req || req.consumed) {
+    console.warn(`[VerifiedGrind] Unmatched Local LB ${full.id} in ch=${full.channel.id}: userId=${parsed.userId || 'none'} userNorm=${parsed.usernameNorm || 'none'} pending=${list.map(r => `${r.userId}:${[...r.aliases].join('/')}`).join(',')}`);
+    return false;
+  }
 
   // Claim atomically before any awaits so concurrent events never double-process.
   req.consumed = true;
@@ -500,6 +566,8 @@ async function handleVerifiedGrindBotMessage(message, cfg = null) {
 module.exports = {
   DEFAULT_GOOD_MIN,
   DEFAULT_AVG_MIN,
+  verifiedGrindEnabled,
+  clearGuildVerifiedRequests,
   getVerifiedGrindBands,
   classifyVerifiedRate,
   qualityMeta,

@@ -89,9 +89,9 @@ async function sendGrindAlert(message, session, minutesMark) {
   const seriousIcon = getEmoji(cfg, 'bossAlert') || warnIcon;
 
   // Send milestone-style warning directly in the channel where the player is grinding
-  const verifiedNote =
-    '\n\nRemember to type `w my owo l` to record your current grind section\n' +
-    'and check how many OwOs were actually registered!';
+  const verifiedNote = cfg?.verified_grind_enabled !== false
+    ? '\n\nRemember to type `w my owo l` to record your current grind section\nand check how many OwOs were actually registered!'
+    : '';
   let channelMsg;
   if (minutesMark >= 20) {
     channelMsg =

@@ -25,7 +25,7 @@ const {
   clearGuildGrindSessions, setGrindLogChannel,
 } = require('../features/grinding');
 const {
-  cancelOwoWeeklyExpiry, runDailyOwoCheck, buildDailyCheckPanel, runWeeklyOwoCheck, buildWeeklyCheckPanel, markWeeklyRewardPaid,
+  cancelOwoWeeklyExpiry, clearOwoLbCache, runDailyOwoCheck, buildDailyCheckPanel, runWeeklyOwoCheck, buildWeeklyCheckPanel, markWeeklyRewardPaid,
 } = require('../features/owo');
 const {
   sendPcCongrats, confirmPcEventInteraction,
@@ -98,7 +98,7 @@ const {
   MONTH: PRV_MONTH, extendBoostGraceOrTime,
 } = require('../features/privateRewards');
 const {
-  DEFAULT_GOOD_MIN, DEFAULT_AVG_MIN, getVerifiedGrindBands,
+  DEFAULT_GOOD_MIN, DEFAULT_AVG_MIN, clearGuildVerifiedRequests, getVerifiedGrindBands,
 } = require('../features/verifiedGrind');
 const {
   DEFAULT_LEVEL_COOLDOWN_MS, syncGuildLevelsFromMessageStats, backfillLevel5Role,
@@ -376,6 +376,11 @@ function buildSlashCommands() {
         .setDescription('Configure Good / Average 10-minute rate thresholds (view if omitted)')
         .addIntegerOption(o => o.setName('good_min').setDescription('Minimum 10m pace for Good section (default 50)').setMinValue(1).setMaxValue(1000))
         .addIntegerOption(o => o.setName('avg_min').setDescription('Minimum 10m pace for Average section (default 35)').setMinValue(0).setMaxValue(1000))
+      )
+      .addSubcommand(s => s
+        .setName('verified-toggle')
+        .setDescription('Turn the entire Verified OwO Grind feature on or off (warnings, w my owo l & LB)')
+        .addBooleanOption(o => o.setName('enabled').setDescription('Enable Verified OwO Grind feature').setRequired(true))
       )
     )
     .addSubcommandGroup(g => g
@@ -1598,6 +1603,7 @@ async function handleSetupSlash(interaction) {
           `• **Allowed Channels (${chList.length}):** ${chText}\n` +
           `• **Allowed Categories (${catList.length}):** ${catText}\n` +
           `• **Quality Bands (10m rate):** Good \`≥ ${bands.goodMin}\` · Average \`${bands.avgMin}–${bands.goodMin - 1}\` · Bad \`< ${bands.avgMin}\`\n` +
+          `• **Feature Status:** ${cfg?.verified_grind_enabled === false ? 'OFF (disabled)' : 'ON (enabled)'}\n` +
           `• **Warnings Status:** ${cfg?.grind_alert_enabled === false ? 'Disabled' : 'Enabled'}`
         ), { ephemeral: true, allowedMentions: { parse: [] } });
       }
@@ -1644,6 +1650,17 @@ async function handleSetupSlash(interaction) {
       return replyV2(interaction, v2Notice(
         `✅ Updated Verified Grind 10m pace thresholds:\n` +
         `• **Good:** \`≥ ${nextGood}\` · **Average:** \`${nextAvg}–${nextGood - 1}\` · **Bad:** \`< ${nextAvg}\``
+      ));
+    }
+    if (sub === 'verified-toggle') {
+      const enabled = interaction.options.getBoolean('enabled', true);
+      DB.setConfigField(gid, 'verified_grind_enabled', enabled);
+      if (!enabled) clearGuildVerifiedRequests(gid);
+      clearOwoLbCache(gid);
+      return replyV2(interaction, v2Notice(
+        enabled
+          ? '✅ **Verified OwO Grind Tracking** is now **ON** (snapshots, reminders, warning prompt & historical LB display active).'
+          : '✅ **Verified OwO Grind Tracking** is now **OFF** (disabled `w my owo l` tracking, start reminders, warning line, and leaderboard changes).'
       ));
     }
   }

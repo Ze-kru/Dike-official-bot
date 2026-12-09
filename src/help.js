@@ -90,7 +90,7 @@ const ADMIN_CATEGORIES = [
       { name: '/setup vouch payout · vouch-channel · log · staffrole · banrole · bantime', desc: 'Configure payout tracking, vouch/log channels, staff/ban roles, and ban duration.' },
       { name: '/setup bump channel · role · board', desc: 'Configure Disboard bump channel, 2h ping role, and leaderboard channel.' },
       { name: '/setup owo leaderboard · daily50/100/500 · topg · weeklyrole/duration/log · announce', desc: 'Configure OwO leaderboards, daily/weekly milestone roles, and Monday announcements.' },
-      { name: '/setup grind tracking · alert-toggle · alert-channel · log · verified-channels · verified-categories · verified-bands', desc: 'Toggle grind tracking/alerts, configure log/alert channels, and set Verified OwO Grind reminder destinations & pace bands.' },
+      { name: '/setup grind tracking · alert-toggle · alert-channel · log · verified-toggle · verified-channels · verified-categories · verified-bands', desc: 'Toggle grind tracking/alerts, toggle Verified OwO Grind on/off, and set reminder destinations & pace bands.' },
       { name: '/setup welcome channel · pingrole · color', desc: 'Set the welcome channel, optional Quick Ping Grab role, and welcome embed color.' },
       { name: '/setup color  ·  /setup style', desc: 'Set global embed color or switch embed style (`gothic` / `softwhite`) with zero pings.' },
       { name: '/setup mod  ·  /setup logs', desc: 'Configure mod/mute roles, appeal channel, appeal defaults, and clean V2 audit log channels.' },

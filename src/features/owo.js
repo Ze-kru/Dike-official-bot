@@ -222,6 +222,7 @@ async function runOwoResetForGuild(guild, resetAt = Date.now()) {
     const ch = guild.channels.cache.get(cfg.owolb_channel_id)
       || await guild.channels.fetch(cfg.owolb_channel_id).catch(() => null);
     if (ch) {
+      const showVerified = cfg?.verified_grind_enabled !== false;
       const yestDate = new Date(resetAt);
       yestDate.setUTCDate(yestDate.getUTCDate() - 1);
       const yestKey   = dayKey(getPTDateParts(yestDate.getTime()));
@@ -233,11 +234,11 @@ async function runOwoResetForGuild(guild, resetAt = Date.now()) {
       const rankIcons = [getEmoji(cfg, 'crown'), getEmoji(cfg, 'sparkle'), getEmoji(cfg, 'starOut')];
       const lines     = top10.map((r, i) => {
         const icon = i < 3 ? rankIcons[i] : `\`${String(i + 1).padStart(2, '0')}.\``;
-        const v = DB.getVerifiedGrindSummaryForDays(guild.id, r.user_id, [yestKey]);
-        const vLine = v.sectionCount > 0
+        const v = showVerified ? DB.getVerifiedGrindSummaryForDays(guild.id, r.user_id, [yestKey]) : null;
+        const vLine = v && v.sectionCount > 0
           ? `\n> ${estIcon} \`${nf(v.totalRegistered)}\` registered · **${v.sectionCount}** sec (${goodIcon} ${v.goodCount} · ${avgIcon} ${v.avgCount} · ${badIcon} ${v.badCount})`
           : '';
-        return `${icon}   <@${r.user_id}>   ⋮   **${nf(r.count)}** typed OwO${r.count !== 1 ? 's' : ''}${vLine}`;
+        return `${icon}   <@${r.user_id}>   ⋮   **${nf(r.count)}** ${showVerified ? 'typed ' : ''}OwO${r.count !== 1 ? 's' : ''}${vLine}`;
       });
       await sendV2(ch, v2Panel({
         title: spacedTitle(cfg, "Yesterday's Top Grinders", 'crown'),
@@ -506,7 +507,16 @@ const LB_TITLES = { today: 'Daily', yesterday: "Yesterday's", week: 'Weekly', mo
 const lbCache = new Map();
 const lbMembersFetchedAt = new Map();
 
+function clearOwoLbCache(guildId) {
+  const prefix = `${guildId}:`;
+  for (const key of [...lbCache.keys()]) {
+    if (key.startsWith(prefix)) lbCache.delete(key);
+  }
+}
+
 async function collectLeaderboardRows(guild, mode, customKeys = null) {
+  const cfg = DB.getConfig(guild.id);
+  const verifiedOn = cfg?.verified_grind_enabled !== false;
   const ck = mode === 'daterange'
     ? `${guild.id}:daterange:${(customKeys || []).join(',')}`
     : `${guild.id}:${mode}`;
@@ -518,7 +528,7 @@ async function collectLeaderboardRows(guild, mode, customKeys = null) {
     await guild.members.fetch().catch(() => {});
   }
 
-  const isHistorical = mode !== 'today';
+  const isHistorical = mode !== 'today' && verifiedOn;
   const keys  = customKeys || getStatRangeKeys(mode);
   const names = new Map();
   for (const m of guild.members.cache.values()) if (!m.user.bot) names.set(m.id, m.user.username);
@@ -560,7 +570,7 @@ function lbDateLabel(mode, customKeys = null) {
 
 function buildLeaderboardComponents(guildId, mode, rows, page, disabled = false, customKeys = null, highlightedUserId = null) {
   const cfg        = DB.getConfig(guildId);
-  const isHistorical = mode !== 'today';
+  const isHistorical = mode !== 'today' && cfg?.verified_grind_enabled !== false;
   const pageSize   = 8;
   const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
   const sum        = (k) => rows.reduce((a, r) => a + r[k], 0);
@@ -674,12 +684,13 @@ async function sendOwoLeaderboard(message, mode = 'today', customKeys = null) {
       page = Math.floor(idx / 8);
       highlightedUserId = i.user.id;
       await i.update(v2Payload(buildLeaderboardComponents(message.guild.id, mode, rows, page, false, customKeys, highlightedUserId), { allowedMentions: { parse: [] } })).catch(() => {});
-      const v = mode !== 'today' ? rows[idx].verified : null;
+      const verifiedOn = DB.getConfig(message.guild.id)?.verified_grind_enabled !== false;
+      const v = mode !== 'today' && verifiedOn ? rows[idx].verified : null;
       const vPart = v && v.sectionCount > 0
         ? ` | ${nf(v.totalRegistered)} verified (${v.sectionCount} sections: ${v.goodCount} Good, ${v.avgCount} Avg, ${v.badCount} Bad)`
         : '';
       return i.followUp({
-        content: `You're **#${idx + 1}** of ${rows.length} — \`${nf(rows[idx].owo)}\` ${mode !== 'today' ? 'typed ' : ''}owo · \`${nf(rows[idx].hunt)}\` hunt · \`${nf(rows[idx].battle)}\` battle${vPart}`,
+        content: `You're **#${idx + 1}** of ${rows.length} — \`${nf(rows[idx].owo)}\` ${mode !== 'today' && verifiedOn ? 'typed ' : ''}owo · \`${nf(rows[idx].hunt)}\` hunt · \`${nf(rows[idx].battle)}\` battle${vPart}`,
         ephemeral: true,
       }).catch(() => {});
     }
@@ -1070,6 +1081,7 @@ module.exports = {
   handleOwOVerificationMessage,
   sendStatsCard,
   sendOwoLeaderboard,
+  clearOwoLbCache,
   buildOwoHelpComponents,
   runDailyOwoCheck,
   buildDailyCheckPanel,
