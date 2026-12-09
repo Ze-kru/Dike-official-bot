@@ -10,11 +10,20 @@ const { v2Panel, v2Notice, sendV2 } = require('../v2');
 
 const DEFAULT_CLAIM_CHANNEL_ID = '1518260962711572480';
 
-function extractMentionIdsFromMessage(referencedMessage) {
-  const fromUsers = [...(referencedMessage.mentions?.users?.keys?.() || [])].map(String);
-  if (fromUsers.length) return [...new Set(fromUsers)];
+function collectComponentTextStrings(components, out = []) {
+  if (!Array.isArray(components)) return out;
+  for (const raw of components) {
+    if (!raw) continue;
+    const c = raw.data || (typeof raw.toJSON === 'function' ? raw.toJSON() : raw);
+    if (typeof c.content === 'string') out.push(c.content);
+    if (c.accessory) collectComponentTextStrings([c.accessory], out);
+    if (Array.isArray(c.components)) collectComponentTextStrings(c.components, out);
+    if (c !== raw && Array.isArray(raw.components)) collectComponentTextStrings(raw.components, out);
+  }
+  return out;
+}
 
-  // Fallback when winner mentions are embedded inside content/embeds
+function extractMentionIdsFromMessage(referencedMessage) {
   const sources = [referencedMessage.content || ''];
   for (const emb of referencedMessage.embeds || []) {
     if (emb.title) sources.push(emb.title);
@@ -24,15 +33,34 @@ function extractMentionIdsFromMessage(referencedMessage) {
       if (f.value) sources.push(f.value);
     }
   }
-  const found = [];
+  if (Array.isArray(referencedMessage.components)) {
+    collectComponentTextStrings(referencedMessage.components, sources);
+  }
+
+  const hostOrIgnoredLine = /(?:^|\s)[•\-*]?\s*(?:hosted\s*by|host|sponsored\s*by|sponsor|donor|reroll\s*command)\s*:/i;
+  const winnerIds = [];
+  const excludedIds = new Set();
+  if (referencedMessage.author?.id) excludedIds.add(String(referencedMessage.author.id));
+
   for (const src of sources) {
-    for (const match of String(src).matchAll(/<@!?(\d{17,20})>/g)) {
-      if (match[1] !== referencedMessage.author?.id) {
-        found.push(match[1]);
+    for (const line of String(src).split(/\r?\n/)) {
+      const idsOnLine = [...line.matchAll(/<@!?(\d{17,20})>/g)].map(m => m[1]);
+      if (!idsOnLine.length) continue;
+      if (hostOrIgnoredLine.test(line)) {
+        for (const id of idsOnLine) excludedIds.add(id);
+      } else {
+        for (const id of idsOnLine) winnerIds.push(id);
       }
     }
   }
-  return [...new Set(found)];
+
+  const filteredWinners = [...new Set(winnerIds)].filter(id => !excludedIds.has(id));
+  if (filteredWinners.length) return filteredWinners;
+
+  const fromUsers = [...(referencedMessage.mentions?.users?.keys?.() || [])]
+    .map(String)
+    .filter(id => !excludedIds.has(id));
+  return [...new Set(fromUsers)];
 }
 
 async function handleWinnerCommand(message, args) {

@@ -477,6 +477,8 @@ function buildStatsComponents(guildId, targetUser, mode, showPrevMonth, disabled
       `${loopDivider(cfg)}`
     ),
     v2Separator(true, 1),
+    v2Text(`-# ${sp} For detailed information, type \`-profile\``),
+    v2Separator(true, 1),
     row.toJSON(),
   ], getEmbedColor(cfg))];
 }

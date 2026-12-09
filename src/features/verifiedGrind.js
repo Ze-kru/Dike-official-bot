@@ -235,11 +235,13 @@ async function handleVerifiedGrindUserMessage(message, cfg = null) {
 
   if (isVerifiedLbRequest(message.content)) {
     const aliases = buildUserAliases(message);
+    const displayName = message.member?.displayName || message.author?.globalName || message.author?.username || 'Player';
     const req = {
       id: `${message.id}_${now}`,
       guildId,
       channelId: message.channel.id,
       userId,
+      displayName,
       messageId: message.id,
       aliases,
       requestedAt: now,
@@ -254,12 +256,12 @@ async function handleVerifiedGrindUserMessage(message, cfg = null) {
       const latestCfg = DB.getConfig(req.guildId);
       if (!canSendVerifiedReminder(message.channel, latestCfg)) return;
       const warnIcon = getEmoji(latestCfg, 'warn') || '⚠️';
-      message.channel.send({
+      message.reply({
         content:
-          `${warnIcon} | <@${req.userId}>\n\n` +
+          `${warnIcon} **Could not read leaderboard response** *(${req.displayName})*\n\n` +
           `I couldn't read OwO's **Local OwO Leaderboard** response.\n\n` +
           `-# Your current baseline was kept untouched — please try \`w my owo l\` again.`,
-        allowedMentions: { users: [req.userId] },
+        allowedMentions: { parse: [], repliedUser: false },
       }).catch(() => {});
     }, REQUEST_TTL_MS);
     req.timer.unref?.();
@@ -406,13 +408,16 @@ async function handleVerifiedGrindBotMessage(message, cfg = null) {
       periodKey,
     });
     if (canSendVerifiedReminder(full.channel, cfg)) {
-      await full.channel.send({
+      const payload = {
         content:
-          `${estIcon} | <@${req.userId}> — **Verified Grind Section Started!**\n\n` +
+          `${estIcon} **Verified Grind Section Started** *(${req.displayName})*\n\n` +
           `• **Baseline:** **${nf(owosSaid)}** registered OwOs\n\n` +
           `-# Type \`w my owo l\` again when you want to record your progress.`,
-        allowedMentions: { users: [req.userId] },
-      }).catch(() => {});
+        allowedMentions: { parse: [], repliedUser: false },
+      };
+      await full.reply(payload).catch(() =>
+        full.channel.send({ ...payload, reply: { messageReference: full.id, failIfNotExists: false } }).catch(() => {})
+      );
     }
     return true;
   }
@@ -429,13 +434,16 @@ async function handleVerifiedGrindBotMessage(message, cfg = null) {
     });
     if (canSendVerifiedReminder(full.channel, cfg)) {
       const badIcon = getEmoji(cfg, 'sectionBad') || '🔴';
-      await full.channel.send({
+      const payload = {
         content:
-          `${badIcon} | <@${req.userId}>\n\n` +
+          `${badIcon} **Verified Grind Reset** *(${req.displayName})*\n\n` +
           `Registered OwOs dropped from **${nf(existing.startValue)}** to **${nf(owosSaid)}**.\n` +
-          `Skipped negative section and reset your baseline to **${nf(owosSaid)}**.`,
-        allowedMentions: { users: [req.userId] },
-      }).catch(() => {});
+          `Skipped negative section and reset baseline to **${nf(owosSaid)}**.`,
+        allowedMentions: { parse: [], repliedUser: false },
+      };
+      await full.reply(payload).catch(() =>
+        full.channel.send({ ...payload, reply: { messageReference: full.id, failIfNotExists: false } }).catch(() => {})
+      );
     }
     return true;
   }
@@ -473,14 +481,17 @@ async function handleVerifiedGrindBotMessage(message, cfg = null) {
 
   if (canSendVerifiedReminder(full.channel, cfg)) {
     const durStr = fmtDuration(Math.max(durationMs, 1000));
-    await full.channel.send({
+    const payload = {
       content:
-        `${meta.emoji} | <@${req.userId}> — **Section Recorded (${meta.label})**\n\n` +
+        `${meta.emoji} **Section Recorded — ${meta.label}** *(${req.displayName})*\n\n` +
         `• **Registered:** **+${nf(registered)}** OwOs *(${nf(existing.startValue)} → ${nf(owosSaid)})*\n` +
         `• **Duration:** **${durStr}** · **10m Pace:** **${ratePer10m.toFixed(1)}** ${estIcon}\n\n` +
         `-# Baseline updated to **${nf(owosSaid)}** for your next section.`,
-      allowedMentions: { users: [req.userId] },
-    }).catch(() => {});
+      allowedMentions: { parse: [], repliedUser: false },
+    };
+    await full.reply(payload).catch(() =>
+      full.channel.send({ ...payload, reply: { messageReference: full.id, failIfNotExists: false } }).catch(() => {})
+    );
   }
 
   return true;
