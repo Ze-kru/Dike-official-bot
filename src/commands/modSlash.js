@@ -21,11 +21,11 @@ const { buildActionCasePanel, editActionLogCase } = require('../features/logging
 const TEXT_CH = [ChannelType.GuildText, ChannelType.GuildAnnouncement];
 
 const LOG_TYPE_CHOICES = [
-  { name: 'Actions Log (Cases & mod)', value: 'actions' },
-  { name: 'Messages Log (Deletes & edits)', value: 'messages' },
-  { name: 'Roles Log (Member roles)', value: 'roles' },
-  { name: 'Server Log (Channels & invites)', value: 'server' },
-  { name: 'Join / Leave Log', value: 'joins' },
+  { name: 'Actions Log', value: 'actions' },
+  { name: 'Messages Log', value: 'messages' },
+  { name: 'Roles Log', value: 'roles' },
+  { name: 'Server Log', value: 'server' },
+  { name: 'Joins Log', value: 'joins' },
   { name: 'Voice Log', value: 'voice' },
 ];
 
@@ -42,128 +42,128 @@ function attachModAndLogSetupGroups(setupBuilder) {
   return setupBuilder
     .addSubcommandGroup(g => g
       .setName('mod')
-      .setDescription('Moderation roles, mute role & appeals')
+      .setDescription('Moderation roles & appeals')
       .addSubcommand(s => s
         .setName('mod-role')
-        .setDescription('Set or clear Moderator role')
-        .addRoleOption(o => o.setName('role').setDescription('Moderator role'))
-        .addBooleanOption(o => o.setName('clear').setDescription('Clear Moderator role'))
+        .setDescription('Set Moderator role')
+        .addRoleOption(o => o.setName('role').setDescription('Role'))
+        .addBooleanOption(o => o.setName('clear').setDescription('Clear'))
       )
       .addSubcommand(s => s
         .setName('admin-role')
-        .setDescription('Set or clear Mod Admin role')
-        .addRoleOption(o => o.setName('role').setDescription('Mod Admin role'))
-        .addBooleanOption(o => o.setName('clear').setDescription('Clear Mod Admin role'))
+        .setDescription('Set Mod Admin role')
+        .addRoleOption(o => o.setName('role').setDescription('Role'))
+        .addBooleanOption(o => o.setName('clear').setDescription('Clear'))
       )
       .addSubcommand(s => s
         .setName('mute-role')
-        .setDescription('Set or clear dedicated Mute role')
-        .addRoleOption(o => o.setName('role').setDescription('Mute role'))
-        .addBooleanOption(o => o.setName('clear').setDescription('Clear Mute role'))
+        .setDescription('Set Mute role')
+        .addRoleOption(o => o.setName('role').setDescription('Role'))
+        .addBooleanOption(o => o.setName('clear').setDescription('Clear'))
       )
       .addSubcommand(s => s
         .setName('immune-role')
-        .setDescription('Manage roles immune to moderation')
+        .setDescription('Manage immune roles')
         .addStringOption(o => o.setName('action').setDescription('Action').setRequired(true).addChoices(
-          { name: 'Add immune role', value: 'add' },
-          { name: 'Remove immune role', value: 'remove' },
-          { name: 'List immune roles', value: 'list' },
-          { name: 'Clear all immune roles', value: 'clear' },
+          { name: 'Add', value: 'add' },
+          { name: 'Remove', value: 'remove' },
+          { name: 'List', value: 'list' },
+          { name: 'Clear', value: 'clear' },
         ))
-        .addRoleOption(o => o.setName('role').setDescription('Target role'))
+        .addRoleOption(o => o.setName('role').setDescription('Role'))
       )
       .addSubcommand(s => s
         .setName('appeal-channel')
-        .setDescription('Set or clear appeal review channel')
-        .addChannelOption(o => o.setName('channel').setDescription('Appeal channel').addChannelTypes(...TEXT_CH))
-        .addBooleanOption(o => o.setName('clear').setDescription('Disable appeal channel'))
+        .setDescription('Set appeal channel')
+        .addChannelOption(o => o.setName('channel').setDescription('Channel').addChannelTypes(...TEXT_CH))
+        .addBooleanOption(o => o.setName('clear').setDescription('Disable'))
       )
       .addSubcommand(s => s
         .setName('appeal-defaults')
-        .setDescription('Default appealability per punishment')
-        .addStringOption(o => o.setName('action').setDescription('Punishment type').setRequired(true).addChoices(
+        .setDescription('Default appealability')
+        .addStringOption(o => o.setName('action').setDescription('Type').setRequired(true).addChoices(
           { name: 'Warn', value: 'warn' },
           { name: 'Mute', value: 'mute' },
           { name: 'Ban', value: 'ban' },
           { name: 'Kick', value: 'kick' },
         ))
-        .addBooleanOption(o => o.setName('enabled').setDescription('Allow appeals?').setRequired(true))
+        .addBooleanOption(o => o.setName('enabled').setDescription('Allow').setRequired(true))
       )
       .addSubcommand(s => s
         .setName('view')
-        .setDescription('Open Moderation & Logging config view')
+        .setDescription('View mod & logs config')
       )
     )
     .addSubcommandGroup(g => g
       .setName('logs')
-      .setDescription('Configure V2 audit & event log channels')
+      .setDescription('Audit & event log channels')
       .addSubcommand(s => s
         .setName('set')
-        .setDescription('Set log channel for a category')
-        .addStringOption(o => o.setName('type').setDescription('Log category').setRequired(true).addChoices(...LOG_TYPE_CHOICES))
-        .addChannelOption(o => o.setName('channel').setDescription('Log channel').setRequired(true).addChannelTypes(...TEXT_CH))
+        .setDescription('Set log channel')
+        .addStringOption(o => o.setName('type').setDescription('Category').setRequired(true).addChoices(...LOG_TYPE_CHOICES))
+        .addChannelOption(o => o.setName('channel').setDescription('Channel').setRequired(true).addChannelTypes(...TEXT_CH))
       )
       .addSubcommand(s => s
         .setName('clear')
-        .setDescription('Disable a log category')
-        .addStringOption(o => o.setName('type').setDescription('Log category').setRequired(true).addChoices(...LOG_TYPE_CHOICES))
+        .setDescription('Disable log channel')
+        .addStringOption(o => o.setName('type').setDescription('Category').setRequired(true).addChoices(...LOG_TYPE_CHOICES))
       )
       .addSubcommand(s => s
         .setName('ignore-role')
-        .setDescription('Ignore a role from logging')
+        .setDescription('Ignore role in logs')
         .addStringOption(o => o.setName('action').setDescription('Action').setRequired(true).addChoices(
-          { name: 'Add ignored role', value: 'add' },
-          { name: 'Remove ignored role', value: 'remove' },
-          { name: 'List ignored roles', value: 'list' },
-          { name: 'Clear all ignored roles', value: 'clear' },
+          { name: 'Add', value: 'add' },
+          { name: 'Remove', value: 'remove' },
+          { name: 'List', value: 'list' },
+          { name: 'Clear', value: 'clear' },
         ))
-        .addRoleOption(o => o.setName('role').setDescription('Target role'))
+        .addRoleOption(o => o.setName('role').setDescription('Role'))
       )
       .addSubcommand(s => s
         .setName('ignore-user')
-        .setDescription('Ignore a user from logging')
+        .setDescription('Ignore user in logs')
         .addStringOption(o => o.setName('action').setDescription('Action').setRequired(true).addChoices(
-          { name: 'Add ignored user', value: 'add' },
-          { name: 'Remove ignored user', value: 'remove' },
-          { name: 'List ignored users', value: 'list' },
-          { name: 'Clear all ignored users', value: 'clear' },
+          { name: 'Add', value: 'add' },
+          { name: 'Remove', value: 'remove' },
+          { name: 'List', value: 'list' },
+          { name: 'Clear', value: 'clear' },
         ))
-        .addUserOption(o => o.setName('user').setDescription('Target user'))
+        .addUserOption(o => o.setName('user').setDescription('User'))
       )
     )
     .addSubcommand(s => s
       .setName('action')
-      .setDescription('Configure which moderation actions Staffs can use (interactive panel if omitted)')
+      .setDescription('Configure Staff mod permissions')
       .addStringOption(o => o
         .setName('action')
-        .setDescription('Staff moderation action to toggle or set')
+        .setDescription('Mod action')
         .addChoices(...STAFF_ACTION_ORDER.map(k => ({ name: STAFF_ACTION_META[k].label, value: k })))
       )
       .addBooleanOption(o => o
         .setName('allowed')
-        .setDescription('Allow or block this action for Staffs')
+        .setDescription('Allow for Staffs')
       )
     )
     .addSubcommandGroup(g => g
       .setName('admin')
-      .setDescription('Manage Dike Admin roles (full moderation + /setup action access)')
+      .setDescription('Manage Dike Admin roles')
       .addSubcommand(s => s
         .setName('add')
-        .setDescription('Add a Dike Admin role')
-        .addRoleOption(o => o.setName('role').setDescription('Role to grant Dike Admin access').setRequired(true))
+        .setDescription('Add Admin role')
+        .addRoleOption(o => o.setName('role').setDescription('Role').setRequired(true))
       )
       .addSubcommand(s => s
         .setName('remove')
-        .setDescription('Remove a Dike Admin role')
-        .addRoleOption(o => o.setName('role').setDescription('Role to remove from Dike Admins').setRequired(true))
+        .setDescription('Remove Admin role')
+        .addRoleOption(o => o.setName('role').setDescription('Role').setRequired(true))
       )
       .addSubcommand(s => s
         .setName('list')
-        .setDescription('List all configured Dike Admin roles')
+        .setDescription('List Admin roles')
       )
       .addSubcommand(s => s
         .setName('clear')
-        .setDescription('Clear all configured Dike Admin roles')
+        .setDescription('Clear Admin roles')
       )
     );
 }

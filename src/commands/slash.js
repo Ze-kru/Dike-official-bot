@@ -168,17 +168,17 @@ async function createLongScanUpdater(interaction) {
 }
 
 const BANNER_CHOICES = [
-  { name: 'Help & Command Menu', value: 'help' },
-  { name: 'Self-Roles Menu', value: 'roles' },
-  { name: 'Vouch / Pending / Banned', value: 'vouch' },
-  { name: 'Leaderboards (-lb / owolb)', value: 'leaderboard' },
-  { name: 'Hunt Bounty', value: 'hunt' },
+  { name: 'Help', value: 'help' },
+  { name: 'Self-Roles', value: 'roles' },
+  { name: 'Vouch', value: 'vouch' },
+  { name: 'Leaderboards', value: 'leaderboard' },
+  { name: 'Hunt', value: 'hunt' },
   { name: 'Welcome', value: 'welcome' },
-  { name: 'Lottery & Prize Pool', value: 'lottery' },
-  { name: 'Bump Leaderboard', value: 'bump' },
-  { name: 'Pray/Curse & Bank', value: 'praycurse' },
-  { name: 'Configuration (/setup view)', value: 'config' },
-  { name: 'Divider Bar', value: 'divider' },
+  { name: 'Lottery', value: 'lottery' },
+  { name: 'Bump', value: 'bump' },
+  { name: 'Pray/Curse', value: 'praycurse' },
+  { name: 'Config', value: 'config' },
+  { name: 'Divider', value: 'divider' },
 ];
 const TEXT_CH = [ChannelType.GuildText, ChannelType.GuildAnnouncement];
 const VOICE_CH = [ChannelType.GuildVoice, ChannelType.GuildStageVoice];
@@ -193,339 +193,339 @@ function buildSlashCommands() {
     .setDescription('Configure Dike server settings')
     .addSubcommand(s => s
       .setName('view')
-      .setDescription('View all configured server settings')
-      .addStringOption(o => o.setName('section').setDescription('Section to jump to').addChoices(
-        { name: 'Vouch, Bump & VC', value: 'vouch_bump' },
-        { name: 'OwO & Grinding', value: 'owo_grind' },
-        { name: 'Donations & Private', value: 'donations' },
-        { name: 'Events, Boss & Welcome', value: 'events_boss' },
-        { name: 'Moderation & Logs', value: 'moderation' },
-        { name: 'Theme, Banners & Emojis', value: 'theme_banners' },
-        { name: 'Self-Roles, Stickies & Ignores', value: 'ignores' },
+      .setDescription('View server settings')
+      .addStringOption(o => o.setName('section').setDescription('Section').addChoices(
+        { name: 'Vouch & Bump', value: 'vouch_bump' },
+        { name: 'OwO & Grind', value: 'owo_grind' },
+        { name: 'Donations', value: 'donations' },
+        { name: 'Events & Welcome', value: 'events_boss' },
+        { name: 'Moderation', value: 'moderation' },
+        { name: 'Theme & Emojis', value: 'theme_banners' },
+        { name: 'Roles & Ignores', value: 'ignores' },
       ))
     )
     .addSubcommand(s => s
       .setName('color')
-      .setDescription('Set global embed accent color (or reset)')
-      .addStringOption(o => o.setName('hex').setDescription('Hex like #8B0000 or "reset"').setRequired(true))
+      .setDescription('Set embed accent color')
+      .addStringOption(o => o.setName('hex').setDescription('Hex or reset').setRequired(true))
     )
     .addSubcommand(s => s
       .setName('style')
-      .setDescription('Switch embed style across live boards')
-      .addStringOption(o => o.setName('mode').setDescription('Visual style').setRequired(true).addChoices(
+      .setDescription('Switch embed style')
+      .addStringOption(o => o.setName('mode').setDescription('Style').setRequired(true).addChoices(
         { name: 'Gothic Noir', value: 'gothic' },
         { name: 'Soft White', value: 'softwhite' },
       ))
     )
     .addSubcommandGroup(g => g
       .setName('vouch')
-      .setDescription('Vouch & reward-ban configuration')
+      .setDescription('Vouch & ban settings')
       .addSubcommand(s => s
         .setName('payout')
-        .setDescription('Manage tracked OwO payout channels')
+        .setDescription('Manage payout channels')
         .addStringOption(o => o.setName('action').setDescription('Action').setRequired(true).addChoices(
-          { name: 'Add channel', value: 'add' },
-          { name: 'Remove channel', value: 'remove' },
-          { name: 'List channels', value: 'list' },
-          { name: 'Clear all', value: 'clear_all' },
+          { name: 'Add', value: 'add' },
+          { name: 'Remove', value: 'remove' },
+          { name: 'List', value: 'list' },
+          { name: 'Clear', value: 'clear_all' },
         ))
-        .addChannelOption(o => o.setName('channel').setDescription('Payout channel').addChannelTypes(...TEXT_CH))
+        .addChannelOption(o => o.setName('channel').setDescription('Channel').addChannelTypes(...TEXT_CH))
       )
       .addSubcommand(s => s
         .setName('vouch-channel')
-        .setDescription('Set the channel where players post vouches')
-        .addChannelOption(o => o.setName('channel').setDescription('Vouch channel').setRequired(true).addChannelTypes(...TEXT_CH))
+        .setDescription('Set vouch channel')
+        .addChannelOption(o => o.setName('channel').setDescription('Channel').setRequired(true).addChannelTypes(...TEXT_CH))
       )
       .addSubcommand(s => s
         .setName('log')
-        .setDescription('Set the vouch/ban log channel')
-        .addChannelOption(o => o.setName('channel').setDescription('Log channel').setRequired(true).addChannelTypes(...TEXT_CH))
+        .setDescription('Set vouch log channel')
+        .addChannelOption(o => o.setName('channel').setDescription('Channel').setRequired(true).addChannelTypes(...TEXT_CH))
       )
       .addSubcommand(s => s
         .setName('staffrole')
-        .setDescription('Set the staff role allowed to use staff commands')
-        .addRoleOption(o => o.setName('role').setDescription('Staff role').setRequired(true))
+        .setDescription('Set staff role')
+        .addRoleOption(o => o.setName('role').setDescription('Role').setRequired(true))
       )
       .addSubcommand(s => s
         .setName('banrole')
-        .setDescription('Set the reward ban role')
-        .addRoleOption(o => o.setName('role').setDescription('Ban role').setRequired(true))
+        .setDescription('Set reward ban role')
+        .addRoleOption(o => o.setName('role').setDescription('Role').setRequired(true))
       )
       .addSubcommand(s => s
         .setName('bantime')
-        .setDescription('Set the reward ban duration (e.g. 1d, 24h, 12h)')
-        .addStringOption(o => o.setName('duration').setDescription('Duration (e.g. 1d, 24h, 12h)').setRequired(true))
+        .setDescription('Set ban duration')
+        .addStringOption(o => o.setName('duration').setDescription('e.g. 1d, 24h').setRequired(true))
       )
     )
     .addSubcommandGroup(g => g
       .setName('bump')
-      .setDescription('Disboard bump configuration')
+      .setDescription('Bump settings')
       .addSubcommand(s => s
         .setName('channel')
-        .setDescription('Set the bump channel')
-        .addChannelOption(o => o.setName('channel').setDescription('Bump channel').setRequired(true).addChannelTypes(...TEXT_CH))
+        .setDescription('Set bump channel')
+        .addChannelOption(o => o.setName('channel').setDescription('Channel').setRequired(true).addChannelTypes(...TEXT_CH))
       )
       .addSubcommand(s => s
         .setName('role')
-        .setDescription('Set the role pinged when the 2h bump cooldown ends')
-        .addRoleOption(o => o.setName('role').setDescription('Bump ping role').setRequired(true))
+        .setDescription('Set bump ping role')
+        .addRoleOption(o => o.setName('role').setDescription('Role').setRequired(true))
       )
       .addSubcommand(s => s
         .setName('board')
-        .setDescription('Set the channel for auto-posting bump leaderboards')
-        .addChannelOption(o => o.setName('channel').setDescription('Bump board channel').setRequired(true).addChannelTypes(...TEXT_CH))
+        .setDescription('Set bump board channel')
+        .addChannelOption(o => o.setName('channel').setDescription('Channel').setRequired(true).addChannelTypes(...TEXT_CH))
       )
     )
     .addSubcommandGroup(g => g
       .setName('owo')
-      .setDescription('OwO tracking, roles, and announcements')
+      .setDescription('OwO roles & announcements')
       .addSubcommand(s => s
         .setName('leaderboard')
-        .setDescription('Set OwO leaderboard channel')
-        .addChannelOption(o => o.setName('channel').setDescription('OwO board channel').setRequired(true).addChannelTypes(...TEXT_CH))
+        .setDescription('Set OwO board channel')
+        .addChannelOption(o => o.setName('channel').setDescription('Channel').setRequired(true).addChannelTypes(...TEXT_CH))
       )
       .addSubcommand(s => s
         .setName('daily50')
-        .setDescription('Set Daily 50 OwO role')
-        .addRoleOption(o => o.setName('role').setDescription('Daily 50 role').setRequired(true))
+        .setDescription('Set Daily 50 role')
+        .addRoleOption(o => o.setName('role').setDescription('Role').setRequired(true))
       )
       .addSubcommand(s => s
         .setName('daily100')
-        .setDescription('Set Daily 100 OwO role')
-        .addRoleOption(o => o.setName('role').setDescription('Daily 100 role').setRequired(true))
+        .setDescription('Set Daily 100 role')
+        .addRoleOption(o => o.setName('role').setDescription('Role').setRequired(true))
       )
       .addSubcommand(s => s
         .setName('daily500')
-        .setDescription('Set Daily 500 OwO role')
-        .addRoleOption(o => o.setName('role').setDescription('Daily 500 role').setRequired(true))
+        .setDescription('Set Daily 500 role')
+        .addRoleOption(o => o.setName('role').setDescription('Role').setRequired(true))
       )
       .addSubcommand(s => s
         .setName('topg')
         .setDescription('Set Top Grinder role')
-        .addRoleOption(o => o.setName('role').setDescription('Top grinder role').setRequired(true))
+        .addRoleOption(o => o.setName('role').setDescription('Role').setRequired(true))
       )
       .addSubcommand(s => s
         .setName('weeklyrole')
-        .setDescription('Set Weekly 500+ OwO role')
-        .addRoleOption(o => o.setName('role').setDescription('Weekly 500+ role').setRequired(true))
+        .setDescription('Set Weekly 500+ role')
+        .addRoleOption(o => o.setName('role').setDescription('Role').setRequired(true))
       )
       .addSubcommand(s => s
         .setName('weeklyduration')
-        .setDescription('Set Weekly 500+ role expiry duration')
+        .setDescription('Set weekly expiry')
         .addStringOption(o => o.setName('duration').setDescription('e.g. 24h, 3d').setRequired(true))
       )
       .addSubcommand(s => s
         .setName('weeklylog')
-        .setDescription('Set Weekly 500+ log channel')
-        .addChannelOption(o => o.setName('channel').setDescription('Weekly log channel').setRequired(true).addChannelTypes(...TEXT_CH))
+        .setDescription('Set weekly log channel')
+        .addChannelOption(o => o.setName('channel').setDescription('Channel').setRequired(true).addChannelTypes(...TEXT_CH))
       )
       .addSubcommand(s => s
         .setName('announce')
-        .setDescription('Set Monday hunt announcement channel')
-        .addChannelOption(o => o.setName('channel').setDescription('Announcement channel').setRequired(true).addChannelTypes(...TEXT_CH))
+        .setDescription('Set Monday announce channel')
+        .addChannelOption(o => o.setName('channel').setDescription('Channel').setRequired(true).addChannelTypes(...TEXT_CH))
       )
     )
     .addSubcommandGroup(g => g
       .setName('grind')
-      .setDescription('Grind session tracking & 15m (>100 cmd) alerts')
+      .setDescription('Grind alerts & verified tracking')
       .addSubcommand(s => s
         .setName('tracking')
-        .setDescription('Turn grind tracking & grinder log on or off')
-        .addBooleanOption(o => o.setName('enabled').setDescription('Enable grind tracking').setRequired(true))
+        .setDescription('Toggle grind tracking')
+        .addBooleanOption(o => o.setName('enabled').setDescription('Enabled').setRequired(true))
       )
       .addSubcommand(s => s
         .setName('alert-toggle')
-        .setDescription('Turn 15-minute (>100 commands) grind alerts on or off')
-        .addBooleanOption(o => o.setName('enabled').setDescription('Enable 15m grind alerts').setRequired(true))
+        .setDescription('Toggle grind warnings')
+        .addBooleanOption(o => o.setName('enabled').setDescription('Enabled').setRequired(true))
       )
       .addSubcommand(s => s
         .setName('alert-channel')
-        .setDescription('Set the channel where 15-minute (>100 cmd) grind alerts post')
-        .addChannelOption(o => o.setName('channel').setDescription('Grind alert channel').setRequired(true).addChannelTypes(...TEXT_CH))
+        .setDescription('Set grind alert channel')
+        .addChannelOption(o => o.setName('channel').setDescription('Channel').setRequired(true).addChannelTypes(...TEXT_CH))
       )
       .addSubcommand(s => s
         .setName('log')
-        .setDescription('Set or disable the grinder session log channel')
-        .addChannelOption(o => o.setName('channel').setDescription('Grinder log channel').addChannelTypes(...TEXT_CH))
-        .addBooleanOption(o => o.setName('disable').setDescription('Turn off grinder logging'))
+        .setDescription('Set grinder log channel')
+        .addChannelOption(o => o.setName('channel').setDescription('Channel').addChannelTypes(...TEXT_CH))
+        .addBooleanOption(o => o.setName('disable').setDescription('Turn off'))
       )
       .addSubcommand(s => s
         .setName('verified-channels')
-        .setDescription('Manage allowed channels for Verified OwO Grind reminders')
+        .setDescription('Allowed verified channels')
         .addStringOption(o => o.setName('action').setDescription('Action').setRequired(true).addChoices(
-          { name: 'Add allowed channel', value: 'add' },
-          { name: 'Remove allowed channel', value: 'remove' },
-          { name: 'List allowed channels & categories', value: 'list' },
-          { name: 'Clear all allowed channels', value: 'clear' },
+          { name: 'Add', value: 'add' },
+          { name: 'Remove', value: 'remove' },
+          { name: 'List', value: 'list' },
+          { name: 'Clear', value: 'clear' },
         ))
-        .addChannelOption(o => o.setName('channel').setDescription('Target text channel').addChannelTypes(...TEXT_CH))
+        .addChannelOption(o => o.setName('channel').setDescription('Channel').addChannelTypes(...TEXT_CH))
       )
       .addSubcommand(s => s
         .setName('verified-categories')
-        .setDescription('Manage allowed categories for Verified OwO Grind reminders')
+        .setDescription('Allowed verified categories')
         .addStringOption(o => o.setName('action').setDescription('Action').setRequired(true).addChoices(
-          { name: 'Add allowed category', value: 'add' },
-          { name: 'Remove allowed category', value: 'remove' },
-          { name: 'List allowed channels & categories', value: 'list' },
-          { name: 'Clear all allowed categories', value: 'clear' },
+          { name: 'Add', value: 'add' },
+          { name: 'Remove', value: 'remove' },
+          { name: 'List', value: 'list' },
+          { name: 'Clear', value: 'clear' },
         ))
-        .addChannelOption(o => o.setName('category').setDescription('Target category').addChannelTypes(ChannelType.GuildCategory))
+        .addChannelOption(o => o.setName('category').setDescription('Category').addChannelTypes(ChannelType.GuildCategory))
       )
       .addSubcommand(s => s
         .setName('verified-bands')
-        .setDescription('Configure Good / Average 10-minute rate thresholds (view if omitted)')
-        .addIntegerOption(o => o.setName('good_min').setDescription('Minimum 10m pace for Good section (default 50)').setMinValue(1).setMaxValue(1000))
-        .addIntegerOption(o => o.setName('avg_min').setDescription('Minimum 10m pace for Average section (default 35)').setMinValue(0).setMaxValue(1000))
+        .setDescription('Set 10m pace thresholds')
+        .addIntegerOption(o => o.setName('good_min').setDescription('Good min (default 50)').setMinValue(1).setMaxValue(1000))
+        .addIntegerOption(o => o.setName('avg_min').setDescription('Avg min (default 35)').setMinValue(0).setMaxValue(1000))
       )
       .addSubcommand(s => s
         .setName('verified-toggle')
-        .setDescription('Turn the entire Verified OwO Grind feature on or off (warnings, w my owo l & LB)')
-        .addBooleanOption(o => o.setName('enabled').setDescription('Enable Verified OwO Grind feature').setRequired(true))
+        .setDescription('Toggle Verified Grind on/off')
+        .addBooleanOption(o => o.setName('enabled').setDescription('Enabled').setRequired(true))
       )
     )
     .addSubcommandGroup(g => g
       .setName('pc')
-      .setDescription('Pray/Curse event configuration')
+      .setDescription('Pray/Curse settings')
       .addSubcommand(s => s
         .setName('channel')
-        .setDescription('Set the channel to monitor for pray/curse confirmations')
-        .addChannelOption(o => o.setName('channel').setDescription('Pray/curse channel').setRequired(true).addChannelTypes(...TEXT_CH))
+        .setDescription('Set P/C channel')
+        .addChannelOption(o => o.setName('channel').setDescription('Channel').setRequired(true).addChannelTypes(...TEXT_CH))
       )
       .addSubcommand(s => s
         .setName('payout')
-        .setDescription('Set the channel where pray/curse claims get pinged for payout')
-        .addChannelOption(o => o.setName('channel').setDescription('Payout channel').setRequired(true).addChannelTypes(...TEXT_CH))
+        .setDescription('Set P/C payout channel')
+        .addChannelOption(o => o.setName('channel').setDescription('Channel').setRequired(true).addChannelTypes(...TEXT_CH))
       )
       .addSubcommand(s => s
         .setName('rate')
-        .setDescription('Set the cowoncy paid per completed claim')
-        .addIntegerOption(o => o.setName('amount').setDescription('Cowoncy amount').setRequired(true).setMinValue(1))
+        .setDescription('Set P/C payout rate')
+        .addIntegerOption(o => o.setName('amount').setDescription('Amount').setRequired(true).setMinValue(1))
       )
     )
     .addSubcommandGroup(g => g
       .setName('lottery')
-      .setDescription('Lottery tracking configuration')
+      .setDescription('Lottery settings')
       .addSubcommand(s => s
         .setName('channel')
-        .setDescription('Set the lottery entry tracking channel')
-        .addChannelOption(o => o.setName('channel').setDescription('Lottery channel').setRequired(true).addChannelTypes(...TEXT_CH))
+        .setDescription('Set lottery channel')
+        .addChannelOption(o => o.setName('channel').setDescription('Channel').setRequired(true).addChannelTypes(...TEXT_CH))
       )
       .addSubcommand(s => s
         .setName('board')
-        .setDescription('Set the live Prize Pool board channel')
-        .addChannelOption(o => o.setName('channel').setDescription('Board channel').setRequired(true).addChannelTypes(...TEXT_CH))
+        .setDescription('Set lottery board channel')
+        .addChannelOption(o => o.setName('channel').setDescription('Channel').setRequired(true).addChannelTypes(...TEXT_CH))
       )
       .addSubcommand(s => s
         .setName('role')
-        .setDescription('Set the role granted to lottery entrants')
-        .addRoleOption(o => o.setName('role').setDescription('Lottery entry role').setRequired(true))
+        .setDescription('Set lottery role')
+        .addRoleOption(o => o.setName('role').setDescription('Role').setRequired(true))
       )
       .addSubcommand(s => s
         .setName('min-entry')
-        .setDescription('Set the minimum cumulative entry required for the lottery role')
-        .addStringOption(o => o.setName('amount').setDescription('Minimum amount (e.g. 100k, 250000)').setRequired(true))
+        .setDescription('Set min entry amount')
+        .addStringOption(o => o.setName('amount').setDescription('Amount (e.g. 100k)').setRequired(true))
       )
     )
     .addSubcommandGroup(g => g
       .setName('welcome')
-      .setDescription('Welcome message configuration')
+      .setDescription('Welcome settings')
       .addSubcommand(s => s
         .setName('channel')
-        .setDescription('Set the welcome channel')
-        .addChannelOption(o => o.setName('channel').setDescription('Welcome channel').setRequired(true).addChannelTypes(...TEXT_CH))
+        .setDescription('Set welcome channel')
+        .addChannelOption(o => o.setName('channel').setDescription('Channel').setRequired(true).addChannelTypes(...TEXT_CH))
       )
       .addSubcommand(s => s
         .setName('pingrole')
-        .setDescription('Set an optional role toggled by the Quick Ping Grab welcome button')
-        .addRoleOption(o => o.setName('role').setDescription('Quick ping role'))
-        .addBooleanOption(o => o.setName('clear').setDescription('Clear the quick ping role'))
+        .setDescription('Set quick ping role')
+        .addRoleOption(o => o.setName('role').setDescription('Role'))
+        .addBooleanOption(o => o.setName('clear').setDescription('Clear role'))
       )
       .addSubcommand(s => s
         .setName('color')
-        .setDescription('Set the welcome embed accent color (or reset)')
-        .addStringOption(o => o.setName('hex').setDescription('Hex color like #387FF0 or #111111, or "reset"').setRequired(true))
+        .setDescription('Set welcome accent color')
+        .addStringOption(o => o.setName('hex').setDescription('Hex or reset').setRequired(true))
       )
     )
     .addSubcommandGroup(g => g
       .setName('banners')
-      .setDescription('Configure panel banner image URLs (per style)')
+      .setDescription('Configure panel banners')
       .addSubcommand(s => s
         .setName('set')
-        .setDescription('Set a banner URL for a panel')
-        .addStringOption(o => o.setName('panel').setDescription('Target panel').setRequired(true).addChoices(...BANNER_CHOICES))
-        .addStringOption(o => o.setName('url').setDescription('Direct image URL (https://...)').setRequired(true))
-        .addStringOption(o => o.setName('style').setDescription('Which style to update (defaults to active style)').addChoices(
-          { name: 'Gothic Noir (Style 1)', value: 'gothic' },
-          { name: 'Soft White (Style 2)', value: 'softwhite' },
+        .setDescription('Set panel banner URL')
+        .addStringOption(o => o.setName('panel').setDescription('Panel').setRequired(true).addChoices(...BANNER_CHOICES))
+        .addStringOption(o => o.setName('url').setDescription('Image URL').setRequired(true))
+        .addStringOption(o => o.setName('style').setDescription('Style').addChoices(
+          { name: 'Gothic Noir', value: 'gothic' },
+          { name: 'Soft White', value: 'softwhite' },
         ))
       )
       .addSubcommand(s => s
         .setName('clear')
-        .setDescription('Remove or reset a panel banner')
-        .addStringOption(o => o.setName('panel').setDescription('Target panel').setRequired(true).addChoices(...BANNER_CHOICES))
-        .addStringOption(o => o.setName('style').setDescription('Which style to update (defaults to active style)').addChoices(
-          { name: 'Gothic Noir (Style 1)', value: 'gothic' },
-          { name: 'Soft White (Style 2)', value: 'softwhite' },
+        .setDescription('Reset panel banner')
+        .addStringOption(o => o.setName('panel').setDescription('Panel').setRequired(true).addChoices(...BANNER_CHOICES))
+        .addStringOption(o => o.setName('style').setDescription('Style').addChoices(
+          { name: 'Gothic Noir', value: 'gothic' },
+          { name: 'Soft White', value: 'softwhite' },
         ))
       )
     )
     .addSubcommandGroup(g => g
       .setName('emojis')
-      .setDescription('Bind your uploaded Discord Developer Portal emojis to Dike')
+      .setDescription('Configure custom emojis')
       .addSubcommand(s => s
         .setName('set')
-        .setDescription('Set a custom emoji for a Dike slot')
-        .addStringOption(o => o.setName('slot').setDescription('Emoji slot name (autocomplete)').setRequired(true).setAutocomplete(true))
-        .addStringOption(o => o.setName('emoji').setDescription('Emoji string (e.g. <:dike_seal:123456...>)').setRequired(true))
+        .setDescription('Bind custom emoji')
+        .addStringOption(o => o.setName('slot').setDescription('Slot').setRequired(true).setAutocomplete(true))
+        .addStringOption(o => o.setName('emoji').setDescription('Emoji').setRequired(true))
       )
       .addSubcommand(s => s
         .setName('reset')
-        .setDescription('Reset an emoji slot back to default')
-        .addStringOption(o => o.setName('slot').setDescription('Emoji slot name (autocomplete)').setRequired(true).setAutocomplete(true))
+        .setDescription('Reset emoji slot')
+        .addStringOption(o => o.setName('slot').setDescription('Slot').setRequired(true).setAutocomplete(true))
       )
       .addSubcommand(s => s
         .setName('list')
-        .setDescription('List all Dike emoji slots and their current emojis')
+        .setDescription('List emoji slots')
       )
     )
     .addSubcommandGroup(g => g
       .setName('vanity')
-      .setDescription('Configure Server Tag (Vanity) auto-role & role-log tracking')
+      .setDescription('Server Tag auto-role')
       .addSubcommand(s => s
         .setName('role')
-        .setDescription('Set or clear the role given when players equip the Server Tag')
-        .addRoleOption(o => o.setName('role').setDescription('Vanity / Server Tag role'))
-        .addBooleanOption(o => o.setName('clear').setDescription('Disable Vanity auto-role'))
+        .setDescription('Set or clear vanity role')
+        .addRoleOption(o => o.setName('role').setDescription('Role'))
+        .addBooleanOption(o => o.setName('clear').setDescription('Clear role'))
       )
       .addSubcommand(s => s
         .setName('sync')
-        .setDescription('Sync all current members wearing or missing the Server Tag silently')
+        .setDescription('Sync Server Tag members')
       )
       .addSubcommand(s => s
         .setName('ignore-user')
-        .setDescription('Exclude specific users from Vanity auto-role & tag logs')
-        .addStringOption(o => o.setName('action').setDescription('Add, remove, list, or clear').setRequired(true).addChoices(
-          { name: 'Add ignored user', value: 'add' },
-          { name: 'Remove ignored user', value: 'remove' },
-          { name: 'List ignored users', value: 'list' },
-          { name: 'Clear all ignored users', value: 'clear' },
+        .setDescription('Ignore vanity users')
+        .addStringOption(o => o.setName('action').setDescription('Action').setRequired(true).addChoices(
+          { name: 'Add', value: 'add' },
+          { name: 'Remove', value: 'remove' },
+          { name: 'List', value: 'list' },
+          { name: 'Clear', value: 'clear' },
         ))
-        .addUserOption(o => o.setName('user').setDescription('User to ignore/unignore in vanity tracking'))
+        .addUserOption(o => o.setName('user').setDescription('User'))
       )
     )
     .addSubcommandGroup(g => g
       .setName('boss')
-      .setDescription('Configure Guild Boss fighting channel & Boss-Lock permission role')
+      .setDescription('Boss-Lock settings')
       .addSubcommand(s => s
         .setName('channel')
-        .setDescription('Set the boss fighting channel where auto-unlock messages are sent')
-        .addChannelOption(o => o.setName('channel').setDescription('Boss fighting channel').setRequired(true).addChannelTypes(...TEXT_CH))
+        .setDescription('Set boss channel')
+        .addChannelOption(o => o.setName('channel').setDescription('Channel').setRequired(true).addChannelTypes(...TEXT_CH))
       )
       .addSubcommand(s => s
         .setName('role')
-        .setDescription('Set or clear the role permitted to use Boss-Lock commands')
-        .addRoleOption(o => o.setName('role').setDescription('Role allowed to lock/unlock the boss'))
-        .addBooleanOption(o => o.setName('clear').setDescription('Clear the custom Boss-Lock role'))
+        .setDescription('Set Boss-Lock role')
+        .addRoleOption(o => o.setName('role').setDescription('Role'))
+        .addBooleanOption(o => o.setName('clear').setDescription('Clear role'))
       )
     );
   attachModAndLogSetupGroups(setup);
