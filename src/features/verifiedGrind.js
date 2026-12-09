@@ -1,10 +1,10 @@
 'use strict';
 
-const { ChannelType } = require('discord.js');
+const { ChannelType, Routes } = require('discord.js');
 const DB = require('../../db');
-const { OWO_BOT_ID } = require('../constants');
+const { OWO_BOT_ID, COMPONENTS_V2_FLAG } = require('../constants');
 const {
-  nf, fmtDuration, getEmoji, stripMarkdownEmphasis, todayKey,
+  nf, fmtDuration, getEmoji, stripMarkdownEmphasis, todayKey, reactWithCustomEmoji,
 } = require('../utils');
 
 const DEFAULT_GOOD_MIN = 50;
@@ -12,7 +12,7 @@ const DEFAULT_AVG_MIN = 35;
 const REQUEST_TTL_MS = 35_000;
 const RESPONSE_DEDUPE_LIMIT = 500;
 
-const VERIFIED_LB_CMD_REGEX = /^\s*w\s+my\s+owo\s+l\s*$/i;
+const VERIFIED_LB_CMD_REGEX = /^\s*(?:w|owo)\s+(?:(?:my|top)\s+)?owo\s+l(?:\s+\d+)?\s*$/i;
 const RECOGNISED_OWO_CMD_REGEX = /^(?:owo|uwu)$|^(?:owo|w)\s*(?:hunt|catch|h|battle|fight|b|pray|curse|daily|cookie|clover|slots?|cf|coinflip|bj|blackjack|sell|sac|sacrifice|zoo|inv|inventory|checklist|cl|quest|q|level|lvl|team|pets?|autohunt|ah|upgrade|upg|lootbox|lb|crate|wc|my)\b/i;
 
 // channelId -> Array<{ id, guildId, channelId, userId, messageId, aliases, requestedAt, consumed, timer }>
@@ -92,24 +92,32 @@ function isRecognisedOwoCommand(content) {
 
 function collectMessageTextBlocks(message) {
   const blocks = [];
+  if (!message) return blocks;
   if (message.content) blocks.push(message.content);
 
   for (const emb of (message.embeds || [])) {
+    const e = emb?.data || emb;
     const embParts = [];
-    if (emb.title) embParts.push(emb.title);
-    if (emb.description) embParts.push(emb.description);
-    for (const f of (emb.fields || [])) {
+    if (e.title) embParts.push(e.title);
+    if (e.description) embParts.push(e.description);
+    for (const f of (e.fields || [])) {
       if (f.name) embParts.push(f.name);
       if (f.value) embParts.push(f.value);
     }
-    if (emb.footer?.text) embParts.push(emb.footer.text);
+    if (e.footer?.text) embParts.push(e.footer.text);
     if (embParts.length) blocks.push(embParts.join('\n'));
   }
 
   const walk = (comps) => {
     if (!Array.isArray(comps)) return;
-    for (const c of comps) {
-      if (!c) continue;
+    for (const raw of comps) {
+      if (!raw) continue;
+      let c = raw;
+      if (raw.data && typeof raw.data === 'object') {
+        c = raw.data;
+      } else if (typeof raw.toJSON === 'function') {
+        try { c = raw.toJSON(); } catch (_) { c = raw; }
+      }
       if (typeof c.content === 'string') blocks.push(c.content);
       if (typeof c.label === 'string') blocks.push(c.label);
       if (typeof c.placeholder === 'string') blocks.push(c.placeholder);
@@ -120,10 +128,12 @@ function collectMessageTextBlocks(message) {
       }
       if (c.accessory) walk([c.accessory]);
       if (Array.isArray(c.components)) walk(c.components);
+      // Also inspect raw.components if discord.js ActionRow holds child wrappers separately from .data
+      if (c !== raw && Array.isArray(raw.components)) walk(raw.components);
     }
   };
   if (Array.isArray(message.components)) {
-    walk(message.components.map(c => (typeof c.toJSON === 'function' ? c.toJSON() : c)));
+    walk(message.components);
   }
 
   return blocks;
@@ -134,16 +144,20 @@ function parseLocalOwoLeaderboard(message) {
   if (!blocks.length) return null;
 
   const fullText = blocks.join('\n');
-  if (!/local\s+owo\s+leaderboard/i.test(fullText)) return null;
+  const fullClean = stripMarkdownEmphasis(fullText).replace(/`/g, '');
+  if (/global\s+owo\s+leaderboard/i.test(fullClean)) return null;
 
-  const startIdx = fullText.search(/your\s+current\s+stats/i);
+  const isLocalLb = /local\s+owo\s+leaderboard/i.test(fullClean)
+    || /leaderboard\s+for\s+the\s+number\s+of\s+times\s+you\s+said\s+owo\s+in\s+the\s+chat/i.test(fullClean);
+  if (!isLocalLb) return null;
+
+  const startIdx = fullClean.search(/your\s+current\s+stats/i);
   if (startIdx === -1) return null;
-  let sliced = fullText.slice(startIdx);
+  let sliced = fullClean.slice(startIdx);
   const rankIdx = sliced.search(/\n\s*(?:🏆|<a?:[^>]+>)?\s*rankings\b/i);
   if (rankIdx !== -1) sliced = sliced.slice(0, rankIdx);
 
-  const clean = stripMarkdownEmphasis(sliced).replace(/`/g, '');
-  const saidMatch = clean.match(/owos?\s+said\s*:\s*([\d,]+)/i);
+  const saidMatch = sliced.match(/owos?\s+said\s*:\s*([\d,]+)/i);
   if (!saidMatch) return null;
 
   const owosSaid = parseInt(saidMatch[1].replace(/,/g, ''), 10);
@@ -201,8 +215,10 @@ async function sendStartReminder(channel, userId, guildId, periodKey) {
   const est = getEmoji(cfg, 'estimate') || '📊';
   return channel.send({
     content:
-      `${est} | <@${userId}>, want to track your actual registered OwOs? ` +
-      `Type \`w my owo l\` to start your grind section. Remember to use it again when you want to record your progress!`,
+      `${est} | <@${userId}>\n\n` +
+      `Want to track your actual registered OwOs?\n` +
+      `Type \`w my owo l\` to start your grind section.\n\n` +
+      `-# Remember to use it again when you want to record your progress!`,
     allowedMentions: { users: [userId] },
   }).catch(() => null);
 }
@@ -239,7 +255,10 @@ async function handleVerifiedGrindUserMessage(message, cfg = null) {
       if (!canSendVerifiedReminder(message.channel, latestCfg)) return;
       const warnIcon = getEmoji(latestCfg, 'warn') || '⚠️';
       message.channel.send({
-        content: `${warnIcon} | <@${req.userId}>, I couldn't read OwO's **Local OwO Leaderboard** response. Your current baseline wasn't changed — please type \`w my owo l\` again.`,
+        content:
+          `${warnIcon} | <@${req.userId}>\n\n` +
+          `I couldn't read OwO's **Local OwO Leaderboard** response.\n\n` +
+          `-# Your current baseline was kept untouched — please try \`w my owo l\` again.`,
         allowedMentions: { users: [req.userId] },
       }).catch(() => {});
     }, REQUEST_TTL_MS);
@@ -290,20 +309,23 @@ function matchPendingRequest(message, parsed) {
   if (!list.length) return null;
 
   const refId = message.reference?.messageId || null;
+  const interUserId = message.interaction?.user?.id || message.interactionMetadata?.user?.id || null;
+  const effectiveUserId = parsed.userId || interUserId;
+
   if (refId) {
     for (let i = list.length - 1; i >= 0; i--) {
       const req = list[i];
       if (req.consumed || req.messageId !== refId) continue;
-      if (parsed.userId && req.userId !== parsed.userId) return null;
+      if (effectiveUserId && req.userId !== effectiveUserId) return null;
       if (parsed.usernameNorm && !req.aliases.has(parsed.usernameNorm)) return null;
       return req;
     }
   }
 
-  if (parsed.userId) {
+  if (effectiveUserId) {
     for (let i = list.length - 1; i >= 0; i--) {
       const req = list[i];
-      if (!req.consumed && req.userId === parsed.userId) return req;
+      if (!req.consumed && req.userId === effectiveUserId) return req;
     }
     return null;
   }
@@ -329,7 +351,14 @@ async function handleVerifiedGrindBotMessage(message, cfg = null) {
   const full = message.partial ? await message.fetch().catch(() => null) : message;
   if (!full) return false;
 
-  const parsed = parseLocalOwoLeaderboard(full);
+  let parsed = parseLocalOwoLeaderboard(full);
+  if (!parsed) {
+    const hasV2Flag = ((full.flags?.bitfield ?? 0) & COMPONENTS_V2_FLAG) !== 0;
+    if (hasV2Flag || full.components?.length || (!full.embeds?.length && !full.content)) {
+      const rawMsg = await full.client.rest.get(Routes.channelMessage(full.channel.id, full.id)).catch(() => null);
+      if (rawMsg) parsed = parseLocalOwoLeaderboard(rawMsg);
+    }
+  }
   if (!parsed) return false;
 
   const req = matchPendingRequest(full, parsed);
@@ -355,6 +384,9 @@ async function handleVerifiedGrindBotMessage(message, cfg = null) {
   const owosSaid = parsed.owosSaid;
   const estIcon = getEmoji(cfg, 'estimate') || '📊';
 
+  // React on OwO's Local OwO Leaderboard message so players see progress is being tracked
+  void reactWithCustomEmoji(full, cfg, 'estimate', '📊').catch(() => {});
+
   const existing = DB.getVerifiedGrindBaseline(guildId, req.userId);
   const hasSamePeriod = Boolean(existing && existing.periodKey === periodKey);
 
@@ -376,8 +408,8 @@ async function handleVerifiedGrindBotMessage(message, cfg = null) {
     if (canSendVerifiedReminder(full.channel, cfg)) {
       await full.channel.send({
         content:
-          `${estIcon} | <@${req.userId}>, **Verified Grind Section Started!**\n` +
-          `• **Baseline:** **${nf(owosSaid)}** registered OwOs\n` +
+          `${estIcon} | <@${req.userId}> — **Verified Grind Section Started!**\n\n` +
+          `• **Baseline:** **${nf(owosSaid)}** registered OwOs\n\n` +
           `-# Type \`w my owo l\` again when you want to record your progress.`,
         allowedMentions: { users: [req.userId] },
       }).catch(() => {});
@@ -399,8 +431,9 @@ async function handleVerifiedGrindBotMessage(message, cfg = null) {
       const badIcon = getEmoji(cfg, 'sectionBad') || '🔴';
       await full.channel.send({
         content:
-          `${badIcon} | <@${req.userId}>, registered OwOs dropped from **${nf(existing.startValue)}** to **${nf(owosSaid)}** — ` +
-          `skipped negative section and reset your baseline to **${nf(owosSaid)}**.`,
+          `${badIcon} | <@${req.userId}>\n\n` +
+          `Registered OwOs dropped from **${nf(existing.startValue)}** to **${nf(owosSaid)}**.\n` +
+          `Skipped negative section and reset your baseline to **${nf(owosSaid)}**.`,
         allowedMentions: { users: [req.userId] },
       }).catch(() => {});
     }
@@ -442,9 +475,9 @@ async function handleVerifiedGrindBotMessage(message, cfg = null) {
     const durStr = fmtDuration(Math.max(durationMs, 1000));
     await full.channel.send({
       content:
-        `${meta.emoji} | <@${req.userId}>, **Section Recorded — ${meta.label}!**\n` +
+        `${meta.emoji} | <@${req.userId}> — **Section Recorded (${meta.label})**\n\n` +
         `• **Registered:** **+${nf(registered)}** OwOs *(${nf(existing.startValue)} → ${nf(owosSaid)})*\n` +
-        `• **Duration:** **${durStr}** · **10m Pace:** **${ratePer10m.toFixed(1)}** ${estIcon}\n` +
+        `• **Duration:** **${durStr}** · **10m Pace:** **${ratePer10m.toFixed(1)}** ${estIcon}\n\n` +
         `-# Baseline updated to **${nf(owosSaid)}** for your next section.`,
       allowedMentions: { users: [req.userId] },
     }).catch(() => {});
