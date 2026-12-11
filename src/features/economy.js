@@ -64,6 +64,7 @@ function getEconConfig(guildId) {
     panel_channel_id: raw.panel_channel_id || cfg?.panel_economy_channel_id || null,
     min_interval_min: minMin,
     max_interval_min: maxMin,
+    ignored_drop_users: Array.isArray(raw.ignored_drop_users) ? raw.ignored_drop_users.map(String) : [],
     sources,
     rarities,
   };
@@ -398,6 +399,10 @@ async function spawnFreeDrop(guild, { forced = false, rarityOverride = null, byU
 
 async function handleDropClaimButton(interaction) {
   if (!interaction.guild || !interaction.member) return;
+  if (getEconConfig(interaction.guild.id).ignored_drop_users.includes(interaction.user.id)) {
+    await interaction.deferUpdate().catch(() => {});
+    return;
+  }
   const dropId = interaction.customId.slice('econ:dropclaim:'.length);
   if (claimingDropIds.has(dropId)) {
     return replyV2(interaction, v2Notice('⏳ Someone is already claiming this drop — try the next one!'), {
@@ -923,7 +928,8 @@ function buildEconomyConfigView(guild, cfg = null) {
       `${sp}   **Drop Ping Role** ⋮ ${econCfg.drop_role_id ? `<@&${econCfg.drop_role_id}>` : '*None*'}\n` +
       `${sp}   **Panel Channel** ⋮ ${econCfg.panel_channel_id ? `<#${econCfg.panel_channel_id}>` : '*Not posted yet*'}\n` +
       `${sp}   **Interval Range** ⋮ **${econCfg.min_interval_min}m** – **${econCfg.max_interval_min}m** *(truly random)*\n` +
-      `${sp}   **Next Drop** ⋮ ${nextStr}`,
+      `${sp}   **Next Drop** ⋮ ${nextStr}\n` +
+      `${sp}   **Ignored Drop Claimers** ⋮ ${econCfg.ignored_drop_users.length ? `${econCfg.ignored_drop_users.length} (${econCfg.ignored_drop_users.map(id => `<@${id}>`).join(' ')})` : '*None*'}`,
       `### ${getEmoji(cfg, 'noted')}   ·   ***Reward Sources***\n${sourceLines}`,
       `### ${getEmoji(cfg, 'tierLegend')}   ·   ***Rarity Probabilities (100%)***\n${rarityLines}\n\n${loopDivider(cfg)}`,
     ],
@@ -970,10 +976,55 @@ async function handleEconomyButtonInteraction(interaction) {
   return false;
 }
 
+function setCoins(guildId, userId, amount, { actorId = null, note = '' } = {}) {
+  const wallet = getSyncedWallet(guildId, userId);
+  const previous = Math.max(0, Math.floor(Number(wallet.balance) || 0));
+  const next = Math.max(0, Math.floor(Number(amount) || 0));
+  wallet.balance = next;
+  DB.saveEconWallet(guildId, userId, wallet);
+  DB.addEconTransaction({
+    guildId,
+    userId,
+    kind: 'admin_set',
+    coins: next - previous,
+    note: note || `Set to ${next} by ${actorId || 'admin'}`,
+  });
+  return { previous, balance: next, wallet };
+}
+
+function wipeCoins(guildId, userId, { actorId = null, resetStats = false, note = '' } = {}) {
+  const wallet = getSyncedWallet(guildId, userId);
+  const previous = Math.max(0, Math.floor(Number(wallet.balance) || 0));
+  wallet.balance = 0;
+  if (resetStats) {
+    wallet.lifetime_earned = 0;
+    wallet.converted_coins = 0;
+    wallet.cowoncy_received = 0;
+    wallet.drops_claimed = 0;
+    wallet.drop_counts = {};
+    wallet.source_totals = {};
+    if (wallet.daily && typeof wallet.daily === 'object') {
+      wallet.daily.earned_today = 0;
+      wallet.daily.completed = {};
+    }
+  }
+  DB.saveEconWallet(guildId, userId, wallet);
+  DB.addEconTransaction({
+    guildId,
+    userId,
+    kind: resetStats ? 'admin_wipe_all' : 'admin_wipe',
+    coins: -previous,
+    note: note || `${resetStats ? 'Full wipe' : 'Wiped'} by ${actorId || 'admin'}`,
+  });
+  return { previous, balance: 0, resetStats, wallet };
+}
+
 module.exports = {
   formatCowoncyValue,
   getEconConfig,
   saveEconConfig,
+  setCoins,
+  wipeCoins,
   resolvePayoutChannelId,
   getSyncedWallet,
   creditCoins,

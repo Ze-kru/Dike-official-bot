@@ -19,7 +19,7 @@ const {
 
 const DEFAULT_DONATION_TIERS = Object.freeze([
   { threshold: 100_000,    roleId: '1523985179272548433', emojiKey: 'tierCommon',    description: 'Name on donator table and server nickname permission', channelMs: 0, roleMs: 0 },
-  { threshold: 250_000,    roleId: '1523985188638425158', emojiKey: 'tierUncommon',  description: 'Option to choose gradient colour roles (/profile)', channelMs: 0, roleMs: 0 },
+  { threshold: 250_000,    roleId: '1523985188638425158', emojiKey: 'tierUncommon',  description: 'Option to choose gradient colour roles from #self-roles (/profile)', channelMs: 0, roleMs: 0 },
   { threshold: 500_000,    roleId: '1523985189670490132', emojiKey: 'tierRare',      description: 'Send GIFs in chat', channelMs: 0, roleMs: 0 },
   { threshold: 1_000_000,  roleId: '1523985916950089738', emojiKey: 'tierMytic',     description: 'Send images in chat and permission to use external emojis/stickers', channelMs: 0, roleMs: 0 },
   { threshold: 2_500_000,  roleId: '1523986048537989240', emojiKey: 'tierLegend',    description: '3 extra entries in giveaways', channelMs: 21 * DAY, roleMs: 21 * DAY },

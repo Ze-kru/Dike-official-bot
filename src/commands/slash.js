@@ -90,7 +90,7 @@ const {
   postOrRefreshStaticPanel, handleHuntPanelButton, handleBumpPanelButton, handleGrinderPanelButton, handleEconPanelButton,
 } = require('../features/serverPanels');
 const {
-  getEconConfig, saveEconConfig, creditCoins, scheduleNextDrop, spawnFreeDrop,
+  getEconConfig, saveEconConfig, creditCoins, setCoins, wipeCoins, scheduleNextDrop, spawnFreeDrop,
   buildWalletComponents, buildEarnComponents, handleGiveCoins, getYesterdayKeyPT,
   buildEconomyConfigView, buildDefaultGratitudeMessage, handleEconomyButtonInteraction,
 } = require('../features/economy');
@@ -98,7 +98,7 @@ const {
   MONTH: PRV_MONTH, extendBoostGraceOrTime,
 } = require('../features/privateRewards');
 const {
-  DEFAULT_GOOD_MIN, DEFAULT_AVG_MIN, clearGuildVerifiedRequests, getVerifiedGrindBands,
+  clearGuildVerifiedRequests,
 } = require('../features/verifiedGrind');
 const {
   DEFAULT_LEVEL_COOLDOWN_MS, syncGuildLevelsFromMessageStats, backfillLevel5Role,
@@ -370,12 +370,6 @@ function buildSlashCommands() {
           { name: 'Clear', value: 'clear' },
         ))
         .addChannelOption(o => o.setName('category').setDescription('Category').addChannelTypes(ChannelType.GuildCategory))
-      )
-      .addSubcommand(s => s
-        .setName('verified-bands')
-        .setDescription('Set 10m pace thresholds')
-        .addIntegerOption(o => o.setName('good_min').setDescription('Good min (default 50)').setMinValue(1).setMaxValue(1000))
-        .addIntegerOption(o => o.setName('avg_min').setDescription('Avg min (default 35)').setMinValue(0).setMaxValue(1000))
       )
       .addSubcommand(s => s
         .setName('verified-toggle')
@@ -1327,6 +1321,31 @@ function buildSlashCommands() {
       ))
       .addStringOption(o => o.setName('message').setDescription('Message shown if delivered via Mailbox'))
       .addStringOption(o => o.setName('title').setDescription('Mail headline if delivered via Mailbox'))
+    )
+    .addSubcommand(s => s
+      .setName('drop-ignore')
+      .setDescription('Silently ignore a player on Free Drop claim buttons')
+      .addStringOption(o => o.setName('action').setDescription('Action').setRequired(true).addChoices(
+        { name: 'Add user', value: 'add' },
+        { name: 'Remove user', value: 'remove' },
+        { name: 'List ignored users', value: 'list' },
+        { name: 'Clear all ignored users', value: 'clear' },
+      ))
+      .addUserOption(o => o.setName('user').setDescription('User to ignore or unignore'))
+    )
+    .addSubcommand(s => s
+      .setName('set-coins')
+      .setDescription('Set a member\'s Dike Coins balance to an exact amount')
+      .addUserOption(o => o.setName('user').setDescription('Target member').setRequired(true))
+      .addIntegerOption(o => o.setName('amount').setDescription('New Dike Coins balance').setRequired(true).setMinValue(0))
+      .addStringOption(o => o.setName('reason').setDescription('Optional audit note'))
+    )
+    .addSubcommand(s => s
+      .setName('wipe-coins')
+      .setDescription('Wipe a member\'s Dike Coins balance to 0')
+      .addUserOption(o => o.setName('user').setDescription('Target member').setRequired(true))
+      .addBooleanOption(o => o.setName('reset_stats').setDescription('Also reset lifetime, drops claimed & daily counters (default false)'))
+      .addStringOption(o => o.setName('reason').setDescription('Optional audit note'))
     );
 
   const REM_CHOICES = [
@@ -1597,12 +1616,10 @@ async function handleSetupSlash(interaction) {
       if (action === 'list') {
         const chText = chList.length ? chList.map(id => `<#${id}>`).join(' ') : '*None*';
         const catText = catList.length ? catList.map(id => `<#${id}>`).join(' ') : '*None*';
-        const bands = getVerifiedGrindBands(cfg);
         return replyV2(interaction, v2Notice(
           `📊 **Verified OwO Grind Reminder Destinations**\n` +
           `• **Allowed Channels (${chList.length}):** ${chText}\n` +
           `• **Allowed Categories (${catList.length}):** ${catText}\n` +
-          `• **Quality Bands (10m rate):** Good \`≥ ${bands.goodMin}\` · Average \`${bands.avgMin}–${bands.goodMin - 1}\` · Bad \`< ${bands.avgMin}\`\n` +
           `• **Feature Status:** ${cfg?.verified_grind_enabled === false ? 'OFF (disabled)' : 'ON (enabled)'}\n` +
           `• **Warnings Status:** ${cfg?.grind_alert_enabled === false ? 'Disabled' : 'Enabled'}`
         ), { ephemeral: true, allowedMentions: { parse: [] } });
@@ -1627,30 +1644,6 @@ async function handleSetupSlash(interaction) {
       }
       DB.setConfigField(gid, field, [...current, target.id]);
       return replyV2(interaction, v2Notice(`✅ Added <#${target.id}> to allowed Verified Grind ${isCat ? 'categories' : 'channels'}.`));
-    }
-    if (sub === 'verified-bands') {
-      const goodIn = interaction.options.getInteger('good_min');
-      const avgIn = interaction.options.getInteger('avg_min');
-      const cur = getVerifiedGrindBands(cfg);
-      if (goodIn === null && avgIn === null) {
-        return replyV2(interaction, v2Notice(
-          `📊 **Verified Grind 10m Pace Bands**\n` +
-          `• **Good:** \`≥ ${cur.goodMin}\`\n` +
-          `• **Average:** \`${cur.avgMin}–${Math.max(cur.avgMin, cur.goodMin - 1)}\`\n` +
-          `• **Bad:** \`< ${cur.avgMin}\``
-        ), { ephemeral: true });
-      }
-      const nextGood = goodIn ?? cur.goodMin ?? DEFAULT_GOOD_MIN;
-      const nextAvg = avgIn ?? cur.avgMin ?? DEFAULT_AVG_MIN;
-      if (nextAvg >= nextGood) {
-        return replyV2(interaction, v2Notice(`❌ \`avg_min\` (${nextAvg}) must be lower than \`good_min\` (${nextGood}).`), { ephemeral: true });
-      }
-      DB.setConfigField(gid, 'verified_grind_good_min', nextGood);
-      DB.setConfigField(gid, 'verified_grind_avg_min', nextAvg);
-      return replyV2(interaction, v2Notice(
-        `✅ Updated Verified Grind 10m pace thresholds:\n` +
-        `• **Good:** \`≥ ${nextGood}\` · **Average:** \`${nextAvg}–${nextGood - 1}\` · **Bad:** \`< ${nextAvg}\``
-      ));
     }
     if (sub === 'verified-toggle') {
       const enabled = interaction.options.getBoolean('enabled', true);
@@ -2731,6 +2724,85 @@ async function handleSlashInteraction(client, interaction) {
         interaction,
         v2Notice(`✅ Updated free drops: **${updated.drop_enabled ? 'Enabled' : 'Disabled'}** · Range **${updated.min_interval_min}m – ${updated.max_interval_min}m** (applied immediately).`, COLOR_SUCCESS),
         { ephemeral: true, guildId: gid }
+      );
+    }
+
+    if (sub === 'drop-ignore') {
+      const action = interaction.options.getString('action', true);
+      const targetUser = interaction.options.getUser('user');
+      const cur = getEconConfig(gid);
+      const current = cur.ignored_drop_users || [];
+
+      if (action === 'list') {
+        const listStr = current.length ? current.map(id => `<@${id}> (\`${id}\`)`).join('\n') : '*No users are currently ignored on Free Drops.*';
+        return replyV2(interaction, v2Notice(`🔇 **Ignored Free Drop Claimers (${current.length})**\n${listStr}`), {
+          ephemeral: true, allowedMentions: { parse: [] }, guildId: gid,
+        });
+      }
+      if (action === 'clear') {
+        saveEconConfig(gid, { ignored_drop_users: [] });
+        return replyV2(interaction, v2Notice(`✅ Cleared all **${current.length}** ignored Free Drop claimers.`, COLOR_SUCCESS), {
+          ephemeral: true, guildId: gid,
+        });
+      }
+      if (!targetUser) {
+        return replyV2(interaction, v2Notice('❌ Please provide a `user` for add/remove.', COLOR_DANGER), { ephemeral: true, guildId: gid });
+      }
+      if (action === 'add') {
+        if (current.includes(targetUser.id)) {
+          return replyV2(interaction, v2Notice(`⚠️ <@${targetUser.id}> is already ignored on Free Drops.`, COLOR_WARNING), {
+            ephemeral: true, allowedMentions: { parse: [] }, guildId: gid,
+          });
+        }
+        saveEconConfig(gid, { ignored_drop_users: [...current, targetUser.id] });
+        return replyV2(interaction, v2Notice(`🔇 Added <@${targetUser.id}> to the Free Drop ignore list. Their drop claim clicks will now do nothing.`, COLOR_SUCCESS), {
+          ephemeral: true, allowedMentions: { parse: [] }, guildId: gid,
+        });
+      }
+      if (action === 'remove') {
+        if (!current.includes(targetUser.id)) {
+          return replyV2(interaction, v2Notice(`⚠️ <@${targetUser.id}> is not on the Free Drop ignore list.`, COLOR_WARNING), {
+            ephemeral: true, allowedMentions: { parse: [] }, guildId: gid,
+          });
+        }
+        saveEconConfig(gid, { ignored_drop_users: current.filter(id => id !== targetUser.id) });
+        return replyV2(interaction, v2Notice(`✅ Removed <@${targetUser.id}> from the Free Drop ignore list.`, COLOR_SUCCESS), {
+          ephemeral: true, allowedMentions: { parse: [] }, guildId: gid,
+        });
+      }
+    }
+
+    if (sub === 'set-coins') {
+      const targetUser = interaction.options.getUser('user', true);
+      if (targetUser.bot) {
+        return replyV2(interaction, v2Notice('❌ Cannot modify a bot\'s Dike Coins.', COLOR_DANGER), { ephemeral: true, guildId: gid });
+      }
+      const amount = interaction.options.getInteger('amount', true);
+      const reason = interaction.options.getString('reason') || '';
+      const res = setCoins(gid, targetUser.id, amount, { actorId: interaction.user.id, note: reason });
+      return replyV2(
+        interaction,
+        v2Notice(`✅ Set <@${targetUser.id}>'s Dike Coins from **${fmt(res.previous)}** to **${fmt(res.balance)}**.`, COLOR_SUCCESS),
+        { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid }
+      );
+    }
+
+    if (sub === 'wipe-coins') {
+      const targetUser = interaction.options.getUser('user', true);
+      if (targetUser.bot) {
+        return replyV2(interaction, v2Notice('❌ Cannot wipe a bot\'s Dike Coins.', COLOR_DANGER), { ephemeral: true, guildId: gid });
+      }
+      const resetStats = interaction.options.getBoolean('reset_stats') || false;
+      const reason = interaction.options.getString('reason') || '';
+      const res = wipeCoins(gid, targetUser.id, { actorId: interaction.user.id, resetStats, note: reason });
+      return replyV2(
+        interaction,
+        v2Notice(
+          `🧹 Wiped <@${targetUser.id}>'s balance (was **${fmt(res.previous)}** → **0** Dike Coins)` +
+          `${resetStats ? ' and reset lifetime/drop/daily counters' : ''}.`,
+          COLOR_SUCCESS
+        ),
+        { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid }
       );
     }
 

@@ -1480,13 +1480,26 @@ function ensureVerifiedGrindGuild(guildId) {
     state.verified_grind = {};
   }
   if (!state.verified_grind[guildId]) {
-    state.verified_grind[guildId] = { baselines: {}, sections: [], reminders: {} };
+    state.verified_grind[guildId] = { baselines: {}, sections: [], reminders: {}, lifetime: {} };
   }
   const g = state.verified_grind[guildId];
   g.baselines ||= {};
   if (!Array.isArray(g.sections)) g.sections = [];
   g.reminders ||= {};
+  g.lifetime ||= {};
   return g;
+}
+
+function getVerifiedGrindLifetime(guildId, userId) {
+  const g = ensureVerifiedGrindGuild(guildId);
+  return g.lifetime[userId] || null;
+}
+
+function setVerifiedGrindLifetime(guildId, userId, owosSaid, updatedAt = Date.now()) {
+  const g = ensureVerifiedGrindGuild(guildId);
+  g.lifetime[userId] = { owosSaid: Number(owosSaid) || 0, updatedAt };
+  save();
+  return g.lifetime[userId];
 }
 
 function getVerifiedGrindBaseline(guildId, userId) {
@@ -1565,21 +1578,12 @@ function getVerifiedGrindSummaryForDays(guildId, userId, dayKeys) {
   const keySet = new Set(dayKeys || []);
   const sections = g.sections.filter(s => s && s.userId === userId && keySet.has(s.periodKey));
   let totalRegistered = 0;
-  let goodCount = 0;
-  let avgCount = 0;
-  let badCount = 0;
   for (const s of sections) {
     totalRegistered += Number(s.registered || 0);
-    if (s.quality === 'good') goodCount++;
-    else if (s.quality === 'avg') avgCount++;
-    else badCount++;
   }
   return {
     totalRegistered,
     sectionCount: sections.length,
-    goodCount,
-    avgCount,
-    badCount,
     sections,
   };
 }
@@ -1629,6 +1633,7 @@ module.exports = {
   getEconDropState, setEconDropState,
   addEconMail, addEconMailsBatch, getUnclaimedEconMail, getEconMailById, markEconMailClaimed, hasEconMailBatch,
   getVerifiedGrindBaseline, setVerifiedGrindBaseline, clearVerifiedGrindBaseline,
+  getVerifiedGrindLifetime, setVerifiedGrindLifetime,
   addVerifiedGrindSection, getVerifiedGrindReminderState, saveVerifiedGrindReminderState,
   resetVerifiedGrindForPeriod, pruneVerifiedGrindSections,
   getVerifiedGrindSummaryForDays, getVerifiedGrindUserIdsForDays,

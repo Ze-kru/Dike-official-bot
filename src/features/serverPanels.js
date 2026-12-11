@@ -226,7 +226,7 @@ function buildRulesComponents(guild, cfg = null) {
   const claimSection =
     `### ${ticket}   ·   ***Claim Rules***\n\n` +
     `• **1.** Reach **Level 5+** in **OwO** to claim any prizes.\n` +
-    `• **2.** You need to be **Level 1+** in the server. (\`/profile\` or \`/level\`).\n` +
+    `• **2.** Send at least **50 messages** in the server (\`/profile\` or \`/level\`).\n` +
     `• **3.** Your server join age must be at least **3 days**.\n` +
     `• **4.** Alt or duplicate accounts are not allowed to enter.\n` +
     `• **5.** Winners must create a ticket in <#1518260962711572480> within **12 hours** to claim.\n` +

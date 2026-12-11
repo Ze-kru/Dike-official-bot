@@ -7,8 +7,6 @@ const {
   nf, fmtDuration, getEmoji, stripMarkdownEmphasis, todayKey, reactWithCustomEmoji,
 } = require('../utils');
 
-const DEFAULT_GOOD_MIN = 50;
-const DEFAULT_AVG_MIN = 35;
 const REQUEST_TTL_MS = 45_000;
 const RESPONSE_DEDUPE_LIMIT = 500;
 
@@ -53,34 +51,6 @@ function normalizeIdentityText(raw) {
 
 function normalizeCompactIdentity(raw) {
   return normalizeIdentityText(raw).replace(/[^a-z0-9]/g, '');
-}
-
-function getVerifiedGrindBands(cfg) {
-  const goodMin = Number.isFinite(Number(cfg?.verified_grind_good_min)) && Number(cfg.verified_grind_good_min) > 0
-    ? Number(cfg.verified_grind_good_min)
-    : DEFAULT_GOOD_MIN;
-  const avgMinRaw = Number.isFinite(Number(cfg?.verified_grind_avg_min)) && Number(cfg.verified_grind_avg_min) >= 0
-    ? Number(cfg.verified_grind_avg_min)
-    : DEFAULT_AVG_MIN;
-  const avgMin = Math.min(avgMinRaw, goodMin);
-  return { goodMin, avgMin };
-}
-
-function classifyVerifiedRate(ratePer10m, cfg = null) {
-  const { goodMin, avgMin } = getVerifiedGrindBands(cfg);
-  if (ratePer10m >= goodMin) return 'good';
-  if (ratePer10m >= avgMin) return 'avg';
-  return 'bad';
-}
-
-function qualityMeta(quality, cfg = null) {
-  if (quality === 'good') {
-    return { key: 'good', label: 'Good', emoji: getEmoji(cfg, 'sectionGood') || '🟢' };
-  }
-  if (quality === 'avg') {
-    return { key: 'avg', label: 'Average', emoji: getEmoji(cfg, 'sectionAvg') || '🟡' };
-  }
-  return { key: 'bad', label: 'Bad', emoji: getEmoji(cfg, 'sectionBad') || '🔴' };
 }
 
 function isAllowedVerifiedDestination(channel, cfg) {
@@ -455,6 +425,9 @@ async function handleVerifiedGrindBotMessage(message, cfg = null) {
   // React on OwO's Local OwO Leaderboard message so players see progress is being tracked
   void reactWithCustomEmoji(full, cfg, 'estimate', '📊').catch(() => {});
 
+  // Always persist the player's latest lifetime server OwOs Said reading (never wiped on daily reset)
+  DB.setVerifiedGrindLifetime(guildId, req.userId, owosSaid, now);
+
   const existing = DB.getVerifiedGrindBaseline(guildId, req.userId);
   const hasSamePeriod = Boolean(existing && existing.periodKey === periodKey);
 
@@ -499,10 +472,10 @@ async function handleVerifiedGrindBotMessage(message, cfg = null) {
       periodKey,
     });
     if (canSendVerifiedReminder(full.channel, cfg)) {
-      const badIcon = getEmoji(cfg, 'sectionBad') || '🔴';
+      const warnIcon = getEmoji(cfg, 'warn') || '⚠️';
       const payload = {
         content:
-          `${badIcon} **Verified Grind Reset** *(${req.displayName})*\n\n` +
+          `${warnIcon} **Verified Grind Reset** *(${req.displayName})*\n\n` +
           `Registered OwOs dropped from **${nf(existing.startValue)}** to **${nf(owosSaid)}**.\n` +
           `Skipped negative section and reset baseline to **${nf(owosSaid)}**.`,
         allowedMentions: { parse: [], repliedUser: false },
@@ -518,8 +491,6 @@ async function handleVerifiedGrindBotMessage(message, cfg = null) {
   const durationMs = Math.max(0, now - existing.timestamp);
   const elapsedMinutes = Math.max(durationMs, 1000) / 60_000;
   const ratePer10m = Math.round(((registered / elapsedMinutes) * 10) * 10) / 10;
-  const quality = classifyVerifiedRate(ratePer10m, cfg);
-  const meta = qualityMeta(quality, cfg);
 
   DB.addVerifiedGrindSection({
     guildId,
@@ -531,7 +502,6 @@ async function handleVerifiedGrindBotMessage(message, cfg = null) {
     endAt: now,
     durationMs,
     ratePer10m,
-    quality,
     periodKey,
   });
 
@@ -549,9 +519,9 @@ async function handleVerifiedGrindBotMessage(message, cfg = null) {
     const durStr = fmtDuration(Math.max(durationMs, 1000));
     const payload = {
       content:
-        `${meta.emoji} **Section Recorded — ${meta.label}** *(${req.displayName})*\n\n` +
+        `${estIcon} **Section Recorded** *(${req.displayName})*\n\n` +
         `• **Registered:** **+${nf(registered)}** OwOs *(${nf(existing.startValue)} → ${nf(owosSaid)})*\n` +
-        `• **Duration:** **${durStr}** · **10m Pace:** **${ratePer10m.toFixed(1)}** ${estIcon}\n\n` +
+        `• **Duration:** **${durStr}** · **10m Pace:** **${ratePer10m.toFixed(1)}**\n\n` +
         `-# Baseline updated to **${nf(owosSaid)}** for your next section.`,
       allowedMentions: { parse: [], repliedUser: false },
     };
@@ -564,13 +534,8 @@ async function handleVerifiedGrindBotMessage(message, cfg = null) {
 }
 
 module.exports = {
-  DEFAULT_GOOD_MIN,
-  DEFAULT_AVG_MIN,
   verifiedGrindEnabled,
   clearGuildVerifiedRequests,
-  getVerifiedGrindBands,
-  classifyVerifiedRate,
-  qualityMeta,
   isAllowedVerifiedDestination,
   areGrindWarningsEnabled,
   canSendVerifiedReminder,

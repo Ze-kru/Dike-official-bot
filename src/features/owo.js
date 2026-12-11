@@ -227,16 +227,13 @@ async function runOwoResetForGuild(guild, resetAt = Date.now()) {
       yestDate.setUTCDate(yestDate.getUTCDate() - 1);
       const yestKey   = dayKey(getPTDateParts(yestDate.getTime()));
       const estIcon   = getEmoji(cfg, 'estimate');
-      const goodIcon  = getEmoji(cfg, 'sectionGood');
-      const avgIcon   = getEmoji(cfg, 'sectionAvg');
-      const badIcon   = getEmoji(cfg, 'sectionBad');
       const top10     = rows.slice(0, 10);
       const rankIcons = [getEmoji(cfg, 'crown'), getEmoji(cfg, 'sparkle'), getEmoji(cfg, 'starOut')];
       const lines     = top10.map((r, i) => {
         const icon = i < 3 ? rankIcons[i] : `\`${String(i + 1).padStart(2, '0')}.\``;
         const v = showVerified ? DB.getVerifiedGrindSummaryForDays(guild.id, r.user_id, [yestKey]) : null;
         const vLine = v && v.sectionCount > 0
-          ? `\n> ${estIcon} \`${nf(v.totalRegistered)}\` registered · **${v.sectionCount}** sec (${goodIcon} ${v.goodCount} · ${avgIcon} ${v.avgCount} · ${badIcon} ${v.badCount})`
+          ? `\n> ${estIcon} \`${nf(v.totalRegistered)}\` registered · **${v.sectionCount}** sec`
           : '';
         return `${icon}   <@${r.user_id}>   ⋮   **${nf(r.count)}** ${showVerified ? 'typed ' : ''}OwO${r.count !== 1 ? 's' : ''}${vLine}`;
       });
@@ -455,12 +452,18 @@ function buildStatsRow(activeMode, showPrevMonth, disabled = false, cfg = null) 
 }
 
 function buildStatsComponents(guildId, targetUser, mode, showPrevMonth, disabled = false) {
-  const cfg    = DB.getConfig(guildId);
-  const keys   = getStatRangeKeys(mode);
-  const totals = DB.getStatsForDays(guildId, targetUser.id, keys);
-  const row    = buildStatsRow(mode, showPrevMonth, disabled, cfg);
-  const period = STATS_PERIOD_LABEL[mode] || 'Today';
-  const sp     = getStyleEmoji(cfg, 'sparkle', 'softFlare');
+  const cfg        = DB.getConfig(guildId);
+  const keys       = getStatRangeKeys(mode);
+  const totals     = DB.getStatsForDays(guildId, targetUser.id, keys);
+  const row        = buildStatsRow(mode, showPrevMonth, disabled, cfg);
+  const period     = STATS_PERIOD_LABEL[mode] || 'Today';
+  const sp         = getStyleEmoji(cfg, 'sparkle', 'softFlare');
+  const verifiedOn = cfg?.verified_grind_enabled !== false;
+  const estIcon    = getEmoji(cfg, 'estimate');
+  const regSummary = verifiedOn ? DB.getVerifiedGrindSummaryForDays(guildId, targetUser.id, keys) : null;
+  const regLine    = verifiedOn
+    ? `\n${sp}   **Registered OwO**   ⋮   \`${nf(regSummary?.totalRegistered || 0)}\` ${estIcon}`
+    : '';
 
   return [v2Container([
     v2Section(
@@ -474,8 +477,9 @@ function buildStatsComponents(guildId, targetUser, mode, showPrevMonth, disabled
     v2Text(
       `${sp}   **OwO**   ⋮   \`${nf(totals.owo)}\`\n` +
       `${sp}   **Hunt**   ⋮   \`${nf(totals.hunt)}\`\n` +
-      `${sp}   **Battle**   ⋮   \`${nf(totals.battle)}\`\n\n` +
-      `${loopDivider(cfg)}`
+      `${sp}   **Battle**   ⋮   \`${nf(totals.battle)}\`` +
+      regLine +
+      `\n\n${loopDivider(cfg)}`
     ),
     v2Separator(true, 1),
     v2Text(`-# ${sp} For detailed information, type \`-profile\``),
@@ -580,9 +584,6 @@ function buildLeaderboardComponents(guildId, mode, rows, page, disabled = false,
     getEmoji(cfg, 'lb3'),
   ];
   const estIcon  = getEmoji(cfg, 'estimate');
-  const goodIcon = getEmoji(cfg, 'sectionGood');
-  const avgIcon  = getEmoji(cfg, 'sectionAvg');
-  const badIcon  = getEmoji(cfg, 'sectionBad');
 
   const slice = rows.slice(page * pageSize, page * pageSize + pageSize);
   const lines = slice.length
@@ -596,14 +597,10 @@ function buildLeaderboardComponents(guildId, mode, rows, page, disabled = false,
         const v = r.verified;
         let vLine;
         if (v && v.sectionCount > 0) {
-          const secChips = v.sections.slice(0, 4).map(s => {
-            const qIcon = s.quality === 'good' ? goodIcon : s.quality === 'avg' ? avgIcon : badIcon;
-            return `+${nf(s.registered)} ${qIcon}`;
-          }).join(' ');
+          const secChips = v.sections.slice(0, 4).map(s => `+${nf(s.registered)}`).join(' · ');
           const moreTxt = v.sections.length > 4 ? ` *+${v.sections.length - 4}*` : '';
           vLine =
-            `\n› ${estIcon} \`${nf(v.totalRegistered)}\` registered · **${v.sectionCount}** sec ` +
-            `(${goodIcon} ${v.goodCount} · ${avgIcon} ${v.avgCount} · ${badIcon} ${v.badCount})` +
+            `\n› ${estIcon} \`${nf(v.totalRegistered)}\` registered · **${v.sectionCount}** sec` +
             (secChips ? `\n-# ${secChips}${moreTxt}` : '');
         } else {
           vLine = `\n› ${estIcon} *No verified sections*`;
@@ -625,18 +622,14 @@ function buildLeaderboardComponents(guildId, mode, rows, page, disabled = false,
 
   let verifiedHeaderLine = '';
   if (isHistorical) {
-    let vTotal = 0, vSec = 0, vGood = 0, vAvg = 0, vBad = 0;
+    let vTotal = 0, vSec = 0;
     for (const r of rows) {
       if (!r.verified) continue;
       vTotal += r.verified.totalRegistered || 0;
       vSec += r.verified.sectionCount || 0;
-      vGood += r.verified.goodCount || 0;
-      vAvg += r.verified.avgCount || 0;
-      vBad += r.verified.badCount || 0;
     }
     verifiedHeaderLine =
-      `\n> **Verified** ⋮ ${estIcon} \`${nf(vTotal)}\` registered · **${vSec}** section${vSec === 1 ? '' : 's'} ` +
-      `(${goodIcon} ${vGood} · ${avgIcon} ${vAvg} · ${badIcon} ${vBad})`;
+      `\n> **Verified** ⋮ ${estIcon} \`${nf(vTotal)}\` registered · **${vSec}** section${vSec === 1 ? '' : 's'}`;
   }
 
   const inner = [];
@@ -687,7 +680,7 @@ async function sendOwoLeaderboard(message, mode = 'today', customKeys = null) {
       const verifiedOn = DB.getConfig(message.guild.id)?.verified_grind_enabled !== false;
       const v = mode !== 'today' && verifiedOn ? rows[idx].verified : null;
       const vPart = v && v.sectionCount > 0
-        ? ` | ${nf(v.totalRegistered)} verified (${v.sectionCount} sections: ${v.goodCount} Good, ${v.avgCount} Avg, ${v.badCount} Bad)`
+        ? ` | ${nf(v.totalRegistered)} verified (${v.sectionCount} sections)`
         : '';
       return i.followUp({
         content: `You're **#${idx + 1}** of ${rows.length} — \`${nf(rows[idx].owo)}\` ${mode !== 'today' && verifiedOn ? 'typed ' : ''}owo · \`${nf(rows[idx].hunt)}\` hunt · \`${nf(rows[idx].battle)}\` battle${vPart}`,

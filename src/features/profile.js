@@ -211,6 +211,12 @@ function buildProfileComponents(guild, user, member, activeTab = 'overview', dis
   const progressBar = formatLevelProgressBar(cfg, levelSnap);
   const keys60 = getLastNDaysKeys(60);
   const owo60d = DB.getStatsForDays(gid, user.id, keys60)?.owo || 0;
+  const lifetimeEntry = DB.getVerifiedGrindLifetime(gid, user.id);
+  const lifetimeOwOs = lifetimeEntry?.owosSaid ?? DB.getVerifiedGrindBaseline(gid, user.id)?.startValue ?? null;
+  const estIcon = getEmoji(cfg, 'estimate');
+  const lifetimeLine = lifetimeOwOs !== null
+    ? `**${fmt(lifetimeOwOs)}** ${estIcon}`
+    : '*Run `w my owo l` once*';
   const msgStats = DB.getUserMessageStats(gid, user.id, todayKey());
   const allTimeMsgs = Math.max(msgStats.total, levelSnap.count);
 
@@ -236,6 +242,7 @@ function buildProfileComponents(guild, user, member, activeTab = 'overview', dis
   const body =
     `${levelLine}\n\n` +
     `${sp}   **OwO (Last 60 Days)** ⋮ **${fmt(owo60d)}**\n` +
+    `${sp}   **Lifetime Server OwO** ⋮ ${lifetimeLine}\n` +
     `${sp}   **Messages** ⋮ **${fmt(msgStats.today)}** today · **${fmt(allTimeMsgs)}** all-time\n\n` +
     `${st}   **Donor Tier** ⋮ ${donorTier}\n` +
     `${st}   **Total Donated** ⋮ ${cw} **${fmt(totalDonated)}**\n` +
