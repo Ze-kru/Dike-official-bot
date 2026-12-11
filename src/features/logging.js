@@ -107,7 +107,10 @@ function actionColorAndEmoji(cfg, action) {
       return { color: COLOR_WARNING, emoji: getEmoji(cfg, 'modWarn') };
     case 'unban':
     case 'unmute':
+    case 'temprole':
       return { color: COLOR_SUCCESS, emoji: getEmoji(cfg, 'checkBlk') };
+    case 'untemprole':
+      return { color: COLOR_INFO, emoji: getEmoji(cfg, 'roles') };
     case 'lock':
       return { color: COLOR_WARNING, emoji: getEmoji(cfg, 'modLock') };
     case 'unlock':
@@ -131,6 +134,8 @@ function formatActionLabel(action) {
     lock: 'Lock',
     unlock: 'Unlock',
     purge: 'Purge',
+    temprole: 'Temp Role',
+    untemprole: 'Temp Role Expired',
   };
   return labels[action] || action;
 }
@@ -152,6 +157,7 @@ function buildActionCasePanel(cfg, c) {
       ]
     : [
         `**User** ⋮ <@${c.target_id}>  *(\`${who}\` · \`${c.target_id}\`)*`,
+        ...(c.role_id ? [`**Role** ⋮ <@&${c.role_id}>`] : []),
         `**Moderator** ⋮ <@${c.mod_id}>`,
         ...(c.duration_ms ? [`**Duration** ⋮ **${fmtDuration(c.duration_ms)}**${c.expires_at ? `  *(ends <t:${Math.floor(c.expires_at / 1000)}:R>)*` : ''}`] : []),
         ...(['warn', 'mute', 'ban', 'kick'].includes(c.action)

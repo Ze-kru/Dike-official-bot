@@ -14,7 +14,8 @@ const {
   isModAuthorized, isTargetImmune, replyNoModPerms, replyImmuneBlocked, resolveProofUrl, checkHierarchy,
   executeBan, executeUnban, executeKick, executeMute, executeUnmute, executeWarn,
   executeChannelLock, executeChannelVisibility, saveHideMessages, cleanupHideMessages,
-  executePurge, resolveAppealDecision, sendPunishmentDm, sendModLogsCard,
+  executePurge, executeTempRoleAdd, executeTempRoleRemove, buildTempRoleListPanel,
+  resolveAppealDecision, sendPunishmentDm, sendModLogsCard,
 } = require('../features/moderation');
 const { buildActionCasePanel, editActionLogCase } = require('../features/logging');
 
@@ -529,17 +530,44 @@ function buildModSlashCommands() {
     .addUserOption(o => o.setName('user').setDescription('Target member').setRequired(true))
     .addStringOption(o => o.setName('nickname').setDescription('New nickname (omit to reset)'));
 
+  const temprole = new SlashCommandBuilder()
+    .setName('temprole')
+    .setDescription('Temporarily assign or remove a role for one or more members')
+    .addSubcommand(s => s
+      .setName('add')
+      .setDescription('Temporarily give a role to one or more members')
+      .addRoleOption(o => o.setName('role').setDescription('Role to temporarily assign').setRequired(true))
+      .addStringOption(o => o.setName('duration').setDescription('Duration (e.g. 30m, 12h, 24h, 7d)').setRequired(true))
+      .addUserOption(o => o.setName('user').setDescription('Single member (or use "users" to tag many)'))
+      .addStringOption(o => o.setName('users').setDescription('Multiple members (@user1 @user2 or IDs)'))
+      .addStringOption(o => o.setName('reason').setDescription('Reason for temporary role'))
+    )
+    .addSubcommand(s => s
+      .setName('remove')
+      .setDescription('Remove a temporary role early from one or more members')
+      .addRoleOption(o => o.setName('role').setDescription('Role to remove').setRequired(true))
+      .addUserOption(o => o.setName('user').setDescription('Single member (or use "users" to tag many)'))
+      .addStringOption(o => o.setName('users').setDescription('Multiple members (@user1 @user2 or IDs)'))
+      .addStringOption(o => o.setName('reason').setDescription('Reason for removal'))
+    )
+    .addSubcommand(s => s
+      .setName('list')
+      .setDescription('View active temporary role timers')
+      .addUserOption(o => o.setName('user').setDescription('Filter by member'))
+      .addRoleOption(o => o.setName('role').setDescription('Filter by role'))
+    );
+
   return [
     ban, unban, softban, kick, mute, unmute, warn,
     warnings, delwarn, clearwarns, modlogs, modCase, reason, appeal,
-    lock, unlock, hide, unhide, slowmode, purge, nick,
+    lock, unlock, hide, unhide, slowmode, purge, nick, temprole,
   ];
 }
 
 const MOD_SLASH_NAMES = new Set([
   'ban', 'unban', 'softban', 'kick', 'mute', 'unmute', 'warn',
   'warnings', 'delwarn', 'clearwarns', 'modlogs', 'case', 'reason', 'appeal',
-  'lock', 'unlock', 'hide', 'unhide', 'slowmode', 'purge', 'nick',
+  'lock', 'unlock', 'hide', 'unhide', 'slowmode', 'purge', 'nick', 'temprole',
 ]);
 
 async function handleModSlash(client, interaction) {
@@ -554,6 +582,7 @@ async function handleModSlash(client, interaction) {
     warn: P.ModerateMembers, lock: P.ManageChannels, unlock: P.ManageChannels,
     hide: P.ManageChannels, unhide: P.ManageChannels,
     slowmode: P.ManageChannels, purge: P.ManageMessages, nick: P.ManageNicknames,
+    temprole: P.ManageRoles,
   };
   const actionMap = {
     ban: 'ban', unban: 'ban', softban: 'ban',
@@ -565,6 +594,7 @@ async function handleModSlash(client, interaction) {
     lock: 'channel', unlock: 'channel', hide: 'channel', unhide: 'channel', slowmode: 'channel',
     purge: 'purge',
     nick: 'nick',
+    temprole: 'temprole',
   };
 
   if (!isModAuthorized(interaction.member, cfg, permMap[cmd] || P.ModerateMembers, actionMap[cmd])) {
@@ -920,6 +950,68 @@ async function handleModSlash(client, interaction) {
         : `${getEmoji(cfg, 'checkBlk')}  Reset <@${user.id}>'s nickname.`,
       COLOR_SUCCESS
     ), { allowedMentions: { parse: [] } });
+    return true;
+  }
+
+  if (cmd === 'temprole') {
+    const sub = interaction.options.getSubcommand(true);
+
+    if (sub === 'list') {
+      const userOpt = interaction.options.getUser('user');
+      const roleOpt = interaction.options.getRole('role');
+      await replyV2(interaction, buildTempRoleListPanel(interaction.guild, {
+        filterUserId: userOpt?.id || null,
+        filterRoleId: roleOpt?.id || null,
+      }), { allowedMentions: { parse: [] } });
+      return true;
+    }
+
+    const role = interaction.options.getRole('role', true);
+    const singleUser = interaction.options.getUser('user');
+    const multiRaw = interaction.options.getString('users') || '';
+    const reasonStr = interaction.options.getString('reason') || 'No reason provided.';
+
+    const ids = [];
+    if (singleUser) ids.push(singleUser.id);
+    for (const m of multiRaw.matchAll(/<@!?(\d{17,20})>|(?<!\d)(\d{17,20})(?!\d)/g)) {
+      ids.push(m[1] || m[2]);
+    }
+    const targetIds = [...new Set(ids)];
+    if (!targetIds.length) {
+      await replyV2(interaction, v2Notice('❌ Select a `user` or enter one or more mentions/IDs in `users`.'), { ephemeral: true });
+      return true;
+    }
+
+    if (sub === 'remove') {
+      await interaction.deferReply();
+      const res = await executeTempRoleRemove(interaction.guild, interaction.member, {
+        role,
+        targetIds,
+        reason: reasonStr,
+      });
+      await replyV2(interaction, res.ok ? res.panel : v2Notice(`❌ ${res.error}`, COLOR_DANGER), {
+        allowedMentions: { parse: [] },
+      });
+      return true;
+    }
+
+    const durStr = interaction.options.getString('duration', true);
+    const durationMs = parseDuration(durStr);
+    if (!durationMs) {
+      await replyV2(interaction, v2Notice('❌ Invalid duration. Examples: `30m`, `12h`, `24h`, `7d`.'), { ephemeral: true });
+      return true;
+    }
+
+    await interaction.deferReply();
+    const res = await executeTempRoleAdd(interaction.guild, interaction.member, {
+      role,
+      durationMs,
+      targetIds,
+      reason: reasonStr,
+    });
+    await replyV2(interaction, res.ok ? res.panel : v2Notice(`❌ ${res.error}`, COLOR_DANGER), {
+      allowedMentions: { parse: [] },
+    });
     return true;
   }
 

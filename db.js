@@ -1000,7 +1000,7 @@ function nextModCaseNum(guildId) {
 function addModCase({
   guildId, action, targetId, targetTag = null, modId, modTag = null,
   reason = 'No reason provided.', durationMs = null, expiresAt = null,
-  proofUrl = null, appealable = false, logChannelId = null, logMessageId = null, active = true,
+  proofUrl = null, appealable = false, logChannelId = null, logMessageId = null, active = true, roleId = null,
 }) {
   const entry = {
     guild_id: guildId,
@@ -1017,6 +1017,7 @@ function addModCase({
     appealable: Boolean(appealable),
     log_channel_id: logChannelId || null,
     log_message_id: logMessageId || null,
+    role_id: roleId ? String(roleId) : null,
     active: Boolean(active),
     created_at: Date.now(),
   };
@@ -1061,14 +1062,20 @@ function deactivateWarningsForUser(guildId, userId) {
   return count;
 }
 
-function addModTimer({ guildId, userId, kind, caseNum = null, roleId = null, expiresAt }) {
-  state.mod_timers = state.mod_timers.filter(t => !(t.guild_id === guildId && t.user_id === String(userId) && t.kind === kind));
+function addModTimer({ guildId, userId, kind, caseNum = null, roleId = null, modId = null, reason = null, expiresAt }) {
+  state.mod_timers = state.mod_timers.filter(t => {
+    if (t.guild_id !== guildId || t.user_id !== String(userId) || t.kind !== kind) return true;
+    if (kind === 'temprole') return t.role_id !== (roleId ? String(roleId) : null);
+    return false;
+  });
   const entry = {
     guild_id: guildId,
     user_id: String(userId),
     kind,
     case_num: caseNum,
-    role_id: roleId || null,
+    role_id: roleId ? String(roleId) : null,
+    mod_id: modId ? String(modId) : null,
+    reason: reason ? String(reason) : null,
     expires_at: Number(expiresAt),
   };
   state.mod_timers.push(entry);
@@ -1080,9 +1087,13 @@ function getAllModTimers() {
   return [...state.mod_timers];
 }
 
-function deleteModTimer(guildId, userId, kind) {
+function deleteModTimer(guildId, userId, kind, roleId = null) {
   const before = state.mod_timers.length;
-  state.mod_timers = state.mod_timers.filter(t => !(t.guild_id === guildId && t.user_id === String(userId) && t.kind === kind));
+  state.mod_timers = state.mod_timers.filter(t => {
+    if (t.guild_id !== guildId || t.user_id !== String(userId) || t.kind !== kind) return true;
+    if (roleId) return t.role_id !== String(roleId);
+    return false;
+  });
   if (state.mod_timers.length !== before) save();
 }
 

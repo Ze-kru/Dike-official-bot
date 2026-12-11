@@ -203,6 +203,7 @@ const ADMIN_CATEGORIES = [
       { name: '/appeal toggle · accept · deny · list', desc: 'Manage and review user punishment appeals for warns, mutes, and bans.' },
       { name: `/case  ·  /reason  ·  /warnings  ·  /delwarn  ·  /clearwarns  ·  /modlogs`, desc: 'Inspect or update numbered moderation cases and player histories.' },
       { name: `/lock  ·  /unlock  ·  /hide  ·  /unhide  ·  /slowmode  ·  /purge  ·  /nick`, desc: 'Lock/hide channels, set slowmode, bulk-delete messages (1–100), and edit nicknames.' },
+      { name: `/temprole add · remove · list  (or ${PREFIX}temprole add @role <dur> @users... [reason])`, desc: 'Temporarily grant a role to one or multiple members with automatic expiry and audit logging.' },
       { name: '/setup action [action] [allowed]', desc: 'Choose which moderation actions Staffs can use (defaults to Mute, Warn & Cases; Admins can toggle any).' },
       { name: '/setup admin add · remove · list · clear', desc: 'Grant or revoke Dike Admin roles (full moderation permissions + `/setup action` access).' },
       { name: '/setup mod immune-role', desc: 'Add/remove roles immune to all moderation commands (auto-deletes blocked warning in 3s).' },

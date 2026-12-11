@@ -22,17 +22,18 @@ const {
 } = require('./logging');
 
 const MAX_TIMEOUT_MS = 28 * 24 * 60 * 60 * 1000;
-const STAFF_ACTION_ORDER = ['mute', 'warn', 'cases', 'kick', 'ban', 'channel', 'purge', 'nick', 'appeals'];
+const STAFF_ACTION_ORDER = ['mute', 'warn', 'cases', 'kick', 'ban', 'channel', 'purge', 'nick', 'temprole', 'appeals'];
 const STAFF_ACTION_META = Object.freeze({
-  mute:    { key: 'mute',    label: 'Mute & Unmute',          desc: '/mute, /unmute, -mute, -timeout',              defaultAllowed: true,  emojiKey: 'modMute' },
-  warn:    { key: 'warn',    label: 'Warn & Warnings',        desc: '/warn, /warnings, /delwarn, /clearwarns',      defaultAllowed: true,  emojiKey: 'modWarn' },
-  cases:   { key: 'cases',   label: 'Modlogs, Case & Reason', desc: '/modlogs, /case, /reason',                     defaultAllowed: true,  emojiKey: 'modInfo' },
-  kick:    { key: 'kick',    label: 'Kick Members',           desc: '/kick, -kick',                                 defaultAllowed: false, emojiKey: 'modKick' },
-  ban:     { key: 'ban',     label: 'Ban, Softban & Unban',   desc: '/ban, /softban, /unban',                       defaultAllowed: false, emojiKey: 'modBanRed' },
-  channel: { key: 'channel', label: 'Lock, Hide & Slowmode',  desc: '/lock, /unlock, /hide, /unhide, /slowmode',    defaultAllowed: false, emojiKey: 'modLock' },
-  purge:   { key: 'purge',   label: 'Purge Messages',         desc: '/purge, -purge',                               defaultAllowed: false, emojiKey: 'modDelete' },
-  nick:    { key: 'nick',    label: 'Manage Nicknames',       desc: '/nick, -nick',                                 defaultAllowed: false, emojiKey: 'roles' },
-  appeals: { key: 'appeals', label: 'Review Appeals',         desc: '/appeal toggle/accept/deny & appeal buttons',  defaultAllowed: false, emojiKey: 'modMail' },
+  mute:     { key: 'mute',     label: 'Mute & Unmute',          desc: '/mute, /unmute, -mute, -timeout',              defaultAllowed: true,  emojiKey: 'modMute' },
+  warn:     { key: 'warn',     label: 'Warn & Warnings',        desc: '/warn, /warnings, /delwarn, /clearwarns',      defaultAllowed: true,  emojiKey: 'modWarn' },
+  cases:    { key: 'cases',    label: 'Modlogs, Case & Reason', desc: '/modlogs, /case, /reason',                     defaultAllowed: true,  emojiKey: 'modInfo' },
+  kick:     { key: 'kick',     label: 'Kick Members',           desc: '/kick, -kick',                                 defaultAllowed: false, emojiKey: 'modKick' },
+  ban:      { key: 'ban',      label: 'Ban, Softban & Unban',   desc: '/ban, /softban, /unban',                       defaultAllowed: false, emojiKey: 'modBanRed' },
+  channel:  { key: 'channel',  label: 'Lock, Hide & Slowmode',  desc: '/lock, /unlock, /hide, /unhide, /slowmode',    defaultAllowed: false, emojiKey: 'modLock' },
+  purge:    { key: 'purge',    label: 'Purge Messages',         desc: '/purge, -purge',                               defaultAllowed: false, emojiKey: 'modDelete' },
+  nick:     { key: 'nick',     label: 'Manage Nicknames',       desc: '/nick, -nick',                                 defaultAllowed: false, emojiKey: 'roles' },
+  temprole: { key: 'temprole', label: 'Temporary Roles',        desc: '/temprole, -temprole',                         defaultAllowed: false, emojiKey: 'roles' },
+  appeals:  { key: 'appeals',  label: 'Review Appeals',         desc: '/appeal toggle/accept/deny & appeal buttons',  defaultAllowed: false, emojiKey: 'modMail' },
 });
 const BAN_DELETE_CHOICES = [
   { name: "Don't delete messages", value: 0 },
@@ -996,6 +997,24 @@ async function reconcileAllModTimers(client) {
       });
       await logActionCase(guild, entry);
       DB.deleteModTimer(guild.id, timer.user_id, 'mute');
+    } else if (timer.kind === 'temprole') {
+      const m = await guild.members.fetch(timer.user_id).catch(() => null);
+      if (m && timer.role_id && m.roles.cache.has(timer.role_id)) {
+        await m.roles.remove(timer.role_id, `Temp role expired${timer.case_num ? ` (Case #${timer.case_num})` : ''}`).catch(() => {});
+      }
+      const entry = DB.addModCase({
+        guildId: guild.id,
+        action: 'untemprole',
+        targetId: timer.user_id,
+        targetTag: m?.user?.tag || timer.user_id,
+        modId: client.user.id,
+        modTag: client.user.tag,
+        roleId: timer.role_id || null,
+        reason: `Auto removed temp role — duration elapsed${timer.case_num ? ` (Case #${timer.case_num})` : ''}`,
+        active: false,
+      });
+      await logActionCase(guild, entry);
+      DB.deleteModTimer(guild.id, timer.user_id, 'temprole', timer.role_id);
     }
   }
 }
@@ -1003,11 +1022,11 @@ async function reconcileAllModTimers(client) {
 async function enforceActiveMuteOnJoin(member) {
   if (!member?.guild) return;
   const now = Date.now();
-  const active = DB.getAllModTimers().find(t =>
-    t.guild_id === member.guild.id && t.user_id === member.id && t.kind === 'mute' && t.expires_at > now && t.role_id
+  const active = DB.getAllModTimers().filter(t =>
+    t.guild_id === member.guild.id && t.user_id === member.id && (t.kind === 'mute' || t.kind === 'temprole') && t.expires_at > now && t.role_id
   );
-  if (active) {
-    await member.roles.add(active.role_id, 'Re-applied active mute on rejoin').catch(() => {});
+  for (const t of active) {
+    await member.roles.add(t.role_id, `Re-applied active ${t.kind} on rejoin`).catch(() => {});
   }
 }
 
@@ -1019,16 +1038,253 @@ function startModSweeper(client) {
   modSweeperTimer.unref?.();
 }
 
+// ── Temporary Roles ─────────────────────────────────────────────
+const MAX_TEMPROLE_MS = 365 * 24 * 60 * 60 * 1000;
+
+function validateTempRoleAccess(guild, modMember, role) {
+  if (!role) return { ok: false, error: 'Role not found.' };
+  if (role.id === guild.id) return { ok: false, error: 'You cannot temporarily assign `@everyone`.' };
+  if (role.managed) return { ok: false, error: `<@&${role.id}> is a managed integration role and cannot be assigned manually.` };
+
+  const me = guild.members.me;
+  if (!me?.permissions?.has(P.ManageRoles) || role.position >= me.roles.highest.position) {
+    return { ok: false, error: `My highest role must sit above <@&${role.id}> (with Manage Roles permission) to assign or remove it.` };
+  }
+  if (!isOwner(modMember.id) && modMember.id !== guild.ownerId && role.position >= modMember.roles.highest.position) {
+    return { ok: false, error: `You cannot manage <@&${role.id}> because it is equal to or higher than your highest role.` };
+  }
+  return { ok: true };
+}
+
+async function executeTempRoleAdd(guild, modMember, {
+  role, durationMs, targetIds = [], reason = 'No reason provided.',
+}) {
+  const cfg = DB.getConfig(guild.id);
+  const access = validateTempRoleAccess(guild, modMember, role);
+  if (!access.ok) return { ok: false, error: access.error };
+
+  if (!durationMs || durationMs < 10_000 || durationMs > MAX_TEMPROLE_MS) {
+    return { ok: false, error: 'Duration must be between `10s` and `365d` (e.g. `30m`, `12h`, `24h`, `7d`).' };
+  }
+
+  const uniqueIds = [...new Set(targetIds.filter(Boolean).map(String))];
+  if (!uniqueIds.length) {
+    return { ok: false, error: 'Tag or provide at least one valid member.' };
+  }
+
+  const reasonText = String(reason || 'No reason provided.').trim() || 'No reason provided.';
+  const expiresAt = Date.now() + durationMs;
+  const added = [];
+  const skipped = [];
+
+  for (const id of uniqueIds) {
+    const member = await guild.members.fetch(id).catch(() => null);
+    if (!member) {
+      skipped.push(`<@${id}> *(not in server)*`);
+      continue;
+    }
+    try {
+      await member.roles.add(role, `Temp role (${fmtDuration(durationMs)}) by ${modMember.user.tag}: ${reasonText}`);
+    } catch (err) {
+      skipped.push(`<@${id}> *(${err.message || 'failed'})*`);
+      continue;
+    }
+
+    const entry = DB.addModCase({
+      guildId: guild.id,
+      action: 'temprole',
+      targetId: member.id,
+      targetTag: member.user.tag,
+      modId: modMember.id,
+      modTag: modMember.user.tag,
+      reason: reasonText,
+      durationMs,
+      expiresAt,
+      roleId: role.id,
+      active: true,
+    });
+
+    DB.addModTimer({
+      guildId: guild.id,
+      userId: member.id,
+      kind: 'temprole',
+      caseNum: entry.case_num,
+      roleId: role.id,
+      modId: modMember.id,
+      reason: reasonText,
+      expiresAt,
+    });
+
+    await logActionCase(guild, entry);
+    added.push({ member, caseNum: entry.case_num });
+  }
+
+  if (!added.length) {
+    return {
+      ok: false,
+      error: skipped.length
+        ? `Could not add <@&${role.id}>:\n${skipped.join('\n')}`
+        : 'No valid target members found.',
+    };
+  }
+
+  if (durationMs < 120_000 && guild.client) {
+    setTimeout(() => reconcileAllModTimers(guild.client).catch(() => {}), durationMs + 500).unref?.();
+  }
+
+  const targetMentions = added.map(x => `<@${x.member.id}>`).join(' ');
+  const caseSummary = added.length === 1
+    ? `Case #${added[0].caseNum}`
+    : `${added.length} member(s) updated`;
+
+  const bodyLines = [
+    `**Role** ⋮ <@&${role.id}>`,
+    `**${added.length === 1 ? 'Target' : `Targets (${added.length})`}** ⋮ ${targetMentions}`,
+    `**Duration** ⋮ **${fmtDuration(durationMs)}**  *(expires <t:${Math.floor(expiresAt / 1000)}:R>)*`,
+    `**Moderator** ⋮ <@${modMember.id}>`,
+  ];
+  if (skipped.length) bodyLines.push(`**Skipped (${skipped.length})** ⋮ ${skipped.join(', ')}`);
+  bodyLines.push('', '**Reason**', `> *${reasonText}*`);
+
+  return {
+    ok: true,
+    addedCount: added.length,
+    panel: v2ModPanel({
+      title: `${getEmoji(cfg, 'checkBlk')}  Temporary Role Added`,
+      subtitle: `Moderator: ${modMember.user.tag}`,
+      body: bodyLines.join('\n'),
+      footer: `${caseSummary}  ·  Expires <t:${Math.floor(expiresAt / 1000)}:f>`,
+      accentColor: COLOR_SUCCESS,
+    }),
+  };
+}
+
+async function executeTempRoleRemove(guild, modMember, {
+  role, targetIds = [], reason = 'No reason provided.',
+}) {
+  const cfg = DB.getConfig(guild.id);
+  const access = validateTempRoleAccess(guild, modMember, role);
+  if (!access.ok) return { ok: false, error: access.error };
+
+  const uniqueIds = [...new Set(targetIds.filter(Boolean).map(String))];
+  if (!uniqueIds.length) {
+    return { ok: false, error: 'Tag or provide at least one valid member.' };
+  }
+
+  const reasonText = String(reason || 'No reason provided.').trim() || 'No reason provided.';
+  const timers = DB.getAllModTimers();
+  const removed = [];
+  const skipped = [];
+
+  for (const id of uniqueIds) {
+    const member = await guild.members.fetch(id).catch(() => null);
+    const hasTimer = timers.some(t => t.guild_id === guild.id && t.user_id === id && t.kind === 'temprole' && t.role_id === role.id);
+    const hasRole = Boolean(member?.roles?.cache?.has(role.id));
+
+    if (!hasRole && !hasTimer) {
+      skipped.push(`<@${id}> *(no role or timer)*`);
+      continue;
+    }
+
+    if (hasRole) {
+      try {
+        await member.roles.remove(role, `Temp role removed by ${modMember.user.tag}: ${reasonText}`);
+      } catch (err) {
+        skipped.push(`<@${id}> *(${err.message || 'failed'})*`);
+        continue;
+      }
+    }
+
+    DB.deleteModTimer(guild.id, id, 'temprole', role.id);
+    const entry = DB.addModCase({
+      guildId: guild.id,
+      action: 'untemprole',
+      targetId: id,
+      targetTag: member?.user?.tag || id,
+      modId: modMember.id,
+      modTag: modMember.user.tag,
+      reason: reasonText,
+      roleId: role.id,
+      active: false,
+    });
+    await logActionCase(guild, entry);
+    removed.push({ id, caseNum: entry.case_num });
+  }
+
+  if (!removed.length) {
+    return {
+      ok: false,
+      error: skipped.length
+        ? `Nothing removed for <@&${role.id}>:\n${skipped.join('\n')}`
+        : `None of those members hold <@&${role.id}>.`,
+    };
+  }
+
+  const bodyLines = [
+    `**Role** ⋮ <@&${role.id}>`,
+    `**${removed.length === 1 ? 'Target' : `Targets (${removed.length})`}** ⋮ ${removed.map(x => `<@${x.id}>`).join(' ')}`,
+    `**Moderator** ⋮ <@${modMember.id}>`,
+  ];
+  if (skipped.length) bodyLines.push(`**Skipped (${skipped.length})** ⋮ ${skipped.join(', ')}`);
+  bodyLines.push('', '**Reason**', `> *${reasonText}*`);
+
+  return {
+    ok: true,
+    removedCount: removed.length,
+    panel: v2ModPanel({
+      title: `${getEmoji(cfg, 'checkBlk')}  Temporary Role Removed`,
+      subtitle: `Moderator: ${modMember.user.tag}`,
+      body: bodyLines.join('\n'),
+      footer: removed.length === 1 ? `Case #${removed[0].caseNum}` : `${removed.length} member(s) updated`,
+      accentColor: COLOR_INFO,
+    }),
+  };
+}
+
+function buildTempRoleListPanel(guild, { filterUserId = null, filterRoleId = null } = {}) {
+  const cfg = DB.getConfig(guild.id);
+  const timers = DB.getAllModTimers()
+    .filter(t => t.guild_id === guild.id && t.kind === 'temprole')
+    .filter(t => (!filterUserId || t.user_id === String(filterUserId)))
+    .filter(t => (!filterRoleId || t.role_id === String(filterRoleId)))
+    .sort((a, b) => a.expires_at - b.expires_at);
+
+  const lines = timers.length
+    ? timers.slice(0, 20).map(t =>
+        `• <@${t.user_id}>  ·  <@&${t.role_id}>  ·  expires <t:${Math.floor(t.expires_at / 1000)}:R>` +
+        `${t.mod_id ? `  *(by <@${t.mod_id}>)*` : ''}`
+      ).join('\n')
+    : 'No active temporary roles right now.';
+
+  return v2ModPanel({
+    title: `${getEmoji(cfg, 'roles')}  Active Temporary Roles`,
+    body: lines,
+    footer: `${timers.length} active timer(s)${timers.length > 20 ? ' · showing soonest 20' : ''}`,
+    accentColor: COLOR_INFO,
+  });
+}
+
 // ── Prefix Moderation Dispatcher ────────────────────────────────
 function parseMentionOrId(raw) {
   const m = String(raw || '').trim().match(/^<[@#]!?&?(\d{17,20})>$/) || String(raw || '').trim().match(/^(\d{17,20})$/);
   return m ? m[1] : null;
 }
 
+function parseUserMentionToken(raw) {
+  const cleaned = String(raw || '').trim().replace(/^[,;]+|[,;]+$/g, '');
+  if (!cleaned) return null;
+  if (/^(?:<@!?\d{17,20}>[,;]*)+$/.test(cleaned)) {
+    return [...cleaned.matchAll(/<@!?(\d{17,20})>/g)].map(m => m[1]);
+  }
+  const plain = cleaned.match(/^(\d{17,20})$/);
+  return plain ? [plain[1]] : null;
+}
+
 const MOD_PREFIX_COMMANDS = new Set([
   'ban', 'unban', 'softban', 'kick', 'mute', 'timeout', 'unmute',
   'warn', 'warns', 'warnings', 'delwarn', 'clearwarns',
   'modlogs', 'case', 'reason', 'lock', 'unlock', 'hide', 'unhide', 'slowmode', 'purge', 'nick',
+  'temprole', 'tr',
 ]);
 
 async function handleModPrefixCommand(client, message, command, args, cfg) {
@@ -1040,6 +1296,7 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
     unmute: P.ModerateMembers, warn: P.ModerateMembers, lock: P.ManageChannels,
     unlock: P.ManageChannels, hide: P.ManageChannels, unhide: P.ManageChannels,
     slowmode: P.ManageChannels, purge: P.ManageMessages, nick: P.ManageNicknames,
+    temprole: P.ManageRoles, tr: P.ManageRoles,
   };
   const actionKeyMap = {
     ban: 'ban', unban: 'ban', softban: 'ban',
@@ -1050,6 +1307,7 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
     lock: 'channel', unlock: 'channel', hide: 'channel', unhide: 'channel', slowmode: 'channel',
     purge: 'purge',
     nick: 'nick',
+    temprole: 'temprole', tr: 'temprole',
   };
   if (!isModAuthorized(message.member, cfg, permMap[command] || P.ModerateMembers, actionKeyMap[command])) {
     await replyNoModPerms(message, cfg);
@@ -1369,6 +1627,103 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
     return true;
   }
 
+  if (command === 'temprole' || command === 'tr') {
+    const rawSub = (args[0] || '').toLowerCase();
+    const isExplicitSub = ['add', 'remove', 'rm', 'del', 'list'].includes(rawSub);
+    const sub = isExplicitSub ? rawSub : 'add';
+    const subArgs = isExplicitSub ? args.slice(1) : args;
+
+    const resolveRoleArg = async (tok) => {
+      if (!tok) return null;
+      const roleMention = String(tok).trim().match(/^<@&(\d{17,20})>$/) || String(tok).trim().match(/^(\d{17,20})$/);
+      if (roleMention) {
+        return message.guild.roles.cache.get(roleMention[1]) || await message.guild.roles.fetch(roleMention[1]).catch(() => null);
+      }
+      const lower = String(tok).trim().toLowerCase();
+      return message.guild.roles.cache.find(r => r.id !== gid && r.name.toLowerCase() === lower) || null;
+    };
+
+    if (sub === 'list') {
+      const arg0 = subArgs[0];
+      let filterUserId = null;
+      let filterRoleId = null;
+      if (arg0) {
+        const rm = String(arg0).trim().match(/^<@&(\d{17,20})>$/);
+        if (rm) filterRoleId = rm[1];
+        else filterUserId = parseMentionOrId(arg0);
+      }
+      await replyV2(message, buildTempRoleListPanel(message.guild, { filterUserId, filterRoleId }), {
+        allowedMentions: { parse: [] },
+      });
+      return true;
+    }
+
+    if (sub === 'remove' || sub === 'rm' || sub === 'del') {
+      const role = await resolveRoleArg(subArgs[0]);
+      if (!role) {
+        await replyV2(message, v2Notice(`❌ Usage: \`${PREFIX}temprole remove @role @user1 [@user2...] [reason]\``));
+        return true;
+      }
+      const targetIds = [];
+      let idx = 1;
+      while (idx < subArgs.length) {
+        const parsed = parseUserMentionToken(subArgs[idx]);
+        if (!parsed) break;
+        targetIds.push(...parsed);
+        idx++;
+      }
+      const reason = subArgs.slice(idx).join(' ').trim() || 'No reason provided.';
+      const res = await executeTempRoleRemove(message.guild, modMember, { role, targetIds, reason });
+      await replyV2(message, res.ok ? res.panel : v2Notice(`❌ ${res.error}`, COLOR_DANGER), {
+        allowedMentions: { parse: [] },
+      });
+      return true;
+    }
+
+    const role = await resolveRoleArg(subArgs[0]);
+    if (!role) {
+      await replyV2(message, v2Notice(
+        `❌ Usage:\n` +
+        `• \`${PREFIX}temprole add @role <duration> @user1 [@user2...] [reason]\`\n` +
+        `• \`${PREFIX}temprole remove @role @user1 [@user2...] [reason]\`\n` +
+        `• \`${PREFIX}temprole list [@user|@role]\``
+      ));
+      return true;
+    }
+
+    let idx = 1;
+    let durationMs = parseDuration(subArgs[idx]);
+    if (durationMs) idx++;
+
+    const targetIds = [];
+    while (idx < subArgs.length) {
+      const parsed = parseUserMentionToken(subArgs[idx]);
+      if (!parsed) break;
+      targetIds.push(...parsed);
+      idx++;
+    }
+
+    if (!durationMs && idx < subArgs.length) {
+      const afterDur = parseDuration(subArgs[idx]);
+      if (afterDur) {
+        durationMs = afterDur;
+        idx++;
+      }
+    }
+
+    if (!durationMs || !targetIds.length) {
+      await replyV2(message, v2Notice(`❌ Usage: \`${PREFIX}temprole add @role <duration e.g. 24h> @user1 [@user2...] [reason]\``));
+      return true;
+    }
+
+    const reason = subArgs.slice(idx).join(' ').trim() || 'No reason provided.';
+    const res = await executeTempRoleAdd(message.guild, modMember, { role, durationMs, targetIds, reason });
+    await replyV2(message, res.ok ? res.panel : v2Notice(`❌ ${res.error}`, COLOR_DANGER), {
+      allowedMentions: { parse: [] },
+    });
+    return true;
+  }
+
   return false;
 }
 
@@ -1400,6 +1755,9 @@ module.exports = {
   saveHideMessages,
   cleanupHideMessages,
   executePurge,
+  executeTempRoleAdd,
+  executeTempRoleRemove,
+  buildTempRoleListPanel,
   resolveAppealDecision,
   handleModAppealInteraction,
   sendModLogsCard,
