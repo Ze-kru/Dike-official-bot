@@ -727,7 +727,7 @@ function buildEconomyPanelComponents(guild, cfg = null) {
     `### ${cw}   ·   ***Wallet, Conversion & Mail***\n\n` +
     `• **1** ${bill} Dike Coin = **5,000** ${cw} OwO Cowoncy *(100 = 500,000)*.\n` +
     `• Open **` + '`/wallet`' + `** to check your balance and convert at **100+** coins.\n` +
-    `• Send coins to friends with **` + '`/give`' + `**, and claim gift/event mails in ${mail} **` + '`-mail`' + `** (**\`/mail\`**).\n\n` +
+    `• Send quiet transfers with **` + '`/give`' + `**, wrap a present with **` + '`/gift`' + `** (**\`-gift\`**), and claim mails in ${mail} **` + '`-mail`' + `** (**\`/mail\`**).\n\n` +
     `${loopDivider(cfg)}`;
 
   const pingBtn = makePanelButton({

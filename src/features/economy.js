@@ -156,15 +156,11 @@ function syncDaily500IfEligible(guild, memberOrUserId) {
   if (!guild) return null;
   const userId = typeof memberOrUserId === 'string' ? memberOrUserId : memberOrUserId?.id;
   if (!userId) return null;
-  const member = typeof memberOrUserId === 'object' ? memberOrUserId : guild.members?.cache?.get(userId);
   const cfg = DB.getConfig(guild.id);
+  if (cfg?.verified_grind_enabled === false) return null;
   const tKey = todayKey();
-  const entry = DB.getOwoEntry(guild.id, userId);
-  const reached500 = Boolean(
-    (entry?.has500 && (!entry.last_counted_day || entry.last_counted_day === tKey))
-    || (cfg?.daily500_role_id && member?.roles?.cache?.has(cfg.daily500_role_id))
-  );
-  if (!reached500) return null;
+  const regSummary = DB.getVerifiedGrindSummaryForDays(guild.id, userId, [tKey]);
+  if ((regSummary?.totalRegistered || 0) < 500) return null;
   return awardDailyActivity(guild.id, userId, 'daily500');
 }
 
@@ -522,6 +518,7 @@ function initEconomyScheduler(client) {
 // ── Wallet, Conversion & /earn UI ───────────────────────────────
 function buildWalletComponents(guild, user, cfg = null, { readOnly = false } = {}) {
   cfg = cfg || DB.getConfig(guild.id);
+  syncDaily500IfEligible(guild, user);
   const wallet = getSyncedWallet(guild.id, user.id);
   const bill = getEmoji(cfg, 'dikebill');
   const cw = getEmoji(cfg, 'cowoncy');
@@ -748,6 +745,8 @@ function buildEarnComponents(guild, memberOrUser, cfg = null) {
   let remainingToday = 0;
   const activityLines = [];
 
+  const regToday = DB.getVerifiedGrindSummaryForDays(guild.id, userId, [todayKey()])?.totalRegistered || 0;
+
   for (const key of ECON_ACTIVITY_ORDER) {
     const src = econCfg.sources[key];
     const done = Boolean(wallet.daily.completed[key]);
@@ -760,7 +759,8 @@ function buildEarnComponents(guild, memberOrUser, cfg = null) {
       activityLines.push(`${yes}   **${src.label}** ⋮ **Completed** *(+${fmt(src.reward)} ${bill})*`);
     } else {
       remainingToday += src.reward;
-      activityLines.push(`${no}   **${src.label}** ⋮ Not completed *(+${fmt(src.reward)} ${bill})*`);
+      const progress = key === 'daily500' ? ` (\`${fmt(regToday)}/500\` registered)` : '';
+      activityLines.push(`${no}   **${src.label}** ⋮ Not completed${progress} *(+${fmt(src.reward)} ${bill})*`);
     }
   }
 
@@ -889,6 +889,240 @@ async function handleGiveCoins(target, senderUser, recipientUser, rawAmount) {
   }
 }
 
+// ── Public Wrapped Present Gift (/gift & -gift) ─────────────────
+function buildGiftCard(guild, cfg, gift) {
+  cfg = cfg || DB.getConfig(guild.id);
+  const giftIcon = getEmoji(cfg, 'gift');
+  const bowIcon = getStyleEmoji(cfg, 'kittybow', 'softBowTwin');
+  const boxIcon = getStyleEmoji(cfg, 'fabledBox', 'softBunnyHappy');
+  const starIcon = getStyleEmoji(cfg, 'fabledStar', 'softStarsTrio');
+  const heartIcon = getStyleEmoji(cfg, 'zheart', 'softHeartGloss');
+  const yeyIcon = getStyleEmoji(cfg, 'yey', 'softBunnyLove');
+  const mailIcon = getEmoji(cfg, 'mail');
+  const sp = getStyleEmoji(cfg, 'sparkle', 'softFlare');
+  const bill = getEmoji(cfg, 'dikebill');
+  const cw = getEmoji(cfg, 'cowoncy');
+  const yes = getEmoji(cfg, 'checkBlk');
+
+  const senderLabel = gift.sender_name || 'Someone';
+  const recipientLabel = gift.recipient_name || 'Friend';
+
+  if (!gift.unwrapped_at) {
+    const sections = [
+      `### ${boxIcon}   ·   ***Sealed Gift Box***   ${bowIcon}\n\n` +
+      `• *Wrapped with care — tap **Open Present** below to unwrap your surprise!*\n\n` +
+      `${heartIcon}   **From**  ⋮  <@${gift.sender_id}>\n` +
+      `${sp}   **To**  ⋮  <@${gift.recipient_id}>\n` +
+      `${starIcon}   **Inside**  ⋮  ||*A mystery gift waiting for you!*||` +
+      (gift.note ? '' : `\n\n${loopDivider(cfg)}`),
+    ];
+    if (gift.note) {
+      sections.push(`### ${mailIcon}   ·   ***Gift Tag***\n\n> *“${gift.note}”*\n\n${loopDivider(cfg)}`);
+    }
+
+    const openBtn = new ButtonBuilder()
+      .setCustomId(`econ:gift_open:${gift.id}`)
+      .setLabel('Open Present')
+      .setStyle(ButtonStyle.Success);
+    const giftBtnEmoji = parseEmojiObject(giftIcon);
+    if (giftBtnEmoji) openBtn.setEmoji(giftBtnEmoji);
+
+    return v2Panel({
+      title: spacedTitle(cfg, `A Present For ${recipientLabel}!`, 'gift'),
+      subtitle: spacedSubtitle(cfg, `Special Delivery from ${senderLabel}`),
+      thumbnailUrl: gift.recipient_avatar || null,
+      sections,
+      innerRows: [new ActionRowBuilder().addComponents(openBtn)],
+      footer: `Only ${recipientLabel} can unwrap this present · Tap Open Present below`,
+      accentColor: getEmbedColor(cfg),
+    });
+  }
+
+  const sections = [
+    `### ${yeyIcon}   ·   ***Present Unwrapped!***   ${starIcon}\n\n` +
+    `${bill}   **Gift Received**  ⋮  **${fmt(gift.amount)}** Dike Coins\n` +
+    `${cw}   **Cowoncy Value**  ⋮  **${formatCowoncyValue(gift.amount)}** Cowoncy\n\n` +
+    `${heartIcon}   **Gifted By**  ⋮  <@${gift.sender_id}>\n` +
+    `${sp}   **Opened By**  ⋮  <@${gift.recipient_id}>` +
+    (gift.note ? '' : `\n\n${loopDivider(cfg)}`),
+  ];
+  if (gift.note) {
+    sections.push(`### ${mailIcon}   ·   ***Gift Note***\n\n> *“${gift.note}”*\n\n${loopDivider(cfg)}`);
+  }
+
+  const openedBtn = new ButtonBuilder()
+    .setCustomId(`econ:gift_done:${gift.id}`)
+    .setLabel('Unwrapped')
+    .setStyle(ButtonStyle.Secondary)
+    .setDisabled(true);
+  const yesObj = parseEmojiObject(yes);
+  if (yesObj) openedBtn.setEmoji(yesObj);
+
+  const thanksBtn = new ButtonBuilder()
+    .setCustomId(`econ:gift_thanks:${gift.id}`)
+    .setLabel(gift.thanked_at ? 'Thanks Sent' : 'Send Thanks')
+    .setStyle(gift.thanked_at ? ButtonStyle.Secondary : ButtonStyle.Primary)
+    .setDisabled(Boolean(gift.thanked_at));
+  const heartObj = parseEmojiObject(heartIcon);
+  if (heartObj) thanksBtn.setEmoji(heartObj);
+
+  return v2Panel({
+    title: spacedTitle(cfg, 'Gift Unwrapped!', 'gift'),
+    subtitle: spacedSubtitle(cfg, `${recipientLabel} opened a present from ${senderLabel}`),
+    thumbnailUrl: gift.recipient_avatar || null,
+    sections,
+    innerRows: [new ActionRowBuilder().addComponents(openedBtn, thanksBtn)],
+    footer: `Added directly to ${recipientLabel}'s /wallet · Opened <t:${Math.floor(gift.unwrapped_at / 1000)}:R>`,
+    accentColor: COLOR_SUCCESS,
+  });
+}
+
+async function handleGiftCoins(target, senderUser, recipientUser, rawAmount, rawNote = '') {
+  const guild = target.guild;
+  if (!guild) return;
+  const cfg = DB.getConfig(guild.id);
+  const bill = getEmoji(cfg, 'dikebill');
+
+  if (!recipientUser || recipientUser.bot) {
+    return replyV2(target, v2Notice('❌ You can only gift presents to human members.', COLOR_DANGER), {
+      ephemeral: true, guildId: guild.id,
+    });
+  }
+  if (recipientUser.id === senderUser.id) {
+    return replyV2(target, v2Notice('❌ You cannot wrap a present for yourself.', COLOR_DANGER), {
+      ephemeral: true, guildId: guild.id,
+    });
+  }
+
+  const amount = Math.floor(Number(rawAmount));
+  if (!Number.isFinite(amount) || amount < 1) {
+    return replyV2(target, v2Notice('❌ Enter a valid whole number of at least **1** Dike Coin.', COLOR_DANGER), {
+      ephemeral: true, guildId: guild.id,
+    });
+  }
+
+  const cleanNote = String(rawNote || '').trim().slice(0, 250);
+  const lockKey = `${guild.id}:${senderUser.id}`;
+  if (givingUsers.has(lockKey)) {
+    return replyV2(target, v2Notice('⏳ Gift delivery already in progress.'), { ephemeral: true, guildId: guild.id });
+  }
+
+  givingUsers.add(lockKey);
+  try {
+    const ownerInfinite = isOwner(senderUser.id);
+    if (!ownerInfinite) {
+      const senderWallet = getSyncedWallet(guild.id, senderUser.id);
+      if (senderWallet.balance < amount) {
+        return replyV2(
+          target,
+          v2Notice(`❌ Insufficient balance! You only have **${fmt(senderWallet.balance)}** ${bill} Dike Coins.`, COLOR_DANGER),
+          { ephemeral: true, guildId: guild.id }
+        );
+      }
+      senderWallet.balance -= amount;
+      DB.saveEconWallet(guild.id, senderUser.id, senderWallet);
+      DB.addEconTransaction({
+        guildId: guild.id,
+        userId: senderUser.id,
+        kind: 'gift_out',
+        coins: -amount,
+        peerId: recipientUser.id,
+        note: cleanNote ? `Gift to ${recipientUser.username}: ${cleanNote}` : `Gift to ${recipientUser.username}`,
+      });
+    }
+
+    creditCoins(guild.id, recipientUser.id, amount, {
+      sourceKey: ownerInfinite ? 'owner_gift' : 'transfer_in',
+      kind: ownerInfinite ? 'owner_gift' : 'gift_in',
+      peerId: senderUser.id,
+      note: cleanNote ? `Gift from ${senderUser.username}: ${cleanNote}` : `Gift from ${senderUser.username}`,
+      countLifetime: ownerInfinite,
+    });
+
+    const recipientAvatar = recipientUser.displayAvatarURL?.({ extension: 'png', size: 128 }) || null;
+    const gift = DB.addEconGift({
+      guildId: guild.id,
+      senderId: senderUser.id,
+      senderName: senderUser.username,
+      recipientId: recipientUser.id,
+      recipientName: recipientUser.username,
+      recipientAvatar,
+      amount,
+      note: cleanNote,
+      ownerGift: ownerInfinite,
+    });
+
+    return replyV2(target, buildGiftCard(guild, cfg, gift), {
+      allowedMentions: { users: [recipientUser.id] },
+      guildId: guild.id,
+    });
+  } finally {
+    givingUsers.delete(lockKey);
+  }
+}
+
+async function handleGiftButtonInteraction(interaction) {
+  if (!interaction.guild || !interaction.isButton()) return false;
+  const parts = interaction.customId.split(':');
+  const action = parts[1]; // gift_open | gift_thanks
+  const giftId = parts[2];
+  if (action !== 'gift_open' && action !== 'gift_thanks') return false;
+
+  const gift = DB.getEconGift(giftId);
+  const cfg = DB.getConfig(interaction.guild.id);
+  if (!gift || gift.guild_id !== interaction.guild.id) {
+    await replyV2(interaction, v2Notice('⚠️ This present record could not be found.', COLOR_WARNING), {
+      ephemeral: true, guildId: interaction.guild.id,
+    });
+    return true;
+  }
+
+  if (interaction.user.id !== gift.recipient_id) {
+    const bowIcon = getStyleEmoji(cfg, 'kittybow', 'softBowTwin');
+    await replyV2(
+      interaction,
+      v2Notice(`${bowIcon}  This present is wrapped specifically for <@${gift.recipient_id}> — let them open it!`, COLOR_WARNING),
+      { ephemeral: true, allowedMentions: { parse: [] }, guildId: interaction.guild.id }
+    );
+    return true;
+  }
+
+  if (action === 'gift_open') {
+    const updated = DB.markEconGiftUnwrapped(gift.id) || gift;
+    await interaction.update(v2Payload(buildGiftCard(interaction.guild, cfg, updated), {
+      allowedMentions: { parse: [] },
+      guildId: interaction.guild.id,
+    })).catch(() => {});
+    return true;
+  }
+
+  if (action === 'gift_thanks') {
+    const updated = DB.markEconGiftThanked(gift.id);
+    if (!updated) {
+      await interaction.deferUpdate().catch(() => {});
+      return true;
+    }
+    await interaction.update(v2Payload(buildGiftCard(interaction.guild, cfg, updated), {
+      allowedMentions: { parse: [] },
+      guildId: interaction.guild.id,
+    })).catch(() => {});
+
+    const heartIcon = getStyleEmoji(cfg, 'zheart', 'softHeartGloss');
+    const bill = getEmoji(cfg, 'dikebill');
+    const bowIcon = getStyleEmoji(cfg, 'kittybow', 'softBowTwin');
+    await interaction.followUp(v2Payload(
+      v2Notice(
+        `${heartIcon}  <@${gift.recipient_id}> says **thank you** to <@${gift.sender_id}> for the **${fmt(gift.amount)}** ${bill} Dike Coin present!  ${bowIcon}`,
+        getEmbedColor(cfg)
+      ),
+      { allowedMentions: { users: [gift.sender_id] }, guildId: interaction.guild.id }
+    )).catch(() => {});
+    return true;
+  }
+
+  return true;
+}
+
 // ── Admin Config & Coin Mail Commands ───────────────────────────
 function getYesterdayKeyPT() {
   const nowParts = getPTDateParts(Date.now());
@@ -960,7 +1194,7 @@ function buildDefaultGratitudeMessage(guildId) {
   const econCfg = getEconConfig(guildId);
   const panelRef = econCfg.panel_channel_id ? `<#${econCfg.panel_channel_id}>` : 'the Economy Info panel';
   return (
-    `Thank you for hitting **Daily 50 OwO** yesterday! To celebrate the launch of the **Dike Coin Economy**, here is a gratitude gift — earn coins daily from Cookies, Clovers & Daily 500 OwO, catch random Free Drops, and convert every **100** coins into **500,000** Cowoncy in \`/wallet\`. Check ${panelRef} for all details & drop alerts!`
+    `Thank you for hitting **Daily 50 OwO** yesterday! To celebrate the launch of the **Dike Coin Economy**, here is a gratitude gift — earn coins daily from Cookies, Clovers & 500 Registered OwO, catch random Free Drops, and convert every **100** coins into **500,000** Cowoncy in \`/wallet\`. Check ${panelRef} for all details & drop alerts!`
   );
 }
 
@@ -972,6 +1206,9 @@ async function handleEconomyButtonInteraction(interaction) {
   }
   if (interaction.customId.startsWith('econ:convert_')) {
     return handleWalletButtonInteraction(interaction);
+  }
+  if (interaction.customId.startsWith('econ:gift_')) {
+    return handleGiftButtonInteraction(interaction);
   }
   return false;
 }
@@ -1041,6 +1278,8 @@ module.exports = {
   buildEarnComponents,
   buildEconomySectionBody,
   handleGiveCoins,
+  handleGiftCoins,
+  handleGiftButtonInteraction,
   getYesterdayKeyPT,
   buildEconomyConfigView,
   claimEconMail,

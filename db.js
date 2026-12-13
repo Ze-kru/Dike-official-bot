@@ -51,8 +51,9 @@ function emptyState() {
     econ_transactions: [], // array of { id, guild_id, user_id, kind, coins, cowoncy, peer_id, note, created_at }
     econ_drop_state: {}, // guildId -> { next_drop_at, last_drop_at, active_drop }
     econ_mails: [],      // array of { id, guild_id, user_id, amount, title, message, panel_channel_id, from_id, batch_key, created_at, claimed_at }
+    econ_gifts: [],      // array of { id, guild_id, sender_id, sender_name, recipient_id, recipient_name, recipient_avatar, amount, note, owner_gift, created_at, unwrapped_at, thanked_at }
     verified_grind: {},  // guildId -> { baselines: { [userId]: {...} }, sections: [...], reminders: { [userId]: {...} } }
-    _nextId: { vouch_pending: 1, unban_pending: 1, bump_log: 1, ghost_ping: 1, owoweekly_pending: 1, mail_claims: 1, mod_appeals: 1, econ_transactions: 1, econ_mails: 1 },
+    _nextId: { vouch_pending: 1, unban_pending: 1, bump_log: 1, ghost_ping: 1, owoweekly_pending: 1, mail_claims: 1, mod_appeals: 1, econ_transactions: 1, econ_mails: 1, econ_gifts: 1 },
   };
 }
 
@@ -1485,6 +1486,54 @@ function hasEconMailBatch(guildId, batchKey) {
   return (state.econ_mails || []).some(m => m.guild_id === guildId && m.batch_key === batchKey);
 }
 
+function addEconGift({
+  guildId, senderId, senderName = '', recipientId, recipientName = '',
+  recipientAvatar = null, amount = 0, note = '', ownerGift = false,
+}) {
+  if (!state.econ_gifts) state.econ_gifts = [];
+  const entry = {
+    id: nextId('econ_gifts'),
+    guild_id: guildId,
+    sender_id: String(senderId),
+    sender_name: String(senderName || '').slice(0, 64),
+    recipient_id: String(recipientId),
+    recipient_name: String(recipientName || '').slice(0, 64),
+    recipient_avatar: recipientAvatar || null,
+    amount: Math.max(1, Math.floor(Number(amount) || 0)),
+    note: String(note || '').slice(0, 250),
+    owner_gift: Boolean(ownerGift),
+    created_at: Date.now(),
+    unwrapped_at: null,
+    thanked_at: null,
+  };
+  state.econ_gifts.push(entry);
+  if (state.econ_gifts.length > 1000) {
+    state.econ_gifts = state.econ_gifts.slice(-1000);
+  }
+  save();
+  return entry;
+}
+
+function getEconGift(id) {
+  return (state.econ_gifts || []).find(g => g.id === Number(id)) || null;
+}
+
+function markEconGiftUnwrapped(id) {
+  const entry = getEconGift(id);
+  if (!entry || entry.unwrapped_at) return null;
+  entry.unwrapped_at = Date.now();
+  save();
+  return entry;
+}
+
+function markEconGiftThanked(id) {
+  const entry = getEconGift(id);
+  if (!entry || entry.thanked_at) return null;
+  entry.thanked_at = Date.now();
+  save();
+  return entry;
+}
+
 // ── Verified OwO Grind Tracking ─────────────────────────────────
 function ensureVerifiedGrindGuild(guildId) {
   if (!state.verified_grind || typeof state.verified_grind !== 'object') {
@@ -1643,6 +1692,7 @@ module.exports = {
   getEconWallet, saveEconWallet, getGuildEconWallets, addEconTransaction, getEconTransactions,
   getEconDropState, setEconDropState,
   addEconMail, addEconMailsBatch, getUnclaimedEconMail, getEconMailById, markEconMailClaimed, hasEconMailBatch,
+  addEconGift, getEconGift, markEconGiftUnwrapped, markEconGiftThanked,
   getVerifiedGrindBaseline, setVerifiedGrindBaseline, clearVerifiedGrindBaseline,
   getVerifiedGrindLifetime, setVerifiedGrindLifetime,
   addVerifiedGrindSection, getVerifiedGrindReminderState, saveVerifiedGrindReminderState,

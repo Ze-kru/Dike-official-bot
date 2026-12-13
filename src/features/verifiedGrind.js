@@ -6,6 +6,7 @@ const { OWO_BOT_ID, COMPONENTS_V2_FLAG } = require('../constants');
 const {
   nf, fmtDuration, getEmoji, stripMarkdownEmphasis, todayKey, reactWithCustomEmoji,
 } = require('../utils');
+const { syncDaily500IfEligible } = require('./economy');
 
 const REQUEST_TTL_MS = 45_000;
 const RESPONSE_DEDUPE_LIMIT = 500;
@@ -515,13 +516,21 @@ async function handleVerifiedGrindBotMessage(message, cfg = null) {
     periodKey,
   });
 
+  let daily500Res = null;
+  if (periodKey === todayKey() && !DB.isCategoryIgnored(guildId, 'economy', full.channel.id)) {
+    try { daily500Res = syncDaily500IfEligible(full.guild, req.userId); } catch (_) {}
+  }
+
   if (canSendVerifiedReminder(full.channel, cfg)) {
     const durStr = fmtDuration(Math.max(durationMs, 1000));
+    const bonusLine = daily500Res?.awarded
+      ? `\n• **Daily 500 Registered:** **+${daily500Res.reward}** ${getEmoji(cfg, 'dikebill')} Dike Coins credited!`
+      : '';
     const payload = {
       content:
         `${estIcon} **Section Recorded** *(${req.displayName})*\n\n` +
         `• **Registered:** **+${nf(registered)}** OwOs *(${nf(existing.startValue)} → ${nf(owosSaid)})*\n` +
-        `• **Duration:** **${durStr}** · **10m Pace:** **${ratePer10m.toFixed(1)}**\n\n` +
+        `• **Duration:** **${durStr}** · **10m Pace:** **${ratePer10m.toFixed(1)}**${bonusLine}\n\n` +
         `-# Baseline updated to **${nf(owosSaid)}** for your next section.`,
       allowedMentions: { parse: [], repliedUser: false },
     };

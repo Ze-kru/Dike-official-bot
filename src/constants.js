@@ -260,7 +260,7 @@ const IGNORE_CATEGORIES = {
   lottery:     { label: 'Lottery Tracking',    description: 'Lottery cowoncy entry tracking' },
   sticky:      { label: 'Sticky Messages',     description: 'Automatic sticky message reposting' },
   leveling:    { label: 'Leveling',            description: 'Live message counting for member levels' },
-  economy:     { label: 'Dike Economy',        description: 'Cookie, clover, and Daily 500 Dike Coin rewards' },
+  economy:     { label: 'Dike Economy',        description: 'Cookie, clover, and 500 Registered OwO Dike Coin rewards' },
 };
 
 const ECON_COWONCY_PER_COIN        = 5000;
@@ -283,7 +283,7 @@ const ECON_ACTIVITY_ORDER = ['cookie', 'clover', 'daily500'];
 const ECON_DEFAULT_SOURCES = Object.freeze({
   cookie:         { label: 'Send a Cookie',       reward: 5,  enabled: true, isDaily: true },
   clover:         { label: 'Send a Clover',       reward: 2,  enabled: true, isDaily: true },
-  daily500:       { label: 'Claim Daily 500 OwO', reward: 5,  enabled: true, isDaily: true },
+  daily500:       { label: 'Claim 500 Registered OwO', reward: 5,  enabled: true, isDaily: true },
   drop_common:    { label: 'Common Drop',         reward: 1,  enabled: true, isDaily: false },
   drop_rare:      { label: 'Rare Drop',           reward: 2,  enabled: true, isDaily: false },
   drop_epic:      { label: 'Epic Drop',           reward: 3,  enabled: true, isDaily: false },

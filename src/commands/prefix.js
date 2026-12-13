@@ -28,7 +28,7 @@ const { sendPcStatus } = require('../features/prayCurse');
 const { sendMailBox } = require('../features/mail');
 const { sendDonationMeCard, sendDonationLeaderboardCard } = require('../features/donations');
 const { sendEarningsCard, sendServerSpendingCard, scanPayoutChannelsHistory } = require('../features/earnings');
-const { buildWalletComponents, buildEarnComponents, handleGiveCoins } = require('../features/economy');
+const { buildWalletComponents, buildEarnComponents, handleGiveCoins, handleGiftCoins } = require('../features/economy');
 const { handlePrivatePrefixCommand } = require('../features/privateRewards');
 const { handleModPrefixCommand } = require('../features/moderation');
 const {
@@ -113,6 +113,39 @@ async function handlePrefixCommand(client, message, cfg) {
       return sendV2(message.channel, v2Notice(`❌ Usage: \`${PREFIX}give @user <amount>\` (or \`/give\`).`));
     }
     return handleGiveCoins(message, message.author, targetUser, parseInt(numArg, 10));
+  }
+
+  if (command === 'gift') {
+    let targetUser = message.mentions.users.first() || null;
+    let targetTokenIdx = -1;
+    if (!targetUser) {
+      for (let i = 0; i < args.length; i++) {
+        const m = String(args[i] || '').match(/^(?:<@!?(\d{17,20})>|(\d{17,20}))$/);
+        if (m) {
+          targetUser = await client.users.fetch(m[1] || m[2]).catch(() => null);
+          if (targetUser) {
+            targetTokenIdx = i;
+            break;
+          }
+        }
+      }
+    } else {
+      targetTokenIdx = args.findIndex(a => {
+        const m = String(a || '').match(/^<@!?(\d{17,20})>$/);
+        return (m && m[1] === targetUser.id) || String(a || '').trim() === targetUser.id;
+      });
+    }
+
+    const amountTokenIdx = args.findIndex((a, idx) => idx !== targetTokenIdx && /^\d+$/.test(a));
+    if (!targetUser || amountTokenIdx === -1) {
+      return sendV2(message.channel, v2Notice(`❌ Usage: \`${PREFIX}gift @user <amount> [gift message]\` (or \`/gift\`).`));
+    }
+    const amount = parseInt(args[amountTokenIdx], 10);
+    const note = args
+      .filter((_, idx) => idx !== targetTokenIdx && idx !== amountTokenIdx)
+      .join(' ')
+      .trim();
+    return handleGiftCoins(message, message.author, targetUser, amount, note);
   }
 
   if (command === 'level' || command === 'lvl') {

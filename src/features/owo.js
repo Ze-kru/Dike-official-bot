@@ -16,7 +16,7 @@ const {
 const { runHuntPayoutAnnouncements } = require('./huntAnnounce');
 const { postOrRefreshServerStats } = require('./serverStats');
 const { buildVouchPromptCard } = require('./vouch');
-const { awardDailyActivity } = require('./economy');
+const { syncDaily500IfEligible } = require('./economy');
 
 const OWO_COOLDOWN_MS         = 10_000;
 const HUNT_STAT_COOLDOWN_MS   = 15_000;
@@ -166,9 +166,6 @@ async function handleOwoSay(message, cfg) {
         if (role && member && !member.roles.cache.has(role.id)) {
           await member.roles.add(role).catch(err => console.error(`[Owo] Failed awarding ${roleField} to ${userId}:`, err.message));
         }
-      }
-      if (milestone === 500) {
-        try { awardDailyActivity(guildId, userId, 'daily500'); } catch (_) {}
       }
     }
   }
@@ -765,11 +762,14 @@ async function runDailyOwoCheck(guild) {
         }
       }
     }
-    if (count >= 500) {
-      try { awardDailyActivity(guild.id, userId, 'daily500'); } catch (_) {}
-    }
     if (givenRoles.length) {
       awarded.push({ userId, count, roles: givenRoles });
+    }
+  }
+
+  if (cfg?.verified_grind_enabled !== false) {
+    for (const regUid of DB.getVerifiedGrindUserIdsForDays(guild.id, [tKey])) {
+      try { syncDaily500IfEligible(guild, regUid); } catch (_) {}
     }
   }
 

@@ -91,7 +91,7 @@ const {
 } = require('../features/serverPanels');
 const {
   getEconConfig, saveEconConfig, creditCoins, setCoins, wipeCoins, scheduleNextDrop, spawnFreeDrop,
-  buildWalletComponents, buildEarnComponents, handleGiveCoins, getYesterdayKeyPT,
+  buildWalletComponents, buildEarnComponents, handleGiveCoins, handleGiftCoins, getYesterdayKeyPT,
   buildEconomyConfigView, buildDefaultGratitudeMessage, handleEconomyButtonInteraction,
 } = require('../features/economy');
 const {
@@ -1231,6 +1231,13 @@ function buildSlashCommands() {
     .addUserOption(o => o.setName('user').setDescription('Member to send Dike Coins to').setRequired(true))
     .addIntegerOption(o => o.setName('amount').setDescription('Whole number of Dike Coins to send').setRequired(true).setMinValue(1));
 
+  const giftCmd = new SlashCommandBuilder()
+    .setName('gift')
+    .setDescription('Send Dike Coins wrapped like a real present with a gift tag & unwrap reveal')
+    .addUserOption(o => o.setName('user').setDescription('Member to send the present to').setRequired(true))
+    .addIntegerOption(o => o.setName('amount').setDescription('Whole number of Dike Coins inside the present').setRequired(true).setMinValue(1))
+    .addStringOption(o => o.setName('message').setDescription('Optional message for the gift tag').setMaxLength(250));
+
   const SOURCE_CHOICES = Object.entries(ECON_DEFAULT_SOURCES).map(([k, v]) => ({
     name: `${v.label} (${k})`,
     value: k,
@@ -1388,7 +1395,7 @@ function buildSlashCommands() {
     );
 
   return [
-    help, ahelp, mail, walletCmd, earnCmd, giveCmd, economyCmd, remCmd, reminderCmd, profileCmd, levelCmd, accessCmd, minigameCmd, spendingCmd, reactionRoleCmd, panelCmd, donatelb, earnings, earningsScan, messageScan, dailyCheck, weeklyCheck, boostCmd, serverStats, say, whois, bossLock, template, setup, ignore, roles, donate, prv, pcEvent, pcAdd, pcWipe,
+    help, ahelp, mail, walletCmd, earnCmd, giveCmd, giftCmd, economyCmd, remCmd, reminderCmd, profileCmd, levelCmd, accessCmd, minigameCmd, spendingCmd, reactionRoleCmd, panelCmd, donatelb, earnings, earningsScan, messageScan, dailyCheck, weeklyCheck, boostCmd, serverStats, say, whois, bossLock, template, setup, ignore, roles, donate, prv, pcEvent, pcAdd, pcWipe,
     vouchClear, weeklyPaid, announceTest, ghost, vc,
     ...buildModSlashCommands(),
   ].map(c => c.toJSON());
@@ -2572,6 +2579,13 @@ async function handleSlashInteraction(client, interaction) {
     const targetUser = interaction.options.getUser('user', true);
     const amount = interaction.options.getInteger('amount', true);
     return handleGiveCoins(interaction, interaction.user, targetUser, amount);
+  }
+
+  if (cmd === 'gift') {
+    const targetUser = interaction.options.getUser('user', true);
+    const amount = interaction.options.getInteger('amount', true);
+    const note = interaction.options.getString('message') || '';
+    return handleGiftCoins(interaction, interaction.user, targetUser, amount, note);
   }
 
   if (cmd === 'economy') {

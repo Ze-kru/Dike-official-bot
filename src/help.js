@@ -24,7 +24,7 @@ const PLAYER_CATEGORIES = [
       { name: `/profile  (or ${PREFIX}profile · ${PREFIX}p)`, desc: 'View your personal Level, 60-day OwOs, donor/boost status, and toggle Ping & Perk gradient roles.' },
       { name: `/level view · /level leaderboard  (or ${PREFIX}lvl · ${PREFIX}lvl lb)`, desc: 'Check 100-level message progress, dot progress bar, or server level rankings.' },
       { name: `/earnings [user]  (or ${PREFIX}earnings)`, desc: 'Check how much cowoncy you have earned from server payout channels.' },
-      { name: `/wallet  ·  /earn  ·  /give`, desc: 'View Dike Coin balance & convert (100 = 500k Cowoncy), track daily tasks, or gift coins.' },
+      { name: `/wallet  ·  /earn  ·  /give  ·  /gift  (or ${PREFIX}gift)`, desc: 'View Dike Coin balance & convert (100 = 500k Cowoncy), track daily tasks, transfer, or send a wrapped present.' },
       { name: `${PREFIX}mail`, desc: 'Open your Mail inbox for Pray/Curse claims, Coin Mail gifts, and Private rewards (also `-mailbox`, `/mail`).' },
       { name: `${PREFIX}donate me  ·  ${PREFIX}donatelb`, desc: 'View your tracked donation progress or check the donation leaderboard right here (also `-donate lb`, `/donatelb`).' },
       { name: `${PREFIX}private me  ·  ${PREFIX}private edit`, desc: 'View or customize your donor Private Channel & Custom Role (alias: `-prv`).' },
