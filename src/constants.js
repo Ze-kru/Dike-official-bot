@@ -87,6 +87,7 @@ const EMOJIS = {
   ggGiveaway: '<a:gg_giveaway:1581981589728919562>',
   giveaway2:  '<:Giveaway2:1581981579356667924>',
   gwyMembers: '<:gwy_members:1581991693022920784>',
+  dwnMessage: '<:dwn_message:1581997049384149043>',
   ticket:     '<:ticket:1579133272401903796>',
 
   // Kanna

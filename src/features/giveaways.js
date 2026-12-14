@@ -354,7 +354,7 @@ function buildGiveawayCardComponents(guild, cfg, g, { forInitialSend = false } =
     endedLines.push(`${sp}   **Ended** ⋮ <t:${Math.floor((g.ended_at || Date.now()) / 1000)}:R>`);
     if (g.claim_timeout_ms > 0 && g.winners?.length) {
       const deadlineStr = g.claim_deadline_at ? ` *(deadline <t:${Math.floor(g.claim_deadline_at / 1000)}:R>)*` : '';
-      endedLines.push(`🎁   **Claimed** ⋮ **${(g.claimed_by || []).length}/${g.winners.length}**${deadlineStr}`);
+      endedLines.push(`${plove}   **Claimed** ⋮ **${(g.claimed_by || []).length}/${g.winners.length}**${deadlineStr}`);
     }
     inner.push(v2Text(endedLines.join('\n')));
 
@@ -466,6 +466,7 @@ function buildGiveawayInfoCard(guild, cfg, g, member) {
   const gwy = getEmoji(cfg, 'gwy');
   const ggGiveaway = getEmoji(cfg, 'ggGiveaway');
   const scroll = getEmoji(cfg, 'scroll');
+  const ticket = getEmoji(cfg, 'ticket');
   const sp = getStyleEmoji(cfg, 'sparkle', 'softFlare');
 
   const extra = Array.isArray(g.extra_entries) ? g.extra_entries : [];
@@ -481,7 +482,7 @@ function buildGiveawayInfoCard(guild, cfg, g, member) {
   const statusText = isEntered
     ? `✅ **Entered** with **${g.entries[member.id]?.weight || memberCalc.total}** total entries`
     : elig.ok
-      ? `🎟️ Eligible to enter with **${memberCalc.total}** entries *(1 base + ${memberCalc.bonus} bonus)*`
+      ? `${ticket} Eligible to enter with **${memberCalc.total}** entries *(1 base + ${memberCalc.bonus} bonus)*`
       : `🚫 Currently ineligible *(see requirements below)*`;
 
   const reqLines = buildRequirementLines(g);
@@ -580,7 +581,8 @@ async function applyWinnerRole(guild, g, winnerIds) {
 async function sendWinnerDmsAndSummary(guild, g, winners, isReroll = false) {
   const cfg = DB.getConfig(guild.id);
   const gCfg = getGiveawayConfig(guild.id, cfg);
-  const box = getEmoji(cfg, 'giveaway2');
+  const hostIcon = getStyleEmoji(cfg, 'starOut', 'softBunnyHeart');
+  const ticket = getEmoji(cfg, 'ticket');
   const ggGiveaway = getEmoji(cfg, 'ggGiveaway');
   const jumpUrl = `https://discord.com/channels/${guild.id}/${g.channel_id}/${g.message_id}`;
 
@@ -593,14 +595,14 @@ async function sendWinnerDmsAndSummary(guild, g, winners, isReroll = false) {
         : '';
       const claimHint = g.claim_timeout_ms > 0
         ? `\n⏳ **Claim Deadline:** Tap **Claim Prize** in <#${g.channel_id}> within **${fmtDuration(g.claim_timeout_ms)}**!`
-        : `\n🎟️ Head to <#${g.claim_channel_id || gCfg.claimChannelId}> to claim your prize!`;
+        : `\n${ticket} Head to <#${g.claim_channel_id || gCfg.claimChannelId}> to claim your prize!`;
 
       await sendV2(user, v2Panel({
         title: spacedTitle(cfg, isReroll ? 'Rerolled Giveaway Win!' : 'You Won a Giveaway!', 'giveaway2'),
         subtitle: spacedSubtitle(cfg, guild.name),
         body:
           `${ggGiveaway}   **Prize** ⋮ **${g.prize}**\n` +
-          `${box}   **Hosted by** ⋮ <@${g.host_id}>` +
+          `${hostIcon}   **Hosted by** ⋮ <@${g.host_id}>` +
           `${g.donor_id && g.donor_id !== g.host_id ? ` *(Donor: <@${g.donor_id}>)*` : ''}\n` +
           `${customDm}${claimHint}`,
         innerRows: [
@@ -639,12 +641,15 @@ async function sendWinnerAnnouncement(guild, ch, g, winners, { isReroll = false 
   const gCfg = getGiveawayConfig(guild.id, cfg);
   const ggGiveaway = getEmoji(cfg, 'ggGiveaway');
   const box = getEmoji(cfg, 'giveaway2');
+  const ticket = getEmoji(cfg, 'ticket');
+  const dwnMsgObj = parseEmojiObject(getEmoji(cfg, 'dwnMessage'));
   const jumpUrl = `https://discord.com/channels/${guild.id}/${g.channel_id}/${g.message_id}`;
 
   const linkBtn = new ButtonBuilder()
     .setStyle(ButtonStyle.Link)
-    .setLabel('🎁')
     .setURL(jumpUrl);
+  if (dwnMsgObj) linkBtn.setEmoji(dwnMsgObj);
+  else linkBtn.setLabel('View');
 
   const inner = [];
   if (!winners.length) {
@@ -668,7 +673,7 @@ async function sendWinnerAnnouncement(guild, ch, g, winners, { isReroll = false 
     const deadlineSec = Math.floor((g.claim_deadline_at || (Date.now() + g.claim_timeout_ms)) / 1000);
     lines.push(`\n⏳ Tap **Claim Prize** below before <t:${deadlineSec}:R> or unclaimed spots auto-reroll!`);
     if (g.claim_channel_id || gCfg.claimChannelId) {
-      lines.push(`🎟️ Ticket Channel: <#${g.claim_channel_id || gCfg.claimChannelId}>`);
+      lines.push(`${ticket} Ticket Channel: <#${g.claim_channel_id || gCfg.claimChannelId}>`);
     }
   }
   if (g.custom?.end_msg) lines.push('', g.custom.end_msg);
@@ -1835,10 +1840,12 @@ async function handleGiveawayInteraction(interaction) {
     const fresh = DB.getGiveaway(g.id);
     await refreshGiveawayMessage(interaction.guild, fresh);
     const gCfg = getGiveawayConfig(interaction.guild.id, cfg);
+    const box = getEmoji(cfg, 'giveaway2');
+    const ticket = getEmoji(cfg, 'ticket');
     return replyV2(
       interaction,
       v2Notice(
-        `🎁 Prize claim confirmed for **${fresh.prize}**!\n🎟️ Open a ticket in <#${fresh.claim_channel_id || gCfg.claimChannelId}> if needed.`,
+        `${box} Prize claim confirmed for **${fresh.prize}**!\n${ticket} Open a ticket in <#${fresh.claim_channel_id || gCfg.claimChannelId}> if needed.`,
         COLOR_SUCCESS
       ),
       { ephemeral: true, guildId: interaction.guild.id }
