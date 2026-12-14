@@ -80,7 +80,7 @@ async function handlePrefixCommand(client, message, cfg) {
 
   // ── Open Player Commands ──────────────────────────────────────
   if (command === 'help') {
-    return sendHelpMenu(message, message.author.id, client, false);
+    return sendHelpMenu(message, message.author.id, client, false, args[0] || 'home');
   }
 
   if (command === 'profile' || command === 'p') {
@@ -476,18 +476,18 @@ async function handlePrefixCommand(client, message, cfg) {
   }
 
   if (command === 'ahelp') {
-    return sendHelpMenu(message, message.author.id, client, true);
+    return sendHelpMenu(message, message.author.id, client, true, args[0] || 'home');
   }
 
   if (command === 'setup') {
     const sub = (args[0] || '').toLowerCase();
     if (!sub || sub === 'view') {
-      return sendConfigView(message, message.author.id, gid);
+      return sendConfigView(message, message.author.id, gid, args[1] || 'vouch');
     }
     if (sub === 'mod' || sub === 'moderation') {
       return sendConfigView(message, message.author.id, gid, 'moderation');
     }
-    return sendV2(message.channel, v2Notice('⚙️ Setup commands moved to `/setup` and `/ignore` slash commands for easier picking!'));
+    return sendConfigView(message, message.author.id, gid, sub);
   }
 
   if (command === 'sticky') {

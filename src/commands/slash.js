@@ -16,8 +16,8 @@ const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle,
   v2Panel, v2Notice, v2Payload, replyV2, sendV2,
 } = require('../v2');
-const { sendHelpMenu } = require('../help');
-const { sendConfigView } = require('../configView');
+const { PLAYER_CATEGORIES, ADMIN_CATEGORIES, sendHelpMenu } = require('../help');
+const { VIEW_CATEGORIES, sendConfigView } = require('../configView');
 const {
   getPayoutChannels, setPayoutChannels, cancelVouchDeadline, buildVouchPromptCard,
 } = require('../features/vouch');
@@ -197,16 +197,8 @@ function buildSlashCommands() {
     .setDescription('Configure Dike server settings')
     .addSubcommand(s => s
       .setName('view')
-      .setDescription('View server settings')
-      .addStringOption(o => o.setName('section').setDescription('Section').addChoices(
-        { name: 'Vouch & Bump', value: 'vouch_bump' },
-        { name: 'OwO & Grind', value: 'owo_grind' },
-        { name: 'Donations', value: 'donations' },
-        { name: 'Events & Welcome', value: 'events_boss' },
-        { name: 'Moderation', value: 'moderation' },
-        { name: 'Theme & Emojis', value: 'theme_banners' },
-        { name: 'Roles & Ignores', value: 'ignores' },
-      ))
+      .setDescription('View server settings (23 dedicated ungrouped sections)')
+      .addStringOption(o => o.setName('section').setDescription('Jump directly to any config section').setAutocomplete(true))
     )
     .addSubcommand(s => s
       .setName('color')
@@ -607,8 +599,28 @@ function buildSlashCommands() {
       .addChannelOption(o => o.setName('channel').setDescription('Voice channel').setRequired(true).addChannelTypes(...VOICE_CH))
     );
 
-  const help = new SlashCommandBuilder().setName('help').setDescription('Open Dike\'s player command list');
-  const ahelp = new SlashCommandBuilder().setName('ahelp').setDescription('Open Dike\'s staff/admin command list');
+  const help = new SlashCommandBuilder()
+    .setName('help')
+    .setDescription('Open Dike\'s player command list')
+    .addStringOption(o => o
+      .setName('category')
+      .setDescription('Jump directly to a player help category')
+      .addChoices(
+        { name: 'Home — All Categories', value: 'home' },
+        ...PLAYER_CATEGORIES.map(c => ({ name: `${c.label} — ${c.summary}`.slice(0, 100), value: c.id }))
+      )
+    );
+  const ahelp = new SlashCommandBuilder()
+    .setName('ahelp')
+    .setDescription('Open Dike\'s staff/admin command list (all 24 categories)')
+    .addStringOption(o => o
+      .setName('category')
+      .setDescription('Jump directly to any staff/admin command category')
+      .addChoices(
+        { name: 'Home — All 24 Categories', value: 'home' },
+        ...ADMIN_CATEGORIES.slice(0, 24).map(c => ({ name: `${c.label} — ${c.summary}`.slice(0, 100), value: c.id }))
+      )
+    );
 
   const roles = new SlashCommandBuilder()
     .setName('roles')
@@ -1535,7 +1547,7 @@ async function handleSetupSlash(interaction) {
     if (!isAuthorized(interaction.member, cfg)) {
       return replyV2(interaction, v2Notice('❌ Only staff, admins, or the owner can view config.'), { ephemeral: true });
     }
-    const section = interaction.options.getString('section') || 'vouch_bump';
+    const section = interaction.options.getString('section') || 'vouch';
     return sendConfigView(interaction, interaction.user.id, gid, section);
   }
 
@@ -2579,6 +2591,14 @@ async function handleSlashInteraction(client, interaction) {
         .filter(k => k.toLowerCase().includes(q))
         .slice(0, 25)
         .map(k => ({ name: k, value: k }));
+      return interaction.respond(matches).catch(() => {});
+    }
+    if (interaction.commandName === 'setup' && focused?.name === 'section') {
+      const q = String(focused.value || '').toLowerCase();
+      const matches = VIEW_CATEGORIES
+        .filter(c => c.id.includes(q) || c.label.toLowerCase().includes(q) || c.summary.toLowerCase().includes(q))
+        .slice(0, 25)
+        .map(c => ({ name: `${c.label} — ${c.summary}`.slice(0, 100), value: c.id }));
       return interaction.respond(matches).catch(() => {});
     }
     return;
@@ -4012,14 +4032,16 @@ async function handleSlashInteraction(client, interaction) {
   }
 
   if (cmd === 'help') {
-    return sendHelpMenu(interaction, interaction.user.id, client, false);
+    const category = interaction.options.getString('category') || 'home';
+    return sendHelpMenu(interaction, interaction.user.id, client, false, category);
   }
 
   if (cmd === 'ahelp') {
     if (!hasCommandAccess(interaction.member, cfg, 'ahelp')) {
       return replyV2(interaction, v2Notice('❌ You don\'t have permission to view the staff menu.'), { ephemeral: true });
     }
-    return sendHelpMenu(interaction, interaction.user.id, client, true);
+    const category = interaction.options.getString('category') || 'home';
+    return sendHelpMenu(interaction, interaction.user.id, client, true, category);
   }
 
   if (cmd === 'setup') {
