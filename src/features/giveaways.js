@@ -309,13 +309,14 @@ function buildGiveawayCardComponents(guild, cfg, g, { forInitialSend = false } =
   const ggGiveaway = getEmoji(cfg, 'ggGiveaway');
   const gwy        = getEmoji(cfg, 'gwy');
   const box        = getEmoji(cfg, 'giveaway2');
-  const scroll     = getEmoji(cfg, 'scroll');
-  const crown      = getEmoji(cfg, 'crown');
+  const gwyMembers = getEmoji(cfg, 'gwyMembers');
+  const hostIcon   = getStyleEmoji(cfg, 'starOut', 'softBunnyHeart');
   const plove      = getEmoji(cfg, 'plove');
   const sp         = getStyleEmoji(cfg, 'sparkle', 'softFlare');
   const twinkle    = getEmoji(cfg, 'twinkle');
 
   const entrantCount = Object.keys(g.entries || {}).length;
+  const membersEmoji = parseEmojiObject(gwyMembers);
   const color = typeof g.color === 'number'
     ? g.color
     : g.status === 'ended'
@@ -345,7 +346,7 @@ function buildGiveawayCardComponents(guild, cfg, g, { forInitialSend = false } =
 
     const endedLines = [
       `${ggGiveaway}   **Winners** ⋮ ${winnersText}`,
-      `${crown}   **Hosted by** ⋮ <@${g.host_id}>`,
+      `${hostIcon}   **Hosted by** ⋮ <@${g.host_id}>`,
     ];
     if (g.donor_id && g.donor_id !== g.host_id) {
       endedLines.push(`${plove}   **Donor** ⋮ <@${g.donor_id}>`);
@@ -359,8 +360,9 @@ function buildGiveawayCardComponents(guild, cfg, g, { forInitialSend = false } =
 
     const countBtn = new ButtonBuilder()
       .setCustomId(`gwy:entries:${g.id}`)
-      .setLabel(`👥 ${fmt(entrantCount)}`)
+      .setLabel(fmt(entrantCount))
       .setStyle(ButtonStyle.Secondary);
+    if (membersEmoji) countBtn.setEmoji(membersEmoji);
     const rerollBtn = new ButtonBuilder()
       .setCustomId(`gwy:rerollbtn:${g.id}`)
       .setLabel('Reroll')
@@ -401,7 +403,7 @@ function buildGiveawayCardComponents(guild, cfg, g, { forInitialSend = false } =
 
   const coreLines = [
     `${box}   **Winners** ⋮ **${g.winners_count}**`,
-    `${crown}   **Hosted by** ⋮ <@${g.host_id}>`,
+    `${hostIcon}   **Hosted by** ⋮ <@${g.host_id}>`,
   ];
   if (g.donor_id && g.donor_id !== g.host_id) {
     coreLines.push(`${plove}   **Donor** ⋮ <@${g.donor_id}>`);
@@ -414,17 +416,6 @@ function buildGiveawayCardComponents(guild, cfg, g, { forInitialSend = false } =
   } else {
     coreLines.push(`${sp}   **Ends** ⋮ <t:${Math.floor(g.ends_at / 1000)}:R> *(<t:${Math.floor(g.ends_at / 1000)}:f>)*`);
   }
-  if (g.winner_role_id) {
-    const wrDur = g.winner_role_duration_ms ? ` for **${fmtDuration(g.winner_role_duration_ms)}**` : '';
-    coreLines.push(`🎖️   **Winner Role** ⋮ <@&${g.winner_role_id}>${wrDur}`);
-  }
-  if (g.claim_timeout_ms > 0) {
-    coreLines.push(`⏳   **Claim Window** ⋮ **${fmtDuration(g.claim_timeout_ms)}** *(auto-rerolls unclaimed)*`);
-  }
-  if (g.repeat_interval_ms > 0) {
-    const remLabel = g.repeat_remaining > 0 ? ` *(${g.repeat_remaining} repeat(s) left)*` : ' *(continuous)*';
-    coreLines.push(`🔁   **Repeats** ⋮ Every **${fmtDuration(g.repeat_interval_ms)}**${remLabel}`);
-  }
   if (g.description) {
     coreLines.push('', `> *${g.description}*`);
   }
@@ -433,18 +424,6 @@ function buildGiveawayCardComponents(guild, cfg, g, { forInitialSend = false } =
     inner.push(v2Section([coreLines.join('\n')], v2Thumbnail(g.thumbnail_url)));
   } else {
     inner.push(v2Text(coreLines.join('\n')));
-  }
-
-  const reqLines = buildRequirementLines(g);
-  const extraCount = (g.extra_entries || []).length;
-  if (extraCount > 0) {
-    const modeTxt = g.extra_stack_mode === 'stack' ? 'Stack All' : 'Highest Only';
-    reqLines.push(`• **Extra Entries** ⋮ **${extraCount}** bonus role(s) *(${modeTxt} — tap 🔍 to inspect)*`);
-  }
-
-  if (reqLines.length) {
-    inner.push(v2Separator(true, 1));
-    inner.push(v2Text(`### ${scroll}   ·   ***Requirements & Perks***\n\n${reqLines.join('\n')}`));
   }
 
   const pingLine = forInitialSend && g.ping_role_id
@@ -465,8 +444,9 @@ function buildGiveawayCardComponents(guild, cfg, g, { forInitialSend = false } =
 
   const countBtn = new ButtonBuilder()
     .setCustomId(`gwy:entries:${g.id}`)
-    .setLabel(`👥 ${fmt(entrantCount)}`)
+    .setLabel(fmt(entrantCount))
     .setStyle(ButtonStyle.Secondary);
+  if (membersEmoji) countBtn.setEmoji(membersEmoji);
 
   const endBtn = new ButtonBuilder()
     .setCustomId(`gwy:endbtn:${g.id}`)
@@ -485,6 +465,7 @@ function buildGiveawayInfoCard(guild, cfg, g, member) {
   cfg = cfg || DB.getConfig(guild.id);
   const gwy = getEmoji(cfg, 'gwy');
   const ggGiveaway = getEmoji(cfg, 'ggGiveaway');
+  const scroll = getEmoji(cfg, 'scroll');
   const sp = getStyleEmoji(cfg, 'sparkle', 'softFlare');
 
   const extra = Array.isArray(g.extra_entries) ? g.extra_entries : [];
@@ -503,17 +484,31 @@ function buildGiveawayInfoCard(guild, cfg, g, member) {
       ? `🎟️ Eligible to enter with **${memberCalc.total}** entries *(1 base + ${memberCalc.bonus} bonus)*`
       : `🚫 Currently ineligible *(see requirements below)*`;
 
+  const reqLines = buildRequirementLines(g);
+  if (g.winner_role_id) {
+    const wrDur = g.winner_role_duration_ms ? ` *(for ${fmtDuration(g.winner_role_duration_ms)})*` : '';
+    reqLines.push(`• **Winner Role** ⋮ <@&${g.winner_role_id}>${wrDur}`);
+  }
+  if (g.claim_timeout_ms > 0) {
+    reqLines.push(`• **Claim Window** ⋮ **${fmtDuration(g.claim_timeout_ms)}** *(auto-rerolls unclaimed)*`);
+  }
+  if (g.repeat_interval_ms > 0) {
+    const remLabel = g.repeat_remaining > 0 ? ` *(${g.repeat_remaining} left)*` : ' *(continuous)*';
+    reqLines.push(`• **Repeats** ⋮ Every **${fmtDuration(g.repeat_interval_ms)}**${remLabel}`);
+  }
+
   const reqChecks = elig.checks.length
-    ? elig.checks.map(c => `${c.pass ? '✅' : '❌'}  ${c.label}`).join('\n')
-    : '✅ No special restrictions *(only Reward Ban check applies)*';
+    ? `\n\n${sp}   **Your Check**\n` + elig.checks.map(c => `${c.pass ? '✅' : '❌'}  ${c.label}`).join('\n')
+    : '';
 
   const sections = [
+    `### ${scroll}   ·   ***REQUIREMENTS & PERKS***\n\n` +
+    `${reqLines.join('\n')}${reqChecks}`,
     `### ${ggGiveaway}   ·   ***EXTRA ENTRIES***\n` +
     `-# Stacking: **${stackLabel}**\n\n` +
     `${extraLines}`,
     `### ${gwy}   ·   ***Your Entry Status***\n\n` +
-    `${statusText}\n\n` +
-    `${sp}   **Eligibility Check**\n${reqChecks}`,
+    `${statusText}`,
   ];
 
   return v2Panel({
@@ -1306,6 +1301,33 @@ async function handleJoinClick(interaction, g, secretInput = null) {
   return replyV2(interaction, v2Notice(confirmBody, COLOR_SUCCESS), { ephemeral: true, guildId: guild.id });
 }
 
+function makeTextInput({ id, style = TextInputStyle.Short, required = false, value = '', maxLength = null, placeholder = null }) {
+  const input = new TextInputBuilder().setCustomId(id).setStyle(style).setRequired(required);
+  if (value !== null && value !== undefined && String(value) !== '') input.setValue(String(value));
+  if (maxLength) input.setMaxLength(maxLength);
+  if (placeholder) input.setPlaceholder(placeholder);
+  return input;
+}
+
+async function resolveDraftChannelInput(guild, raw) {
+  const txt = String(raw || '').trim();
+  if (!txt) return { ok: true, channelId: null };
+  const idMatch = txt.match(/^<#(\d{17,20})>$/) || txt.match(/^(\d{17,20})$/);
+  if (idMatch) {
+    const ch = guild.channels.cache.get(idMatch[1]) || await guild.channels.fetch(idMatch[1]).catch(() => null);
+    if (!ch?.isTextBased?.()) return { ok: false, error: `Channel \`${idMatch[1]}\` not found or is not a text channel.` };
+    return { ok: true, channelId: ch.id };
+  }
+  const clean = txt.replace(/^#/, '').toLowerCase();
+  const textChannels = [...guild.channels.cache.values()].filter(c =>
+    c && (c.type === ChannelType.GuildText || c.type === ChannelType.GuildAnnouncement)
+  );
+  const hit = textChannels.find(c => c.name.toLowerCase() === clean)
+    || textChannels.find(c => c.name.toLowerCase().includes(clean));
+  if (!hit) return { ok: false, error: `No text channel matching \`${txt}\` found. Enter a channel ID or exact name.` };
+  return { ok: true, channelId: hit.id };
+}
+
 async function handleDraftInteraction(interaction) {
   cleanupOldDrafts();
   const cid = interaction.customId;
@@ -1342,21 +1364,24 @@ async function handleDraftInteraction(interaction) {
     if (action === 'draft_m_basics') {
       const modal = new ModalBuilder().setCustomId(`gwy:draft_sub_basics:${draft.id}`).setTitle('Giveaway Basics');
       modal.addLabelComponents(
-        new LabelBuilder().setLabel('Prize').setTextInputComponent(
-          new TextInputBuilder().setCustomId('prize').setStyle(TextInputStyle.Short).setRequired(true).setValue(draft.prize).setMaxLength(180)
-        ),
-        new LabelBuilder().setLabel('Duration (e.g. 15m, 24h, 7d)').setTextInputComponent(
-          new TextInputBuilder().setCustomId('duration').setStyle(TextInputStyle.Short).setRequired(true).setValue(fmtDuration(draft.duration_ms))
-        ),
-        new LabelBuilder().setLabel('Winners (1 - 100)').setTextInputComponent(
-          new TextInputBuilder().setCustomId('winners').setStyle(TextInputStyle.Short).setRequired(true).setValue(String(draft.winners_count))
-        ),
-        new LabelBuilder().setLabel('Donor User ID (optional)').setTextInputComponent(
-          new TextInputBuilder().setCustomId('donor').setStyle(TextInputStyle.Short).setRequired(false).setValue(draft.donor_id || '')
-        ),
-        new LabelBuilder().setLabel('Description / Requirement Text (optional)').setTextInputComponent(
-          new TextInputBuilder().setCustomId('desc').setStyle(TextInputStyle.Paragraph).setRequired(false).setValue(draft.description || '').setMaxLength(450)
-        ),
+        new LabelBuilder()
+          .setLabel('Prize')
+          .setTextInputComponent(makeTextInput({ id: 'prize', required: true, value: draft.prize, maxLength: 180 })),
+        new LabelBuilder()
+          .setLabel('Duration & Winners')
+          .setDescription('Format: duration | winners (e.g. 12h | 1)')
+          .setTextInputComponent(makeTextInput({ id: 'dur_win', required: true, value: `${fmtDuration(draft.duration_ms)} | ${draft.winners_count}`, maxLength: 40 })),
+        new LabelBuilder()
+          .setLabel('Target Channel')
+          .setDescription('Channel ID or channel name (e.g. giveaways)')
+          .setTextInputComponent(makeTextInput({ id: 'channel', required: false, value: draft.channel_id || '', maxLength: 100 })),
+        new LabelBuilder()
+          .setLabel('Donor User ID')
+          .setDescription('Optional prize donor user ID')
+          .setTextInputComponent(makeTextInput({ id: 'donor', required: false, value: draft.donor_id || '', maxLength: 40 })),
+        new LabelBuilder()
+          .setLabel('Description / Requirement Note')
+          .setTextInputComponent(makeTextInput({ id: 'desc', style: TextInputStyle.Paragraph, required: false, value: draft.description || '', maxLength: 450 })),
       );
       await interaction.showModal(modal);
       return true;
@@ -1365,65 +1390,86 @@ async function handleDraftInteraction(interaction) {
       const r = draft.requirements;
       const modal = new ModalBuilder().setCustomId(`gwy:draft_sub_reqs:${draft.id}`).setTitle('Activity & Account Requirements');
       modal.addLabelComponents(
-        new LabelBuilder().setLabel('Min Level (0 = off)').setTextInputComponent(
-          new TextInputBuilder().setCustomId('level').setStyle(TextInputStyle.Short).setRequired(false).setValue(String(r.min_level || 0))
-        ),
-        new LabelBuilder().setLabel('Min Messages + Period (e.g. 500 total or 50 today)').setTextInputComponent(
-          new TextInputBuilder().setCustomId('msgs').setStyle(TextInputStyle.Short).setRequired(false).setValue(`${r.min_messages || 0} ${r.msg_period || 'total'}`)
-        ),
-        new LabelBuilder().setLabel('Min Registered OwO Today (0 = off)').setTextInputComponent(
-          new TextInputBuilder().setCustomId('regowo').setStyle(TextInputStyle.Short).setRequired(false).setValue(String(r.min_registered_today || 0))
-        ),
-        new LabelBuilder().setLabel('Min Account Age (e.g. 30d or 0)').setTextInputComponent(
-          new TextInputBuilder().setCustomId('accage').setStyle(TextInputStyle.Short).setRequired(false).setValue(r.min_account_age_ms ? fmtDuration(r.min_account_age_ms) : '0')
-        ),
-        new LabelBuilder().setLabel('Min Time in Server (e.g. 7d or 0)').setTextInputComponent(
-          new TextInputBuilder().setCustomId('srvage').setStyle(TextInputStyle.Short).setRequired(false).setValue(r.min_server_age_ms ? fmtDuration(r.min_server_age_ms) : '0')
-        ),
+        new LabelBuilder()
+          .setLabel('Min Level')
+          .setDescription('Minimum Dike level (0 = off)')
+          .setTextInputComponent(makeTextInput({ id: 'level', value: String(r.min_level || 0), maxLength: 10 })),
+        new LabelBuilder()
+          .setLabel('Min Messages')
+          .setDescription('Format: count period (e.g. 500 total or 50 today)')
+          .setTextInputComponent(makeTextInput({ id: 'msgs', value: `${r.min_messages || 0} ${r.msg_period || 'total'}`, maxLength: 30 })),
+        new LabelBuilder()
+          .setLabel('Min Registered OwO Today')
+          .setDescription('Today verified OwO requirement (0 = off)')
+          .setTextInputComponent(makeTextInput({ id: 'regowo', value: String(r.min_registered_today || 0), maxLength: 10 })),
+        new LabelBuilder()
+          .setLabel('Min Account Age')
+          .setDescription('e.g. 30d, 7d, or 0 for off')
+          .setTextInputComponent(makeTextInput({ id: 'accage', value: r.min_account_age_ms ? fmtDuration(r.min_account_age_ms) : '0', maxLength: 20 })),
+        new LabelBuilder()
+          .setLabel('Min Time in Server')
+          .setDescription('e.g. 7d, 24h, or 0 for off')
+          .setTextInputComponent(makeTextInput({ id: 'srvage', value: r.min_server_age_ms ? fmtDuration(r.min_server_age_ms) : '0', maxLength: 20 })),
       );
       await interaction.showModal(modal);
       return true;
     }
     if (action === 'draft_m_auto') {
+      const secretVal = draft.requirements.secret_code
+        ? `${draft.requirements.secret_code}${draft.requirements.secret_question ? ` | ${draft.requirements.secret_question}` : ''}`
+        : '';
       const modal = new ModalBuilder().setCustomId(`gwy:draft_sub_auto:${draft.id}`).setTitle('Automation & Entry Form');
       modal.addLabelComponents(
-        new LabelBuilder().setLabel('Start Delay (e.g. 1h to schedule, or 0)').setTextInputComponent(
-          new TextInputBuilder().setCustomId('delay').setStyle(TextInputStyle.Short).setRequired(false).setValue(draft.starts_at_delay_ms ? fmtDuration(draft.starts_at_delay_ms) : '0')
-        ),
-        new LabelBuilder().setLabel('Claim Timeout (e.g. 12h auto-reroll, or 0)').setTextInputComponent(
-          new TextInputBuilder().setCustomId('claim').setStyle(TextInputStyle.Short).setRequired(false).setValue(draft.claim_timeout_ms ? fmtDuration(draft.claim_timeout_ms) : '0')
-        ),
-        new LabelBuilder().setLabel('Repeat Interval & Count (e.g. 24h 3, or 0)').setTextInputComponent(
-          new TextInputBuilder().setCustomId('repeat').setStyle(TextInputStyle.Short).setRequired(false).setValue(draft.repeat_interval_ms ? `${fmtDuration(draft.repeat_interval_ms)} ${draft.repeat_remaining}` : '0')
-        ),
-        new LabelBuilder().setLabel('Winner Role Duration (e.g. 24h, or 0 permanent)').setTextInputComponent(
-          new TextInputBuilder().setCustomId('wrdur').setStyle(TextInputStyle.Short).setRequired(false).setValue(draft.winner_role_duration_ms ? fmtDuration(draft.winner_role_duration_ms) : '0')
-        ),
-        new LabelBuilder().setLabel('Secret Code (optional) | Question').setTextInputComponent(
-          new TextInputBuilder().setCustomId('secret').setStyle(TextInputStyle.Short).setRequired(false).setValue(draft.requirements.secret_code ? `${draft.requirements.secret_code} | ${draft.requirements.secret_question || ''}` : '')
-        ),
+        new LabelBuilder()
+          .setLabel('Start Delay')
+          .setDescription('e.g. 1h to schedule later, or 0 for now')
+          .setTextInputComponent(makeTextInput({ id: 'delay', value: draft.starts_at_delay_ms ? fmtDuration(draft.starts_at_delay_ms) : '0', maxLength: 20 })),
+        new LabelBuilder()
+          .setLabel('Claim Timeout')
+          .setDescription('e.g. 12h auto-reroll if unclaimed, or 0')
+          .setTextInputComponent(makeTextInput({ id: 'claim', value: draft.claim_timeout_ms ? fmtDuration(draft.claim_timeout_ms) : '0', maxLength: 20 })),
+        new LabelBuilder()
+          .setLabel('Repeat Interval & Count')
+          .setDescription('e.g. 24h 3, or 24h -1 forever, or 0')
+          .setTextInputComponent(makeTextInput({ id: 'repeat', value: draft.repeat_interval_ms ? `${fmtDuration(draft.repeat_interval_ms)} ${draft.repeat_remaining}` : '0', maxLength: 30 })),
+        new LabelBuilder()
+          .setLabel('Winner Role Duration')
+          .setDescription('e.g. 24h, 7d, or 0 for permanent role')
+          .setTextInputComponent(makeTextInput({ id: 'wrdur', value: draft.winner_role_duration_ms ? fmtDuration(draft.winner_role_duration_ms) : '0', maxLength: 20 })),
+        new LabelBuilder()
+          .setLabel('Secret Code & Question')
+          .setDescription('Format: code | question (leave blank for none)')
+          .setTextInputComponent(makeTextInput({ id: 'secret', value: secretVal, maxLength: 150 })),
       );
       await interaction.showModal(modal);
       return true;
     }
     if (action === 'draft_m_brand') {
+      const msgsVal = (draft.custom.join_msg || draft.custom.deny_msg)
+        ? `${draft.custom.join_msg || ''} | ${draft.custom.deny_msg || ''}`.trim()
+        : '';
       const modal = new ModalBuilder().setCustomId(`gwy:draft_sub_brand:${draft.id}`).setTitle('Custom Branding & Messages');
       modal.addLabelComponents(
-        new LabelBuilder().setLabel('Hex Color (e.g. #8B0000 or blank for theme)').setTextInputComponent(
-          new TextInputBuilder().setCustomId('color').setStyle(TextInputStyle.Short).setRequired(false).setValue(typeof draft.color === 'number' ? formatHexColor(draft.color) : '')
-        ),
-        new LabelBuilder().setLabel('Banner Image URL (optional)').setTextInputComponent(
-          new TextInputBuilder().setCustomId('image').setStyle(TextInputStyle.Short).setRequired(false).setValue(draft.image_url || '')
-        ),
-        new LabelBuilder().setLabel('Thumbnail URL (optional)').setTextInputComponent(
-          new TextInputBuilder().setCustomId('thumb').setStyle(TextInputStyle.Short).setRequired(false).setValue(draft.thumbnail_url || '')
-        ),
-        new LabelBuilder().setLabel('Custom Join / Deny Message (sep by |)').setTextInputComponent(
-          new TextInputBuilder().setCustomId('msgs').setStyle(TextInputStyle.Short).setRequired(false).setValue(`${draft.custom.join_msg || ''} | ${draft.custom.deny_msg || ''}`.trim())
-        ),
-        new LabelBuilder().setLabel('Custom Winner DM Note (optional)').setTextInputComponent(
-          new TextInputBuilder().setCustomId('wdm').setStyle(TextInputStyle.Short).setRequired(false).setValue(draft.custom.winner_dm || '')
-        ),
+        new LabelBuilder()
+          .setLabel('Embed Hex Color')
+          .setDescription('e.g. #8B0000 or leave blank for server theme')
+          .setTextInputComponent(makeTextInput({ id: 'color', value: typeof draft.color === 'number' ? formatHexColor(draft.color) : '', maxLength: 15 })),
+        new LabelBuilder()
+          .setLabel('Banner Image URL')
+          .setDescription('Optional https:// image URL')
+          .setTextInputComponent(makeTextInput({ id: 'image', value: draft.image_url || '', maxLength: 300 })),
+        new LabelBuilder()
+          .setLabel('Thumbnail Image URL')
+          .setDescription('Optional https:// thumbnail URL')
+          .setTextInputComponent(makeTextInput({ id: 'thumb', value: draft.thumbnail_url || '', maxLength: 300 })),
+        new LabelBuilder()
+          .setLabel('Custom Join / Deny Msgs')
+          .setDescription('Format: join msg | deny msg (optional)')
+          .setTextInputComponent(makeTextInput({ id: 'msgs', value: msgsVal, maxLength: 300 })),
+        new LabelBuilder()
+          .setLabel('Custom Winner DM Note')
+          .setDescription('Optional extra note in winner DMs')
+          .setTextInputComponent(makeTextInput({ id: 'wdm', value: draft.custom.winner_dm || '', maxLength: 300 })),
       );
       await interaction.showModal(modal);
       return true;
@@ -1433,11 +1479,9 @@ async function handleDraftInteraction(interaction) {
       const modal = new ModalBuilder().setCustomId(`gwy:draft_sub_extra:${draft.id}`).setTitle('Extra Entry Role Bonuses');
       modal.addLabelComponents(
         new LabelBuilder()
-          .setLabel('RoleID:Bonus list (comma-separated, or clear)')
-          .setDescription('Example: 1523986048537989240:+3, 1523986049481703494:+5')
-          .setTextInputComponent(
-            new TextInputBuilder().setCustomId('extra').setStyle(TextInputStyle.Paragraph).setRequired(false).setValue(curStr).setMaxLength(1000)
-          )
+          .setLabel('Extra Entry Roles')
+          .setDescription('RoleID:+Bonus comma-separated (e.g. 123:+3, 456:+5)')
+          .setTextInputComponent(makeTextInput({ id: 'extra', style: TextInputStyle.Paragraph, value: curStr, maxLength: 1000 }))
       );
       await interaction.showModal(modal);
       return true;
@@ -1543,22 +1587,43 @@ async function handleDraftInteraction(interaction) {
   if (interaction.isModalSubmit()) {
     if (action === 'draft_sub_basics') {
       const prize = interaction.fields.getTextInputValue('prize').trim();
-      const durStr = interaction.fields.getTextInputValue('duration').trim();
-      const winCount = parseInt(interaction.fields.getTextInputValue('winners').trim(), 10);
+      const durWinRaw = interaction.fields.getTextInputValue('dur_win').trim();
+      const chRaw = interaction.fields.getTextInputValue('channel').trim();
       const donorRaw = interaction.fields.getTextInputValue('donor').trim();
       const desc = interaction.fields.getTextInputValue('desc').trim();
 
+      const dwParts = durWinRaw.split(/[|,]/).map(s => s.trim()).filter(Boolean);
+      let durStr = dwParts[0] || '';
+      let winStr = dwParts[1] || '';
+      if (!winStr) {
+        const spaceParts = durStr.split(/\s+/);
+        if (spaceParts.length >= 2 && /^\d+w?$/i.test(spaceParts[1])) {
+          durStr = spaceParts[0];
+          winStr = spaceParts[1].replace(/w$/i, '');
+        }
+      } else {
+        winStr = winStr.replace(/w$/i, '');
+      }
+
       const ms = parseDuration(durStr);
       if (!ms || ms < MIN_GIVEAWAY_DURATION_MS || ms > MAX_GIVEAWAY_DURATION_MS) {
-        return replyV2(interaction, v2Notice('❌ Duration must be between `10s` and `365d`.', COLOR_DANGER), { ephemeral: true });
+        return replyV2(interaction, v2Notice('❌ Duration must be between `10s` and `365d` (e.g. `12h | 1`).', COLOR_DANGER), { ephemeral: true });
       }
+      const winCount = winStr ? parseInt(winStr, 10) : draft.winners_count;
       if (!Number.isInteger(winCount) || winCount < 1 || winCount > MAX_GIVEAWAY_WINNERS) {
         return replyV2(interaction, v2Notice(`❌ Winners must be between 1 and ${MAX_GIVEAWAY_WINNERS}.`, COLOR_DANGER), { ephemeral: true });
       }
+
+      const chRes = await resolveDraftChannelInput(interaction.guild, chRaw);
+      if (!chRes.ok) {
+        return replyV2(interaction, v2Notice(`❌ ${chRes.error}`, COLOR_DANGER), { ephemeral: true });
+      }
+
       const dm = donorRaw.match(/\d{17,20}/);
       draft.prize = prize;
       draft.duration_ms = ms;
       draft.winners_count = winCount;
+      if (chRes.channelId) draft.channel_id = chRes.channelId;
       draft.donor_id = dm ? dm[0] : draft.hostId;
       draft.description = desc;
     } else if (action === 'draft_sub_reqs') {

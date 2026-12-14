@@ -55,7 +55,7 @@ const EMOJIS = {
   vouched:    '<a:dike_vouched:1578147589017051136>',
   cross:      '<:dike_cross:1578147436226937043>',
   warn:       '<:dike_warn:1578147592959955166>',
-  crown:      '<:dike_crown:1578147443537871041>',
+  crown:      '<:dike_seal:1578147536479457280>',
   scroll:     '<:dike_scroll:1578147531454681159>',
   pin:        '<:dike_pin:1578147518590492682>',
 
@@ -86,6 +86,7 @@ const EMOJIS = {
   gwy:        '<:gwy:1581982834049028136>',
   ggGiveaway: '<a:gg_giveaway:1581981589728919562>',
   giveaway2:  '<:Giveaway2:1581981579356667924>',
+  gwyMembers: '<:gwy_members:1581991693022920784>',
   ticket:     '<:ticket:1579133272401903796>',
 
   // Kanna
