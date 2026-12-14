@@ -151,6 +151,8 @@ function buildConfigPage(guildId, tab = 'vouch_bump', disabled = false) {
       `${st}   **Lottery Role** ⋮ ${roleLabel(cfg?.lottery_role_id)}\n` +
       `${st}   **Lottery Min Entry** ⋮ ${cfg?.lottery_min_entry ? fmt(cfg.lottery_min_entry) : ''}\n` +
       `${st}   **Lottery Status** ⋮ ${cfg?.lottery_active ? 'Active' : ''}\n` +
+      `${st}   **Giveaway Log** ⋮ ${chLabel(cfg?.gwy_log_channel_id)}\n` +
+      `${st}   **Giveaway Claim** ⋮ ${chLabel(cfg?.gwy_claim_channel_id || cfg?.giveaway_claim_channel_id)}\n` +
       `${st}   **Ghost Pings (${ghosts.length})** ⋮ ${ghostText ? `\n› ${ghostText}` : ''}`;
   } else if (tab === 'moderation') {
     subtitle = spacedSubtitle(cfg, 'Moderation, Appeals & Logging');

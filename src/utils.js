@@ -174,6 +174,7 @@ const GRANTABLE_COMMANDS = Object.freeze({
   'weekly-check':  { label: '/weekly-check · -weeklycheck', desc: 'Run weekly 500+ OwO check' },
   'weekly-paid':   { label: '/weekly-paid · -weekly paid', desc: 'Mark weekly 500+ reward paid' },
   w:               { label: '-w / -winner', desc: 'Announce giveaway winners & ticket claim notice' },
+  giveaway:        { label: '/giveaway · -gstart/-gdrop', desc: 'Create and manage giveaways & instant drops' },
   minigame:        { label: '/minigame', desc: 'Host Roll the Dice & Guess the Number minigames' },
   spending:        { label: '/spending · -spending', desc: 'View total server payout spending' },
   whois:           { label: '/whois', desc: 'Inspect member info, roles & earnings' },

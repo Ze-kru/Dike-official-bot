@@ -2,7 +2,7 @@
 
 const DB = require('../../db');
 const {
-  OWNER_ID, COLOR_SUCCESS, COLOR_WARNING, COLOR_DANGER,
+  OWNER_ID, BANNED_FROM_REWARD_ROLE_ID, COLOR_SUCCESS, COLOR_WARNING, COLOR_DANGER,
   ECON_COWONCY_PER_COIN, ECON_CONVERSION_BLOCK,
   ECON_DEFAULT_MIN_INTERVAL, ECON_DEFAULT_MAX_INTERVAL,
   ECON_RARITY_ORDER, ECON_RARITY_META, ECON_ACTIVITY_ORDER, ECON_DEFAULT_SOURCES,
@@ -398,6 +398,23 @@ async function handleDropClaimButton(interaction) {
   if (getEconConfig(interaction.guild.id).ignored_drop_users.includes(interaction.user.id)) {
     await interaction.deferUpdate().catch(() => {});
     return;
+  }
+  const member = interaction.member?.roles?.cache
+    ? interaction.member
+    : await interaction.guild.members.fetch(interaction.user.id).catch(() => null);
+  if (member?.roles?.cache?.has(BANNED_FROM_REWARD_ROLE_ID)) {
+    const expiresAt = DB.getRewardBanExpiry(interaction.guild.id, interaction.user.id, BANNED_FROM_REWARD_ROLE_ID);
+    const expLine = expiresAt
+      ? `\n⏳ **Ban expires:** <t:${Math.floor(expiresAt / 1000)}:R> *(<t:${Math.floor(expiresAt / 1000)}:f>)*`
+      : '';
+    return replyV2(
+      interaction,
+      v2Notice(
+        `🚫 You are currently **banned from reward** (<@&${BANNED_FROM_REWARD_ROLE_ID}>) and cannot claim Free Drops.${expLine}`,
+        COLOR_DANGER
+      ),
+      { ephemeral: true, allowedMentions: { parse: [] }, guildId: interaction.guild.id }
+    );
   }
   const dropId = interaction.customId.slice('econ:dropclaim:'.length);
   if (claimingDropIds.has(dropId)) {

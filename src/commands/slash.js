@@ -119,6 +119,10 @@ const {
 const {
   postOrRefreshServerStats, parseServerStatsColor,
 } = require('../features/serverStats');
+const {
+  getGiveawayConfig, canCreateGiveaway, canManageGiveaway, launchGiveawayFromData,
+  endGiveaway, rerollGiveaway, refreshGiveawayMessage, openDraftStudio, handleGiveawayInteraction,
+} = require('../features/giveaways');
 
 // Non-ephemeral updater for long-running scans: uses the bot token via channel.messages.edit
 // (never expires after Discord's 15-minute interaction webhook limit) and falls back to channel.send.
@@ -1394,8 +1398,109 @@ function buildSlashCommands() {
       .addStringOption(o => o.setName('type').setDescription('Reminder to preview').setRequired(true).addChoices(...REM_CHOICES))
     );
 
+  const giveawayCmd = new SlashCommandBuilder()
+    .setName('giveaway')
+    .setDescription('Host & manage giveaways and instant drops (Giveaway Boat + Premium)')
+    .addSubcommand(s => s
+      .setName('create')
+      .setDescription('Open Interactive Giveaway Studio (requirements, extra entries, claim timer, repeats)')
+      .addStringOption(o => o.setName('prize').setDescription('Initial prize name'))
+      .addStringOption(o => o.setName('duration').setDescription('Duration (e.g. 15m, 24h, 7d)'))
+      .addIntegerOption(o => o.setName('winners').setDescription('Winner count (1-100)').setMinValue(1).setMaxValue(100))
+      .addUserOption(o => o.setName('donor').setDescription('Prize donor'))
+      .addChannelOption(o => o.setName('channel').setDescription('Target channel').addChannelTypes(...TEXT_CH))
+      .addStringOption(o => o.setName('template').setDescription('Load starting settings from a saved template name'))
+    )
+    .addSubcommand(s => s
+      .setName('quick')
+      .setDescription('Launch a giveaway immediately without opening the Studio')
+      .addStringOption(o => o.setName('duration').setDescription('Duration (e.g. 15m, 1h, 24h, 7d)').setRequired(true))
+      .addIntegerOption(o => o.setName('winners').setDescription('Winner count (1-100)').setRequired(true).setMinValue(1).setMaxValue(100))
+      .addStringOption(o => o.setName('prize').setDescription('Giveaway prize').setRequired(true))
+      .addUserOption(o => o.setName('donor').setDescription('Prize donor (defaults to you)'))
+      .addChannelOption(o => o.setName('channel').setDescription('Channel (defaults to current)').addChannelTypes(...TEXT_CH))
+      .addRoleOption(o => o.setName('ping_role').setDescription('Role to ping when posted'))
+      .addRoleOption(o => o.setName('req_role').setDescription('Required role to enter'))
+      .addStringOption(o => o.setName('description').setDescription('Optional note/requirement text'))
+    )
+    .addSubcommand(s => s
+      .setName('drop')
+      .setDescription('Start a first-come-first-served Giveaway Drop')
+      .addStringOption(o => o.setName('prize').setDescription('Drop prize').setRequired(true))
+      .addIntegerOption(o => o.setName('winners').setDescription('Max claimants (1-25, default 1)').setMinValue(1).setMaxValue(25))
+      .addUserOption(o => o.setName('donor').setDescription('Drop donor'))
+      .addChannelOption(o => o.setName('channel').setDescription('Channel (defaults to current)').addChannelTypes(...TEXT_CH))
+      .addRoleOption(o => o.setName('ping_role').setDescription('Role to ping'))
+      .addRoleOption(o => o.setName('req_role').setDescription('Required role'))
+    )
+    .addSubcommand(s => s
+      .setName('end')
+      .setDescription('End an active giveaway right now')
+      .addStringOption(o => o.setName('giveaway_id').setDescription('Giveaway # or message ID').setRequired(true))
+    )
+    .addSubcommand(s => s
+      .setName('reroll')
+      .setDescription('Reroll winner(s) for an ended giveaway')
+      .addStringOption(o => o.setName('giveaway_id').setDescription('Giveaway # or message ID').setRequired(true))
+      .addIntegerOption(o => o.setName('winners').setDescription('How many new winners to pick').setMinValue(1).setMaxValue(100))
+    )
+    .addSubcommand(s => s
+      .setName('edit')
+      .setDescription('Edit any giveaway live in the Studio')
+      .addStringOption(o => o.setName('giveaway_id').setDescription('Giveaway # or message ID').setRequired(true))
+    )
+    .addSubcommand(s => s
+      .setName('delete')
+      .setDescription('Delete a giveaway record & message')
+      .addStringOption(o => o.setName('giveaway_id').setDescription('Giveaway # or message ID').setRequired(true))
+    )
+    .addSubcommand(s => s
+      .setName('cancel')
+      .setDescription('Cancel an active or scheduled giveaway without drawing winners')
+      .addStringOption(o => o.setName('giveaway_id').setDescription('Giveaway # or message ID').setRequired(true))
+    )
+    .addSubcommand(s => s
+      .setName('fix')
+      .setDescription('Repair/refresh a giveaway message or end overdue giveaway')
+      .addStringOption(o => o.setName('giveaway_id').setDescription('Giveaway # or message ID').setRequired(true))
+    )
+    .addSubcommand(s => s
+      .setName('list')
+      .setDescription('List active and scheduled giveaways')
+    )
+    .addSubcommand(s => s
+      .setName('template')
+      .setDescription('List, load, or delete saved giveaway templates')
+      .addStringOption(o => o.setName('action').setDescription('Action').setRequired(true).addChoices(
+        { name: 'List', value: 'list' },
+        { name: 'Load into Studio', value: 'use' },
+        { name: 'Delete', value: 'delete' },
+      ))
+      .addStringOption(o => o.setName('name').setDescription('Template name'))
+      .addChannelOption(o => o.setName('channel').setDescription('Channel when loading').addChannelTypes(...TEXT_CH))
+    )
+    .addSubcommand(s => s
+      .setName('settings')
+      .setDescription('Configure manager/creator roles, logs, DMs & default extra entries (Admin+)')
+      .addRoleOption(o => o.setName('manager_role').setDescription('Toggle Giveaway Manager role'))
+      .addRoleOption(o => o.setName('creator_role').setDescription('Toggle Giveaway Creator role'))
+      .addChannelOption(o => o.setName('log_channel').setDescription('Audit log channel').addChannelTypes(...TEXT_CH))
+      .addChannelOption(o => o.setName('claim_channel').setDescription('Ticket claim channel').addChannelTypes(...TEXT_CH))
+      .addRoleOption(o => o.setName('ping_role').setDescription('Default giveaway ping role'))
+      .addRoleOption(o => o.setName('blacklist_role').setDescription('Toggle default blacklisted role'))
+      .addRoleOption(o => o.setName('extra_role').setDescription('Role for default extra entries'))
+      .addIntegerOption(o => o.setName('extra_bonus').setDescription('Bonus entries for extra_role (0 removes)').setMinValue(0).setMaxValue(100))
+      .addStringOption(o => o.setName('extra_stack_mode').setDescription('Default stacking mode').addChoices(
+        { name: 'Highest bonus only', value: 'highest' },
+        { name: 'Stack all bonuses', value: 'stack' },
+      ))
+      .addBooleanOption(o => o.setName('dm_winners').setDescription('DM winners automatically'))
+      .addBooleanOption(o => o.setName('dm_host').setDescription('DM host summary when giveaway ends'))
+      .addBooleanOption(o => o.setName('clear_role_lists').setDescription('Clear manager/creator/blacklist/extra lists'))
+    );
+
   return [
-    help, ahelp, mail, walletCmd, earnCmd, giveCmd, giftCmd, economyCmd, remCmd, reminderCmd, profileCmd, levelCmd, accessCmd, minigameCmd, spendingCmd, reactionRoleCmd, panelCmd, donatelb, earnings, earningsScan, messageScan, dailyCheck, weeklyCheck, boostCmd, serverStats, say, whois, bossLock, template, setup, ignore, roles, donate, prv, pcEvent, pcAdd, pcWipe,
+    help, ahelp, mail, walletCmd, earnCmd, giveCmd, giftCmd, giveawayCmd, economyCmd, remCmd, reminderCmd, profileCmd, levelCmd, accessCmd, minigameCmd, spendingCmd, reactionRoleCmd, panelCmd, donatelb, earnings, earningsScan, messageScan, dailyCheck, weeklyCheck, boostCmd, serverStats, say, whois, bossLock, template, setup, ignore, roles, donate, prv, pcEvent, pcAdd, pcWipe,
     vouchClear, weeklyPaid, announceTest, ghost, vc,
     ...buildModSlashCommands(),
   ].map(c => c.toJSON());
@@ -2492,10 +2597,23 @@ async function handleSlashInteraction(client, interaction) {
     if (interaction.customId?.startsWith('mod_app:')) {
       return handleModAppealInteraction(client, interaction);
     }
+    if (interaction.customId?.startsWith('gwy:')) {
+      return handleGiveawayInteraction(interaction);
+    }
+    return;
+  }
+
+  if (interaction.isAnySelectMenu?.()) {
+    if (interaction.customId?.startsWith('gwy:')) {
+      return handleGiveawayInteraction(interaction);
+    }
     return;
   }
 
   if (interaction.isButton()) {
+    if (interaction.customId.startsWith('gwy:')) {
+      return handleGiveawayInteraction(interaction);
+    }
     if (interaction.customId.startsWith('modact:toggle:')) {
       return handleStaffActionToggleButton(interaction);
     }
@@ -4100,6 +4218,300 @@ async function handleSlashInteraction(client, interaction) {
       return replyV2(interaction, v2Notice(`✅ Joined **${ch.name}** — Dike will stay connected while online.`));
     } catch (err) {
       return replyV2(interaction, v2Notice(`❌ Failed to join voice channel: ${err.message}`), { ephemeral: true });
+    }
+  }
+
+  if (cmd === 'giveaway') {
+    const sub = interaction.options.getSubcommand(true);
+
+    if (sub === 'list') {
+      const list = DB.getGuildGiveaways(gid).filter(g => g.status === 'active' || g.status === 'scheduled');
+      const lines = list.length
+        ? list.slice(0, 15).map(g =>
+            `• **#${g.id}** **${g.prize}** — ${g.status === 'scheduled' ? `starts <t:${Math.floor(g.starts_at / 1000)}:R>` : g.is_drop ? 'Drop' : `ends <t:${Math.floor(g.ends_at / 1000)}:R>`} in <#${g.channel_id}>`
+          ).join('\n')
+        : '*No active or scheduled giveaways.*';
+      return replyV2(interaction, v2Panel({
+        title: spacedTitle(cfg, 'Active & Scheduled Giveaways', 'ggGiveaway'),
+        body: lines,
+        accentColor: getEmbedColor(cfg),
+      }), { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid });
+    }
+
+    if (sub === 'settings') {
+      if (!isOwnerOrAdmin(interaction.member)) {
+        return replyV2(interaction, v2Notice('❌ Only admins or the server owner can edit giveaway settings.', COLOR_DANGER), { ephemeral: true });
+      }
+      const gCfg = getGiveawayConfig(gid, cfg);
+      const mgrRole = interaction.options.getRole('manager_role');
+      const creRole = interaction.options.getRole('creator_role');
+      const logCh = interaction.options.getChannel('log_channel');
+      const claimCh = interaction.options.getChannel('claim_channel');
+      const pingRole = interaction.options.getRole('ping_role');
+      const blRole = interaction.options.getRole('blacklist_role');
+      const exRole = interaction.options.getRole('extra_role');
+      const exBonus = interaction.options.getInteger('extra_bonus');
+      const stackMode = interaction.options.getString('extra_stack_mode');
+      const dmWinners = interaction.options.getBoolean('dm_winners');
+      const dmHost = interaction.options.getBoolean('dm_host');
+      const clearLists = interaction.options.getBoolean('clear_role_lists');
+
+      const toggleId = (arr, id) => arr.includes(id) ? arr.filter(x => x !== id) : [...arr, id];
+      let anyChange = false;
+
+      if (clearLists) {
+        DB.setConfigField(gid, 'gwy_manager_role_ids', []);
+        DB.setConfigField(gid, 'gwy_creator_role_ids', []);
+        DB.setConfigField(gid, 'gwy_default_blacklist_roles', []);
+        DB.setConfigField(gid, 'gwy_default_extra_entries', []);
+        anyChange = true;
+      }
+      if (mgrRole) { DB.setConfigField(gid, 'gwy_manager_role_ids', toggleId(gCfg.managerRoleIds, mgrRole.id)); anyChange = true; }
+      if (creRole) { DB.setConfigField(gid, 'gwy_creator_role_ids', toggleId(gCfg.creatorRoleIds, creRole.id)); anyChange = true; }
+      if (blRole) { DB.setConfigField(gid, 'gwy_default_blacklist_roles', toggleId(gCfg.defaultBlacklistRoles, blRole.id)); anyChange = true; }
+      if (logCh) { DB.setConfigField(gid, 'gwy_log_channel_id', logCh.id); anyChange = true; }
+      if (claimCh) { DB.setConfigField(gid, 'gwy_claim_channel_id', claimCh.id); anyChange = true; }
+      if (pingRole) { DB.setConfigField(gid, 'gwy_default_ping_role_id', pingRole.id); anyChange = true; }
+      if (stackMode) { DB.setConfigField(gid, 'gwy_default_stack_mode', stackMode); anyChange = true; }
+      if (dmWinners !== null) { DB.setConfigField(gid, 'gwy_dm_winners', dmWinners); anyChange = true; }
+      if (dmHost !== null) { DB.setConfigField(gid, 'gwy_dm_host', dmHost); anyChange = true; }
+      if (exRole) {
+        const bonusVal = exBonus !== null ? exBonus : 2;
+        const nextEx = gCfg.defaultExtraEntries.filter(x => String(x.roleId) !== exRole.id);
+        if (bonusVal > 0) nextEx.push({ roleId: exRole.id, bonus: bonusVal });
+        DB.setConfigField(gid, 'gwy_default_extra_entries', nextEx);
+        anyChange = true;
+      }
+
+      const freshCfg = getGiveawayConfig(gid);
+      const exStr = freshCfg.defaultExtraEntries.length
+        ? freshCfg.defaultExtraEntries.map(x => `<@&${x.roleId}> **+${x.bonus}**`).join(' · ')
+        : '*None*';
+      return replyV2(interaction, v2Panel({
+        title: spacedTitle(cfg, anyChange ? 'Giveaway Settings Updated' : 'Giveaway Settings', 'ggGiveaway'),
+        body:
+          `• **Manager Roles** ⋮ ${freshCfg.managerRoleIds.length ? freshCfg.managerRoleIds.map(id => `<@&${id}>`).join(' ') : '*Admins Only*'}\n` +
+          `• **Creator Roles** ⋮ ${freshCfg.creatorRoleIds.length ? freshCfg.creatorRoleIds.map(id => `<@&${id}>`).join(' ') : '*Staff/Admins*'}\n` +
+          `• **Log Channel** ⋮ ${freshCfg.logChannelId ? `<#${freshCfg.logChannelId}>` : '*Not set*'}\n` +
+          `• **Claim Channel** ⋮ <#${freshCfg.claimChannelId}>\n` +
+          `• **Default Ping** ⋮ ${freshCfg.defaultPingRoleId ? `<@&${freshCfg.defaultPingRoleId}>` : '*None*'}\n` +
+          `• **Always Blocked** ⋮ <@&1538240107121999904> *(hardcoded)* ${freshCfg.defaultBlacklistRoles.map(id => `<@&${id}>`).join(' ')}\n` +
+          `• **Default Extra (${freshCfg.defaultStackMode})** ⋮ ${exStr}\n` +
+          `• **DM Winners / Host** ⋮ **${freshCfg.dmWinners ? 'On' : 'Off'}** / **${freshCfg.dmHost ? 'On' : 'Off'}**`,
+        accentColor: anyChange ? COLOR_SUCCESS : getEmbedColor(cfg),
+      }), { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid });
+    }
+
+    if (sub === 'template') {
+      const action = interaction.options.getString('action', true);
+      const name = interaction.options.getString('name');
+      if (action === 'list') {
+        const list = DB.getGiveawayTemplates(gid);
+        const body = list.length
+          ? list.map(t => `• **\`${t.name}\`** — ${t.config?.prize || 'Prize'} (${t.config?.winners_count || 1}w, ${fmtDuration(t.config?.duration_ms || 3600_000)})`).join('\n')
+          : '*No templates saved yet. Save one from `/giveaway create`!*';
+        return replyV2(interaction, v2Panel({
+          title: spacedTitle(cfg, 'Giveaway Templates', 'giveaway2'),
+          body,
+          accentColor: getEmbedColor(cfg),
+        }), { ephemeral: true, guildId: gid });
+      }
+      if (!canCreateGiveaway(interaction.member, cfg)) {
+        return replyV2(interaction, v2Notice('❌ You don\'t have permission to use giveaway templates.', COLOR_DANGER), { ephemeral: true });
+      }
+      if (!name) {
+        return replyV2(interaction, v2Notice('❌ Provide a template `name`.', COLOR_DANGER), { ephemeral: true });
+      }
+      if (action === 'delete') {
+        const ok = DB.deleteGiveawayTemplate(gid, name);
+        return replyV2(interaction, v2Notice(ok ? `✅ Deleted template **\`${name}\`**.` : `❌ Template \`${name}\` not found.`), { ephemeral: true });
+      }
+      const tpl = DB.getGiveawayTemplate(gid, name);
+      if (!tpl) {
+        return replyV2(interaction, v2Notice(`❌ Template \`${name}\` not found.`), { ephemeral: true });
+      }
+      const ch = interaction.options.getChannel('channel') || interaction.channel;
+      const { components } = openDraftStudio(interaction.guild, interaction.user.id, {
+        channelId: ch.id,
+        prize: tpl.config?.prize,
+        description: tpl.config?.description,
+        durationMs: tpl.config?.duration_ms,
+        winnersCount: tpl.config?.winners_count,
+        pingRoleId: tpl.config?.ping_role_id,
+        winnerRoleId: tpl.config?.winner_role_id,
+        winnerRoleDurationMs: tpl.config?.winner_role_duration_ms,
+        color: tpl.config?.color,
+        imageUrl: tpl.config?.image_url,
+        thumbnailUrl: tpl.config?.thumbnail_url,
+        claimTimeoutMs: tpl.config?.claim_timeout_ms,
+        repeatIntervalMs: tpl.config?.repeat_interval_ms,
+        repeatRemaining: tpl.config?.repeat_remaining,
+        extraEntries: tpl.config?.extra_entries,
+        extraStackMode: tpl.config?.extra_stack_mode,
+        requirements: tpl.config?.requirements,
+        custom: tpl.config?.custom,
+      });
+      return replyV2(interaction, components, { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid });
+    }
+
+    if (sub === 'create') {
+      if (!canCreateGiveaway(interaction.member, cfg)) {
+        return replyV2(interaction, v2Notice('❌ You don\'t have permission to host giveaways.', COLOR_DANGER), { ephemeral: true });
+      }
+      const tplName = interaction.options.getString('template');
+      const tpl = tplName ? DB.getGiveawayTemplate(gid, tplName) : null;
+      if (tplName && !tpl) {
+        return replyV2(interaction, v2Notice(`❌ Template \`${tplName}\` not found.`), { ephemeral: true });
+      }
+      const durStr = interaction.options.getString('duration');
+      const durMs = durStr ? parseDuration(durStr) : (tpl?.config?.duration_ms || 3600_000);
+      if (durStr && !durMs) {
+        return replyV2(interaction, v2Notice('❌ Invalid duration. Examples: `15m`, `1h`, `24h`, `7d`.'), { ephemeral: true });
+      }
+      const ch = interaction.options.getChannel('channel') || interaction.channel;
+      const donor = interaction.options.getUser('donor');
+      const { components } = openDraftStudio(interaction.guild, interaction.user.id, {
+        ...(tpl?.config ? {
+          prize: tpl.config.prize,
+          description: tpl.config.description,
+          winnersCount: tpl.config.winners_count,
+          pingRoleId: tpl.config.ping_role_id,
+          winnerRoleId: tpl.config.winner_role_id,
+          winnerRoleDurationMs: tpl.config.winner_role_duration_ms,
+          color: tpl.config.color,
+          imageUrl: tpl.config.image_url,
+          thumbnailUrl: tpl.config.thumbnail_url,
+          claimTimeoutMs: tpl.config.claim_timeout_ms,
+          repeatIntervalMs: tpl.config.repeat_interval_ms,
+          repeatRemaining: tpl.config.repeat_remaining,
+          extraEntries: tpl.config.extra_entries,
+          extraStackMode: tpl.config.extra_stack_mode,
+          requirements: tpl.config.requirements,
+          custom: tpl.config.custom,
+        } : {}),
+        channelId: ch.id,
+        durationMs: durMs,
+        ...(interaction.options.getString('prize') ? { prize: interaction.options.getString('prize') } : {}),
+        ...(interaction.options.getInteger('winners') ? { winnersCount: interaction.options.getInteger('winners') } : {}),
+        ...(donor ? { donorId: donor.id } : {}),
+      });
+      return replyV2(interaction, components, { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid });
+    }
+
+    if (sub === 'quick' || sub === 'drop') {
+      if (!canCreateGiveaway(interaction.member, cfg)) {
+        return replyV2(interaction, v2Notice('❌ You don\'t have permission to host giveaways.', COLOR_DANGER), { ephemeral: true });
+      }
+      const isDrop = sub === 'drop';
+      const durStr = isDrop ? null : interaction.options.getString('duration', true);
+      const durMs = isDrop ? 0 : parseDuration(durStr);
+      if (!isDrop && (!durMs || durMs < 10_000)) {
+        return replyV2(interaction, v2Notice('❌ Invalid duration (minimum `10s`). Examples: `15m`, `24h`, `7d`.'), { ephemeral: true });
+      }
+      const prize = interaction.options.getString('prize', true);
+      const winnersCount = interaction.options.getInteger('winners') || 1;
+      const donor = interaction.options.getUser('donor') || interaction.user;
+      const ch = interaction.options.getChannel('channel') || interaction.channel;
+      const pingRole = interaction.options.getRole('ping_role');
+      const reqRole = interaction.options.getRole('req_role');
+      const description = isDrop ? '' : (interaction.options.getString('description') || '');
+      const gCfg = getGiveawayConfig(gid, cfg);
+
+      await interaction.deferReply({ ephemeral: true });
+      const res = await launchGiveawayFromData(interaction.guild, {
+        channel_id: ch.id,
+        host_id: interaction.user.id,
+        donor_id: donor.id,
+        prize,
+        description,
+        is_drop: isDrop,
+        duration_ms: isDrop ? 3600_000 : durMs,
+        winners_count: winnersCount,
+        ping_role_id: pingRole ? pingRole.id : gCfg.defaultPingRoleId,
+        claim_channel_id: gCfg.claimChannelId,
+        extra_entries: gCfg.defaultExtraEntries,
+        extra_stack_mode: gCfg.defaultStackMode,
+        requirements: reqRole ? { req_roles: [reqRole.id], req_role_mode: 'all' } : {},
+      });
+      if (!res.ok) {
+        return replyV2(interaction, v2Notice(`❌ ${res.error}`, COLOR_DANGER), { ephemeral: true });
+      }
+      return replyV2(interaction, v2Notice(
+        `✅ ${isDrop ? 'Giveaway Drop' : 'Giveaway'} **#${res.giveaway.id}** posted in <#${ch.id}>!`,
+        COLOR_SUCCESS
+      ), { ephemeral: true });
+    }
+
+    const rawId = interaction.options.getString('giveaway_id', true);
+    const g = DB.getGiveaway(rawId);
+    if (!g || g.guild_id !== gid) {
+      return replyV2(interaction, v2Notice(`❌ No giveaway found matching \`${rawId}\`.`), { ephemeral: true });
+    }
+    if (!canManageGiveaway(interaction.member, cfg, g)) {
+      return replyV2(interaction, v2Notice('❌ Only the host, Giveaway Managers, or Admins can manage this giveaway.', COLOR_DANGER), { ephemeral: true });
+    }
+
+    if (sub === 'end') {
+      if (g.status !== 'active') {
+        return replyV2(interaction, v2Notice('⚠️ That giveaway is not currently active.'), { ephemeral: true });
+      }
+      await interaction.deferReply({ ephemeral: true });
+      await endGiveaway(interaction.guild, g, { endedByUserId: interaction.user.id });
+      return replyV2(interaction, v2Notice(`✅ Ended Giveaway **#${g.id}** (**${g.prize}**).`, COLOR_SUCCESS), { ephemeral: true });
+    }
+
+    if (sub === 'reroll') {
+      if (g.status !== 'ended') {
+        return replyV2(interaction, v2Notice('⚠️ You can only reroll an ended giveaway.'), { ephemeral: true });
+      }
+      const cnt = interaction.options.getInteger('winners');
+      await interaction.deferReply({ ephemeral: true });
+      const res = await rerollGiveaway(interaction.guild, g, cnt, interaction.user.id);
+      if (!res.ok) {
+        return replyV2(interaction, v2Notice(`⚠️ ${res.error}`, COLOR_WARNING), { ephemeral: true });
+      }
+      return replyV2(interaction, v2Notice(`✅ Rerolled Giveaway **#${g.id}**: ${res.winners.map(id => `<@${id}>`).join(', ')}`, COLOR_SUCCESS), {
+        ephemeral: true, allowedMentions: { parse: [] },
+      });
+    }
+
+    if (sub === 'edit') {
+      const { components } = openDraftStudio(interaction.guild, interaction.user.id, { existingGiveaway: g });
+      return replyV2(interaction, components, { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid });
+    }
+
+    if (sub === 'cancel') {
+      DB.updateGiveaway(g.id, { status: 'cancelled', claim_deadline_at: null });
+      const ch = interaction.guild.channels.cache.get(g.channel_id);
+      const msg = ch && g.message_id ? await ch.messages.fetch(g.message_id).catch(() => null) : null;
+      if (msg) {
+        await msg.edit(v2Payload(v2Notice(`✖ Giveaway **#${g.id}** (**${g.prize}**) was cancelled.`), {
+          allowedMentions: { parse: [] },
+        })).catch(() => {});
+      }
+      return replyV2(interaction, v2Notice(`✅ Cancelled Giveaway **#${g.id}**.`, COLOR_SUCCESS), { ephemeral: true });
+    }
+
+    if (sub === 'delete') {
+      const ch = interaction.guild.channels.cache.get(g.channel_id);
+      const msg = ch && g.message_id ? await ch.messages.fetch(g.message_id).catch(() => null) : null;
+      if (msg) await msg.delete().catch(() => {});
+      DB.deleteGiveaway(g.id);
+      return replyV2(interaction, v2Notice(`🗑️ Deleted Giveaway **#${g.id}**.`, COLOR_SUCCESS), { ephemeral: true });
+    }
+
+    if (sub === 'fix') {
+      await interaction.deferReply({ ephemeral: true });
+      if (g.status === 'active' && !g.is_drop && g.ends_at && g.ends_at <= Date.now()) {
+        await endGiveaway(interaction.guild, g, { endedByUserId: interaction.user.id });
+        return replyV2(interaction, v2Notice(`✅ Concluded overdue Giveaway **#${g.id}**.`, COLOR_SUCCESS), { ephemeral: true });
+      }
+      const refreshed = await refreshGiveawayMessage(interaction.guild, g);
+      return replyV2(
+        interaction,
+        v2Notice(refreshed ? `✅ Refreshed Giveaway **#${g.id}** card.` : `⚠️ Could not locate original message for #${g.id}.`, refreshed ? COLOR_SUCCESS : COLOR_WARNING),
+        { ephemeral: true }
+      );
     }
   }
 }

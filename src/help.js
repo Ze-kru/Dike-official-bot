@@ -218,6 +218,7 @@ const ADMIN_CATEGORIES = [
     commands: [
       { name: `${PREFIX}d [number]`, desc: 'Send a random or numbered divider image and delete your command.' },
       { name: `${PREFIX}w [@users]  (or reply to bot message with ${PREFIX}w)`, desc: 'Announce giveaway winners in Dike style with claim ticket channel & deadline (`-w claim #ch` sets channel).' },
+      { name: `/giveaway create · quick · drop · end · reroll · edit · list · template · settings`, desc: 'Host giveaways & drops (roles, level/msgs/OwO, account/server age, extra entries, claim timeout, repeating, custom msgs; `-gstart`, `-gdrop`, `-gend`, `-greroll`, `-glist`).' },
       { name: `/minigame dice start · stop`, desc: 'Host a Roll the Dice button game (range, compulsory prize, optional number, 5s cooldown & ±1 close alerts).' },
       { name: `/minigame guess start · stop`, desc: 'Configure & start Guess the Number (auto-unlocks channel with slowmode, auto-locks & celebrates winner).' },
       { name: `${PREFIX}sticky [-e]  ·  ${PREFIX}sticky off`, desc: 'Reply (or pass text) to stick a plain message, or add `-e` at the end for an embed (Staff+).' },

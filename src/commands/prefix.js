@@ -31,6 +31,7 @@ const { sendEarningsCard, sendServerSpendingCard, scanPayoutChannelsHistory } = 
 const { buildWalletComponents, buildEarnComponents, handleGiveCoins, handleGiftCoins } = require('../features/economy');
 const { handlePrivatePrefixCommand } = require('../features/privateRewards');
 const { handleModPrefixCommand } = require('../features/moderation');
+const { handleGiveawayPrefixCommand } = require('../features/giveaways');
 const {
   DEFAULT_BOSS_REASON, activateBossLock, disableBossLock, buildBossStatusPanel,
 } = require('../features/bossLock');
@@ -291,6 +292,10 @@ async function handlePrefixCommand(client, message, cfg) {
   }
 
   if (await handleModPrefixCommand(client, message, command, args, cfg)) {
+    return;
+  }
+
+  if (await handleGiveawayPrefixCommand(client, message, command, args, cfg)) {
     return;
   }
 

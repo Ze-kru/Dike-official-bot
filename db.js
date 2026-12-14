@@ -52,8 +52,10 @@ function emptyState() {
     econ_drop_state: {}, // guildId -> { next_drop_at, last_drop_at, active_drop }
     econ_mails: [],      // array of { id, guild_id, user_id, amount, title, message, panel_channel_id, from_id, batch_key, created_at, claimed_at }
     econ_gifts: [],      // array of { id, guild_id, sender_id, sender_name, recipient_id, recipient_name, recipient_avatar, amount, note, owner_gift, created_at, unwrapped_at, thanked_at }
+    giveaways: [],       // array of Dike giveaways
+    giveaway_templates: [], // array of saved giveaway templates
     verified_grind: {},  // guildId -> { baselines: { [userId]: {...} }, sections: [...], reminders: { [userId]: {...} } }
-    _nextId: { vouch_pending: 1, unban_pending: 1, bump_log: 1, ghost_ping: 1, owoweekly_pending: 1, mail_claims: 1, mod_appeals: 1, econ_transactions: 1, econ_mails: 1, econ_gifts: 1 },
+    _nextId: { vouch_pending: 1, unban_pending: 1, bump_log: 1, ghost_ping: 1, owoweekly_pending: 1, mail_claims: 1, mod_appeals: 1, econ_transactions: 1, econ_mails: 1, econ_gifts: 1, giveaways: 1, giveaway_templates: 1 },
   };
 }
 
@@ -1098,6 +1100,24 @@ function deleteModTimer(guildId, userId, kind, roleId = null) {
   if (state.mod_timers.length !== before) save();
 }
 
+function getRewardBanExpiry(guildId, userId, roleId = '1538240107121999904') {
+  const now = Date.now();
+  const uid = String(userId);
+  const rid = String(roleId);
+  let latest = null;
+  for (const t of state.mod_timers || []) {
+    if (t.guild_id === guildId && t.user_id === uid && t.kind === 'temprole' && t.role_id === rid && Number(t.expires_at) > now) {
+      if (!latest || t.expires_at > latest) latest = Number(t.expires_at);
+    }
+  }
+  for (const u of state.unban_pending || []) {
+    if (u.guild_id === guildId && u.player_id === uid && (!u.role_id || u.role_id === rid) && Number(u.unban_at) > now) {
+      if (!latest || u.unban_at > latest) latest = Number(u.unban_at);
+    }
+  }
+  return latest;
+}
+
 function addAppeal({ guildId, caseNum, userId, userTag = null, action, reasonText, extraText = null, staffChannelId = null, staffMessageId = null }) {
   const entry = {
     id: nextId('mod_appeals'),
@@ -1534,6 +1554,99 @@ function markEconGiftThanked(id) {
   return entry;
 }
 
+// ── Giveaways & Templates ───────────────────────────────────────
+function addGiveaway(data) {
+  if (!state.giveaways) state.giveaways = [];
+  const entry = {
+    id: nextId('giveaways'),
+    entries: {},
+    winners: [],
+    claimed_by: [],
+    created_at: Date.now(),
+    ...data,
+  };
+  state.giveaways.push(entry);
+  save();
+  return entry;
+}
+
+function getGiveaway(idOrMsgId) {
+  const s = String(idOrMsgId || '').trim();
+  if (!s) return null;
+  return (state.giveaways || []).find(g => String(g.id) === s || String(g.message_id || '') === s) || null;
+}
+
+function getGuildGiveaways(guildId) {
+  return (state.giveaways || []).filter(g => g.guild_id === guildId);
+}
+
+function getAllGiveaways() {
+  return [...(state.giveaways || [])];
+}
+
+function updateGiveaway(id, patch = {}) {
+  const entry = (state.giveaways || []).find(g => g.id === Number(id));
+  if (!entry) return null;
+  Object.assign(entry, patch);
+  save();
+  return entry;
+}
+
+function saveGiveaways() {
+  save();
+}
+
+function deleteGiveaway(id) {
+  const before = (state.giveaways || []).length;
+  state.giveaways = (state.giveaways || []).filter(g => g.id !== Number(id));
+  if (state.giveaways.length !== before) save();
+}
+
+function addGiveawayTemplate({ guildId, name, createdBy, config }) {
+  if (!state.giveaway_templates) state.giveaway_templates = [];
+  const cleanName = String(name || '').trim().slice(0, 50);
+  const existingIdx = state.giveaway_templates.findIndex(
+    t => t.guild_id === guildId && t.name.toLowerCase() === cleanName.toLowerCase()
+  );
+  const entry = {
+    id: existingIdx >= 0 ? state.giveaway_templates[existingIdx].id : nextId('giveaway_templates'),
+    guild_id: guildId,
+    name: cleanName,
+    created_by: String(createdBy),
+    config: config || {},
+    updated_at: Date.now(),
+  };
+  if (existingIdx >= 0) state.giveaway_templates[existingIdx] = entry;
+  else state.giveaway_templates.push(entry);
+  save();
+  return entry;
+}
+
+function getGiveawayTemplates(guildId) {
+  return (state.giveaway_templates || []).filter(t => t.guild_id === guildId);
+}
+
+function getGiveawayTemplate(guildId, nameOrId) {
+  const s = String(nameOrId || '').trim().toLowerCase();
+  if (!s) return null;
+  return (state.giveaway_templates || []).find(
+    t => t.guild_id === guildId && (String(t.id) === s || t.name.toLowerCase() === s)
+  ) || null;
+}
+
+function deleteGiveawayTemplate(guildId, nameOrId) {
+  const s = String(nameOrId || '').trim().toLowerCase();
+  const before = (state.giveaway_templates || []).length;
+  state.giveaway_templates = (state.giveaway_templates || []).filter(
+    t => !(t.guild_id === guildId && (String(t.id) === s || t.name.toLowerCase() === s))
+  );
+  if (state.giveaway_templates.length !== before) {
+    save();
+    return true;
+  }
+  return false;
+}
+
 // ── Verified OwO Grind Tracking ─────────────────────────────────
 function ensureVerifiedGrindGuild(guildId) {
   if (!state.verified_grind || typeof state.verified_grind !== 'object') {
@@ -1683,7 +1796,7 @@ module.exports = {
   getPrivateSettings, savePrivateSettings, getPrivateMember, savePrivateMember, getAllPrivateMembers, getAllPrivateGuildIds,
   hasPrivateIssued, getPrivateIssuedValue, setPrivateIssuedValue, markPrivateIssued,
   addModCase, getModCase, getModCasesForUser, getActiveWarningsForUser, updateModCase, deactivateWarningsForUser,
-  addModTimer, getAllModTimers, deleteModTimer,
+  addModTimer, getAllModTimers, deleteModTimer, getRewardBanExpiry,
   addAppeal, getAppealById, getAppealByCase, getPendingAppeals, updateAppeal,
   getVanityTagState, setVanityTagState,
   recordPayoutEarning, recordPayoutEarningsBatch, getUserEarnings, getGuildEarningsSummary, clearGuildEarnings,
@@ -1693,6 +1806,8 @@ module.exports = {
   getEconDropState, setEconDropState,
   addEconMail, addEconMailsBatch, getUnclaimedEconMail, getEconMailById, markEconMailClaimed, hasEconMailBatch,
   addEconGift, getEconGift, markEconGiftUnwrapped, markEconGiftThanked,
+  addGiveaway, getGiveaway, getGuildGiveaways, getAllGiveaways, updateGiveaway, saveGiveaways, deleteGiveaway,
+  addGiveawayTemplate, getGiveawayTemplates, getGiveawayTemplate, deleteGiveawayTemplate,
   getVerifiedGrindBaseline, setVerifiedGrindBaseline, clearVerifiedGrindBaseline,
   getVerifiedGrindLifetime, setVerifiedGrindLifetime,
   addVerifiedGrindSection, getVerifiedGrindReminderState, saveVerifiedGrindReminderState,

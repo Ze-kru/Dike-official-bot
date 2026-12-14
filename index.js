@@ -33,6 +33,7 @@ const { recordLiveUserMessage } = require('./src/features/messages');
 const { syncGuildLevelsFromMessageStats, processLevelMessage } = require('./src/features/leveling');
 const { processGuessNumberMessage } = require('./src/features/minigames');
 const { initEconomyScheduler, recordUserEconCommand, handleOwOEconMessage } = require('./src/features/economy');
+const { reconcileAllGiveaways, startGiveawaySweeper } = require('./src/features/giveaways');
 const { triggerOwnerReminder } = require('./src/features/reminders');
 const { handleBoostSystemMessage, handleMemberBoostUpdate } = require('./src/features/boosts');
 const { startServerStatsUpdater } = require('./src/features/serverStats');
@@ -111,6 +112,10 @@ client.once('ready', async () => {
   restoreVoiceAndStartWatchdog(client);
   startServerStatsUpdater(client);
   initEconomyScheduler(client);
+  await reconcileAllGiveaways(client).catch(err =>
+    console.error('[Giveaways] reconcile error:', err.message)
+  );
+  startGiveawaySweeper(client);
 
   // Warm member caches in background & sync level progression from stored message stats
   for (const guild of client.guilds.cache.values()) {
