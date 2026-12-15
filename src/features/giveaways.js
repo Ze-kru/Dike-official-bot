@@ -1099,6 +1099,132 @@ function buildDraftFromExistingGiveaway(guild, hostId, g) {
   });
 }
 
+function templateToDraftOpts(tpl) {
+  const c = tpl?.config || {};
+  return {
+    prize: c.prize,
+    description: c.description,
+    durationMs: c.duration_ms,
+    winnersCount: c.winners_count,
+    pingRoleId: c.ping_role_id,
+    winnerRoleId: c.winner_role_id,
+    winnerRoleDurationMs: c.winner_role_duration_ms,
+    color: c.color,
+    imageUrl: c.image_url,
+    thumbnailUrl: c.thumbnail_url,
+    claimTimeoutMs: c.claim_timeout_ms,
+    claimChannelId: c.claim_channel_id,
+    repeatIntervalMs: c.repeat_interval_ms,
+    repeatRemaining: c.repeat_remaining,
+    extraEntries: c.extra_entries,
+    extraStackMode: c.extra_stack_mode,
+    requirements: c.requirements,
+    custom: c.custom,
+  };
+}
+
+function applyTemplateToDraft(draft, tpl) {
+  const c = tpl?.config || {};
+  draft.prize = c.prize || draft.prize;
+  draft.description = c.description || '';
+  draft.duration_ms = c.duration_ms || draft.duration_ms;
+  draft.winners_count = c.winners_count || 1;
+  draft.ping_role_id = c.ping_role_id ?? null;
+  draft.winner_role_id = c.winner_role_id || null;
+  draft.winner_role_duration_ms = c.winner_role_duration_ms || 0;
+  draft.color = typeof c.color === 'number' ? c.color : null;
+  draft.image_url = c.image_url || null;
+  draft.thumbnail_url = c.thumbnail_url || null;
+  draft.claim_timeout_ms = c.claim_timeout_ms || 0;
+  if (c.claim_channel_id) draft.claim_channel_id = c.claim_channel_id;
+  draft.repeat_interval_ms = c.repeat_interval_ms || 0;
+  draft.repeat_remaining = c.repeat_remaining || 0;
+  draft.extra_entries = Array.isArray(c.extra_entries) ? [...c.extra_entries] : [];
+  draft.extra_stack_mode = c.extra_stack_mode || 'highest';
+  draft.requirements = {
+    req_roles: [...(c.requirements?.req_roles || [])],
+    req_role_mode: c.requirements?.req_role_mode || 'all',
+    blacklist_roles: [...(c.requirements?.blacklist_roles || [])],
+    bypass_roles: [...(c.requirements?.bypass_roles || [])],
+    min_level: c.requirements?.min_level || 0,
+    min_messages: c.requirements?.min_messages || 0,
+    msg_period: c.requirements?.msg_period || 'total',
+    min_registered_today: c.requirements?.min_registered_today || 0,
+    min_owo_today: c.requirements?.min_owo_today || 0,
+    min_account_age_ms: c.requirements?.min_account_age_ms || 0,
+    min_server_age_ms: c.requirements?.min_server_age_ms || 0,
+    booster_only: Boolean(c.requirements?.booster_only),
+    require_vanity_tag: Boolean(c.requirements?.require_vanity_tag),
+    secret_code: c.requirements?.secret_code || '',
+    secret_question: c.requirements?.secret_question || '',
+  };
+  draft.custom = {
+    join_msg: c.custom?.join_msg || '',
+    deny_msg: c.custom?.deny_msg || '',
+    winner_dm: c.custom?.winner_dm || '',
+    end_msg: c.custom?.end_msg || '',
+  };
+  draft.updatedAt = Date.now();
+  return draft;
+}
+
+function buildTemplateSelectRow(guildId, customId, placeholder = 'Select a saved giveaway template...') {
+  const templates = DB.getGiveawayTemplates(guildId);
+  if (!templates.length) {
+    return new ActionRowBuilder().addComponents(
+      new StringSelectMenuBuilder()
+        .setCustomId(customId)
+        .setPlaceholder('No saved templates yet')
+        .setDisabled(true)
+        .addOptions({ label: 'No saved templates yet — use Save Template first', value: 'none' })
+    );
+  }
+  const options = templates.slice(0, 25).map(t => {
+    const prize = String(t.config?.prize || 'Prize').slice(0, 50);
+    const winners = t.config?.winners_count || 1;
+    const dur = fmtDuration(t.config?.duration_ms || 3600_000);
+    return {
+      label: String(t.name || `Template ${t.id}`).slice(0, 100),
+      description: `${prize} · ${winners}w · ${dur}`.slice(0, 100),
+      value: String(t.id),
+    };
+  });
+  return new ActionRowBuilder().addComponents(
+    new StringSelectMenuBuilder()
+      .setCustomId(customId)
+      .setPlaceholder(placeholder)
+      .addOptions(options)
+  );
+}
+
+function buildTemplatePickerPanel(guild, cfg, { mode = 'use', channelId = null, canManage = true, notice = '' } = {}) {
+  const templates = DB.getGiveawayTemplates(guild.id);
+  const listBody = templates.length
+    ? templates.slice(0, 25).map(t =>
+        `• **\`${t.name}\`** — ${t.config?.prize || 'Prize'} (${t.config?.winners_count || 1}w, ${fmtDuration(t.config?.duration_ms || 3600_000)})`
+      ).join('\n') + (templates.length > 25 ? `\n*...showing first 25 of ${templates.length} templates.*` : '')
+    : '*No templates saved yet. Save one from `/giveaway create`!*';
+  const body = notice ? `${notice}\n\n${listBody}` : listBody;
+
+  const innerRows = [];
+  if (templates.length && canManage) {
+    const isDelete = mode === 'delete';
+    const targetCh = channelId || guild.systemChannelId || '0';
+    innerRows.push(buildTemplateSelectRow(
+      guild.id,
+      `gwy:${isDelete ? 'tpl_del' : 'tpl_use'}:${targetCh}`,
+      isDelete ? 'Select a template to delete...' : 'Select a template to load into Studio...'
+    ));
+  }
+
+  return v2Panel({
+    title: spacedTitle(cfg, mode === 'delete' ? 'Delete Giveaway Template' : 'Giveaway Templates', 'giveaway2'),
+    body,
+    innerRows,
+    accentColor: getEmbedColor(cfg),
+  });
+}
+
 function buildDraftStudioPanel(guild, draft) {
   const cfg = DB.getConfig(guild.id);
   const reqs = draft.requirements;
@@ -1154,6 +1280,7 @@ function buildDraftStudioPanel(guild, draft) {
         { label: 'Bypass Roles (up to 5)', value: 'bypass_roles', default: draft.activePicker === 'bypass_roles' },
         { label: 'Ping Role (single)', value: 'ping_role', default: draft.activePicker === 'ping_role' },
         { label: 'Winner Role (single)', value: 'winner_role', default: draft.activePicker === 'winner_role' },
+        { label: 'Load Saved Template', value: 'load_tpl', default: draft.activePicker === 'load_tpl' },
       )
   );
 
@@ -1167,6 +1294,8 @@ function buildDraftStudioPanel(guild, draft) {
         .setMaxValues(1)
         .setPlaceholder('Select giveaway channel')
     );
+  } else if (draft.activePicker === 'load_tpl') {
+    activeRow = buildTemplateSelectRow(guild.id, `gwy:draft_loadtpl:${draft.id}`, 'Select a saved template to load...');
   } else {
     const single = draft.activePicker === 'ping_role' || draft.activePicker === 'winner_role';
     activeRow = new ActionRowBuilder().addComponents(
@@ -1183,6 +1312,7 @@ function buildDraftStudioPanel(guild, draft) {
       .setCustomId(`gwy:draft_launch:${draft.id}`)
       .setLabel(draft.editGiveawayId ? '💾 Save Live Edit' : (draft.starts_at_delay_ms > 0 ? '🗓️ Schedule Giveaway' : '🚀 Launch Giveaway'))
       .setStyle(ButtonStyle.Success),
+    new ButtonBuilder().setCustomId(`gwy:draft_pick_tpl:${draft.id}`).setLabel('📂 Load Template').setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId(`gwy:draft_tpl:${draft.id}`).setLabel('📋 Save Template').setStyle(ButtonStyle.Primary),
     new ButtonBuilder().setCustomId(`gwy:draft_cancel:${draft.id}`).setLabel('✖ Cancel').setStyle(ButtonStyle.Danger),
   );
@@ -1352,6 +1482,12 @@ async function handleDraftInteraction(interaction) {
   draft.updatedAt = Date.now();
 
   if (interaction.isButton()) {
+    if (action === 'draft_pick_tpl') {
+      draft.activePicker = 'load_tpl';
+      return interaction.update(v2Payload(buildDraftStudioPanel(interaction.guild, draft), {
+        allowedMentions: { parse: [] }, guildId: interaction.guild.id,
+      })).catch(() => {});
+    }
     if (action === 'draft_cancel') {
       draftSessions.delete(draft.id);
       return interaction.update(v2Payload(v2Notice('✖ Giveaway draft cancelled.'), { guildId: interaction.guild.id })).catch(() => {});
@@ -1570,6 +1706,19 @@ async function handleDraftInteraction(interaction) {
     })).catch(() => {});
   }
 
+  if (interaction.isStringSelectMenu() && action === 'draft_loadtpl') {
+    const tplId = interaction.values?.[0];
+    const tpl = DB.getGiveawayTemplate(interaction.guild.id, tplId);
+    if (!tpl) {
+      return replyV2(interaction, v2Notice('❌ Selected template could not be found.', COLOR_DANGER), { ephemeral: true });
+    }
+    applyTemplateToDraft(draft, tpl);
+    draft.activePicker = 'req_roles';
+    return interaction.update(v2Payload(buildDraftStudioPanel(interaction.guild, draft), {
+      allowedMentions: { parse: [] }, guildId: interaction.guild.id,
+    })).catch(() => {});
+  }
+
   if (interaction.isChannelSelectMenu() && action === 'draft_chs') {
     draft.channel_id = interaction.values[0] || draft.channel_id;
     return interaction.update(v2Payload(buildDraftStudioPanel(interaction.guild, draft), {
@@ -1716,7 +1865,7 @@ async function handleDraftInteraction(interaction) {
           custom: draft.custom,
         },
       });
-      return replyV2(interaction, v2Notice(`✅ Saved template **\`${saved.name}\`**! Use \`/giveaway template use ${saved.name}\` anytime.`, COLOR_SUCCESS), {
+      return replyV2(interaction, v2Notice(`✅ Saved template **\`${saved.name}\`**! Load it anytime via **📂 Load Template** or \`/giveaway template\`.`, COLOR_SUCCESS), {
         ephemeral: true,
       });
     }
@@ -1738,8 +1887,36 @@ async function handleGiveawayInteraction(interaction) {
   const parts = interaction.customId.split(':');
   const action = parts[1];
   const gidOrMsg = parts[2];
-  const g = DB.getGiveaway(gidOrMsg);
   const cfg = DB.getConfig(interaction.guild.id);
+
+  if (interaction.isStringSelectMenu() && (action === 'tpl_use' || action === 'tpl_del')) {
+    if (!canCreateGiveaway(interaction.member, cfg)) {
+      return replyV2(interaction, v2Notice('❌ You don\'t have permission to use giveaway templates.', COLOR_DANGER), { ephemeral: true });
+    }
+    const tplId = interaction.values?.[0];
+    const tpl = DB.getGiveawayTemplate(interaction.guild.id, tplId);
+    if (!tpl) {
+      return replyV2(interaction, v2Notice('❌ Template not found.', COLOR_DANGER), { ephemeral: true });
+    }
+    if (action === 'tpl_del') {
+      DB.deleteGiveawayTemplate(interaction.guild.id, tpl.name);
+      const panel = buildTemplatePickerPanel(interaction.guild, cfg, {
+        mode: 'delete',
+        channelId: gidOrMsg,
+        canManage: true,
+        notice: `✅ Deleted template **\`${tpl.name}\`**.`,
+      });
+      return interaction.update(v2Payload(panel, { allowedMentions: { parse: [] }, guildId: interaction.guild.id })).catch(() => {});
+    }
+    const chId = gidOrMsg && gidOrMsg !== '0' ? gidOrMsg : interaction.channelId;
+    const { components } = openDraftStudio(interaction.guild, interaction.user.id, {
+      ...templateToDraftOpts(tpl),
+      channelId: chId,
+    });
+    return interaction.update(v2Payload(components, { allowedMentions: { parse: [] }, guildId: interaction.guild.id })).catch(() => {});
+  }
+
+  const g = DB.getGiveaway(gidOrMsg);
 
   if (!g || g.guild_id !== interaction.guild.id) {
     return replyV2(interaction, v2Notice('⚠️ This giveaway record could not be found.'), { ephemeral: true });
@@ -1991,6 +2168,8 @@ module.exports = {
   rerollGiveaway,
   refreshGiveawayMessage,
   openDraftStudio,
+  templateToDraftOpts,
+  buildTemplatePickerPanel,
   handleGiveawayInteraction,
   handleGiveawayPrefixCommand,
   reconcileAllGiveaways,

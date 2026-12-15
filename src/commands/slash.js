@@ -121,7 +121,8 @@ const {
 } = require('../features/serverStats');
 const {
   getGiveawayConfig, canCreateGiveaway, canManageGiveaway, launchGiveawayFromData,
-  endGiveaway, rerollGiveaway, refreshGiveawayMessage, openDraftStudio, handleGiveawayInteraction,
+  endGiveaway, rerollGiveaway, refreshGiveawayMessage, openDraftStudio,
+  templateToDraftOpts, buildTemplatePickerPanel, handleGiveawayInteraction,
 } = require('../features/giveaways');
 
 // Non-ephemeral updater for long-running scans: uses the bot token via channel.messages.edit
@@ -1421,7 +1422,7 @@ function buildSlashCommands() {
       .addIntegerOption(o => o.setName('winners').setDescription('Winner count (1-100)').setMinValue(1).setMaxValue(100))
       .addUserOption(o => o.setName('donor').setDescription('Prize donor'))
       .addChannelOption(o => o.setName('channel').setDescription('Target channel').addChannelTypes(...TEXT_CH))
-      .addStringOption(o => o.setName('template').setDescription('Load starting settings from a saved template name'))
+      .addStringOption(o => o.setName('template').setDescription('Load starting settings from a saved template').setAutocomplete(true))
     )
     .addSubcommand(s => s
       .setName('quick')
@@ -1488,7 +1489,7 @@ function buildSlashCommands() {
         { name: 'Load into Studio', value: 'use' },
         { name: 'Delete', value: 'delete' },
       ))
-      .addStringOption(o => o.setName('name').setDescription('Template name'))
+      .addStringOption(o => o.setName('name').setDescription('Template name (optional — leave blank to pick from list)').setAutocomplete(true))
       .addChannelOption(o => o.setName('channel').setDescription('Channel when loading').addChannelTypes(...TEXT_CH))
     )
     .addSubcommand(s => s
@@ -2599,6 +2600,18 @@ async function handleSlashInteraction(client, interaction) {
         .filter(c => c.id.includes(q) || c.label.toLowerCase().includes(q) || c.summary.toLowerCase().includes(q))
         .slice(0, 25)
         .map(c => ({ name: `${c.label} — ${c.summary}`.slice(0, 100), value: c.id }));
+      return interaction.respond(matches).catch(() => {});
+    }
+    if (interaction.commandName === 'giveaway' && (focused?.name === 'template' || focused?.name === 'name') && interaction.guild) {
+      const q = String(focused.value || '').toLowerCase();
+      const templates = DB.getGiveawayTemplates(interaction.guild.id);
+      const matches = templates
+        .filter(t => String(t.name || '').toLowerCase().includes(q) || String(t.config?.prize || '').toLowerCase().includes(q))
+        .slice(0, 25)
+        .map(t => ({
+          name: `${t.name} — ${t.config?.prize || 'Prize'} (${t.config?.winners_count || 1}w, ${fmtDuration(t.config?.duration_ms || 3600_000)})`.slice(0, 100),
+          value: String(t.name).slice(0, 100),
+        }));
       return interaction.respond(matches).catch(() => {});
     }
     return;
@@ -4327,22 +4340,31 @@ async function handleSlashInteraction(client, interaction) {
     if (sub === 'template') {
       const action = interaction.options.getString('action', true);
       const name = interaction.options.getString('name');
+      const ch = interaction.options.getChannel('channel') || interaction.channel;
       if (action === 'list') {
-        const list = DB.getGiveawayTemplates(gid);
-        const body = list.length
-          ? list.map(t => `• **\`${t.name}\`** — ${t.config?.prize || 'Prize'} (${t.config?.winners_count || 1}w, ${fmtDuration(t.config?.duration_ms || 3600_000)})`).join('\n')
-          : '*No templates saved yet. Save one from `/giveaway create`!*';
-        return replyV2(interaction, v2Panel({
-          title: spacedTitle(cfg, 'Giveaway Templates', 'giveaway2'),
-          body,
-          accentColor: getEmbedColor(cfg),
-        }), { ephemeral: true, guildId: gid });
+        return replyV2(
+          interaction,
+          buildTemplatePickerPanel(interaction.guild, cfg, {
+            mode: 'use',
+            channelId: ch?.id,
+            canManage: canCreateGiveaway(interaction.member, cfg),
+          }),
+          { ephemeral: true, guildId: gid }
+        );
       }
       if (!canCreateGiveaway(interaction.member, cfg)) {
         return replyV2(interaction, v2Notice('❌ You don\'t have permission to use giveaway templates.', COLOR_DANGER), { ephemeral: true });
       }
       if (!name) {
-        return replyV2(interaction, v2Notice('❌ Provide a template `name`.', COLOR_DANGER), { ephemeral: true });
+        return replyV2(
+          interaction,
+          buildTemplatePickerPanel(interaction.guild, cfg, {
+            mode: action === 'delete' ? 'delete' : 'use',
+            channelId: ch?.id,
+            canManage: true,
+          }),
+          { ephemeral: true, guildId: gid }
+        );
       }
       if (action === 'delete') {
         const ok = DB.deleteGiveawayTemplate(gid, name);
@@ -4352,26 +4374,9 @@ async function handleSlashInteraction(client, interaction) {
       if (!tpl) {
         return replyV2(interaction, v2Notice(`❌ Template \`${name}\` not found.`), { ephemeral: true });
       }
-      const ch = interaction.options.getChannel('channel') || interaction.channel;
       const { components } = openDraftStudio(interaction.guild, interaction.user.id, {
+        ...templateToDraftOpts(tpl),
         channelId: ch.id,
-        prize: tpl.config?.prize,
-        description: tpl.config?.description,
-        durationMs: tpl.config?.duration_ms,
-        winnersCount: tpl.config?.winners_count,
-        pingRoleId: tpl.config?.ping_role_id,
-        winnerRoleId: tpl.config?.winner_role_id,
-        winnerRoleDurationMs: tpl.config?.winner_role_duration_ms,
-        color: tpl.config?.color,
-        imageUrl: tpl.config?.image_url,
-        thumbnailUrl: tpl.config?.thumbnail_url,
-        claimTimeoutMs: tpl.config?.claim_timeout_ms,
-        repeatIntervalMs: tpl.config?.repeat_interval_ms,
-        repeatRemaining: tpl.config?.repeat_remaining,
-        extraEntries: tpl.config?.extra_entries,
-        extraStackMode: tpl.config?.extra_stack_mode,
-        requirements: tpl.config?.requirements,
-        custom: tpl.config?.custom,
       });
       return replyV2(interaction, components, { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid });
     }
@@ -4393,24 +4398,7 @@ async function handleSlashInteraction(client, interaction) {
       const ch = interaction.options.getChannel('channel') || interaction.channel;
       const donor = interaction.options.getUser('donor');
       const { components } = openDraftStudio(interaction.guild, interaction.user.id, {
-        ...(tpl?.config ? {
-          prize: tpl.config.prize,
-          description: tpl.config.description,
-          winnersCount: tpl.config.winners_count,
-          pingRoleId: tpl.config.ping_role_id,
-          winnerRoleId: tpl.config.winner_role_id,
-          winnerRoleDurationMs: tpl.config.winner_role_duration_ms,
-          color: tpl.config.color,
-          imageUrl: tpl.config.image_url,
-          thumbnailUrl: tpl.config.thumbnail_url,
-          claimTimeoutMs: tpl.config.claim_timeout_ms,
-          repeatIntervalMs: tpl.config.repeat_interval_ms,
-          repeatRemaining: tpl.config.repeat_remaining,
-          extraEntries: tpl.config.extra_entries,
-          extraStackMode: tpl.config.extra_stack_mode,
-          requirements: tpl.config.requirements,
-          custom: tpl.config.custom,
-        } : {}),
+        ...(tpl ? templateToDraftOpts(tpl) : {}),
         channelId: ch.id,
         durationMs: durMs,
         ...(interaction.options.getString('prize') ? { prize: interaction.options.getString('prize') } : {}),
