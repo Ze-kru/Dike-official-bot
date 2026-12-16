@@ -2,7 +2,7 @@
 
 const DB = require('../../db');
 const {
-  OWNER_ID, BANNED_FROM_REWARD_ROLE_ID, COLOR_SUCCESS, COLOR_WARNING, COLOR_DANGER,
+  OWNER_ID, BANNED_FROM_REWARD_ROLE_ID, DROP_PING_ROLE_ID, COLOR_SUCCESS, COLOR_WARNING, COLOR_DANGER,
   ECON_COWONCY_PER_COIN, ECON_CONVERSION_BLOCK,
   ECON_DEFAULT_MIN_INTERVAL, ECON_DEFAULT_MAX_INTERVAL,
   ECON_RARITY_ORDER, ECON_RARITY_META, ECON_ACTIVITY_ORDER, ECON_DEFAULT_SOURCES,
@@ -60,7 +60,7 @@ function getEconConfig(guildId) {
   return {
     drop_enabled: typeof raw.drop_enabled === 'boolean' ? raw.drop_enabled : true,
     drop_channel_id: raw.drop_channel_id || null,
-    drop_role_id: raw.drop_role_id || null,
+    drop_role_id: raw.drop_role_id || DROP_PING_ROLE_ID,
     panel_channel_id: raw.panel_channel_id || cfg?.panel_economy_channel_id || null,
     min_interval_min: minMin,
     max_interval_min: maxMin,

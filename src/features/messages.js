@@ -110,6 +110,10 @@ async function handleMessageScanButton(interaction) {
     return interaction.reply(v2Payload(v2Notice('❌ Only admins or the server owner can stop a message scan.'), { ephemeral: true })).catch(() => {});
   }
   const gid = parts[2] || interaction.guild?.id;
+  const active = activeScans.get(gid);
+  if (active?.startedBy && interaction.user.id !== active.startedBy) {
+    return interaction.reply(v2Payload(v2Notice(`❌ Only <@${active.startedBy}> can use this button (or run \`/message-scan stop\`).`), { ephemeral: true, allowedMentions: { parse: [] } })).catch(() => {});
+  }
   const stopped = requestStopMessageScan(gid);
   if (!stopped) {
     return interaction.reply(v2Payload(v2Notice('ℹ️ No message scan is currently running in this server.'), { ephemeral: true })).catch(() => {});
@@ -218,7 +222,7 @@ async function collectScannableChannels(guild, botMember, scanState) {
   return [...byId.values()];
 }
 
-async function scanGuildMessageHistory(guild, { onProgress = null } = {}) {
+async function scanGuildMessageHistory(guild, { onProgress = null, startedBy = null } = {}) {
   if (activeScans.has(guild.id)) {
     return {
       ok: false,
@@ -232,6 +236,7 @@ async function scanGuildMessageHistory(guild, { onProgress = null } = {}) {
   const recentCutoffMs = startedAt - (65 * 24 * 60 * 60 * 1000);
   const scanState = {
     guildId: guild.id,
+    startedBy: startedBy ? String(startedBy) : null,
     startedAt,
     recentCutoffMs,
     lastActivityAt: startedAt,

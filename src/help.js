@@ -255,7 +255,8 @@ const ADMIN_CATEGORIES = [
     summary: 'Pray/Curse tracking, events & owner adjustments',
     commands: [
       { name: '/setup pc channel|payout|rate', desc: 'Configure Pray/Curse tracking channel, payout channel & cowoncy rate.' },
-      { name: '/pc-event <type> <target> <goal>', desc: 'Start a new Pray/Curse event (flushes unpaid progress into Mail).' },
+      { name: `/pc-payout  (or ${PREFIX}pcpayout / ${PREFIX}pcp)`, desc: 'Open the interactive PC Event payout menu to start/stop paying pending claims.' },
+      { name: '/pc-event <type> <target> <goal>', desc: 'Start a new Pray/Curse event (flushes unpaid progress into Mail & payout queue).' },
       { name: '/pcadd <user> <count>  ·  /pcwipe', desc: 'Credit P/C progress manually or wipe all P/C data & active event (Owner only).' },
       { name: `${PREFIX}ps`, desc: 'Check Pray/Curse progress, claims & earnings.' },
     ],

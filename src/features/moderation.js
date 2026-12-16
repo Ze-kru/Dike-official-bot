@@ -97,7 +97,7 @@ function isModAuthorized(member, cfg, requiredPerm = null, actionKey = null) {
   return false;
 }
 
-function buildStaffActionsPanel(guild, cfg = null) {
+function buildStaffActionsPanel(guild, cfg = null, ownerId = null) {
   cfg = cfg || DB.getConfig(guild.id);
   const actions = getStaffModActions(cfg);
   const sp = getStyleEmoji(cfg, 'sparkle', 'softFlare');
@@ -118,7 +118,7 @@ function buildStaffActionsPanel(guild, cfg = null) {
     const line = `${icon}   **${meta.label}**\n-# ${meta.desc}`;
 
     const btn = new ButtonBuilder()
-      .setCustomId(`modact:toggle:${guild.id}:${key}`)
+      .setCustomId(`modact:toggle:${guild.id}:${ownerId || '0'}:${key}`)
       .setLabel(allowed ? 'On' : 'Off')
       .setStyle(allowed ? ButtonStyle.Success : ButtonStyle.Secondary);
     const emojiObj = parseEmojiObject(icon);
@@ -143,8 +143,19 @@ function buildStaffActionsPanel(guild, cfg = null) {
 
 async function handleStaffActionToggleButton(interaction) {
   if (!interaction.isButton() || !interaction.customId?.startsWith('modact:toggle:')) return false;
-  const [, , guildId, actionKey] = interaction.customId.split(':');
+  const parts = interaction.customId.split(':');
+  const guildId = parts[2];
+  const ownerId = parts.length >= 5 ? parts[3] : null;
+  const actionKey = parts.length >= 5 ? parts[4] : parts[3];
   if (!interaction.guild || interaction.guild.id !== guildId || !STAFF_ACTION_META[actionKey]) return true;
+
+  if (ownerId && ownerId !== '0' && interaction.user.id !== ownerId) {
+    await replyV2(interaction, v2Notice(`❌ Only <@${ownerId}> can use this menu. Run \`/setup action\` yourself.`, COLOR_DANGER), {
+      ephemeral: true,
+      allowedMentions: { parse: [] },
+    });
+    return true;
+  }
 
   const cfg = DB.getConfig(guildId);
   if (!isModAdmin(interaction.member, cfg)) {
@@ -156,7 +167,7 @@ async function handleStaffActionToggleButton(interaction) {
   const nextMap = { ...cur, [actionKey]: !cur[actionKey] };
   DB.setConfigField(guildId, 'mod_staff_actions', nextMap);
 
-  await interaction.update(v2Payload(buildStaffActionsPanel(interaction.guild), {
+  await interaction.update(v2Payload(buildStaffActionsPanel(interaction.guild, null, ownerId || interaction.user.id), {
     allowedMentions: { parse: [] },
     guildId,
   })).catch(() => {});

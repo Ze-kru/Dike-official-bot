@@ -183,7 +183,7 @@ async function handleSetupModAndLogsSlash(interaction, group, sub) {
       if (allowed !== null) {
         return replyV2(interaction, v2Notice('❌ Pick an `action` when specifying `allowed`, or omit both options to open the interactive panel.'), { ephemeral: true });
       }
-      return replyV2(interaction, buildStaffActionsPanel(interaction.guild, cfg), {
+      return replyV2(interaction, buildStaffActionsPanel(interaction.guild, cfg, interaction.user.id), {
         ephemeral: true,
         allowedMentions: { parse: [] },
       });
@@ -195,7 +195,7 @@ async function handleSetupModAndLogsSlash(interaction, group, sub) {
     const current = getStaffModActions(cfg);
     const nextVal = allowed !== null ? allowed : !current[actionKey];
     DB.setConfigField(gid, 'mod_staff_actions', { ...current, [actionKey]: nextVal });
-    return replyV2(interaction, buildStaffActionsPanel(interaction.guild), {
+    return replyV2(interaction, buildStaffActionsPanel(interaction.guild, null, interaction.user.id), {
       ephemeral: true,
       allowedMentions: { parse: [] },
     });

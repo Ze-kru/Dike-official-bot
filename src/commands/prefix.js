@@ -24,7 +24,7 @@ const {
 const {
   scanGuildMessageHistory, buildMessageScanProgressPanel, requestStopMessageScan,
 } = require('../features/messages');
-const { sendPcStatus } = require('../features/prayCurse');
+const { sendPcStatus, openPcPayoutMenu } = require('../features/prayCurse');
 const { sendMailBox } = require('../features/mail');
 const { sendDonationMeCard, sendDonationLeaderboardCard } = require('../features/donations');
 const { sendEarningsCard, sendServerSpendingCard, scanPayoutChannelsHistory } = require('../features/earnings');
@@ -389,6 +389,7 @@ async function handlePrefixCommand(client, message, cfg) {
     const statusMsg = await sendV2(message.channel, v2Notice('⏳ Starting server message scan...'));
     const res = await scanGuildMessageHistory(message.guild, {
       onProgress: (snapshot) => statusMsg?.edit?.(v2Payload(buildMessageScanProgressPanel(snapshot), { allowedMentions: { parse: [] } })).catch(() => {}),
+      startedBy: message.author.id,
     });
     if (res.ok && (!res.stopped || res.savedPartial)) {
       syncGuildLevelsFromMessageStats(gid);
@@ -454,10 +455,15 @@ async function handlePrefixCommand(client, message, cfg) {
     hunt: 'hunt',
     sticky: 'sticky',
     d: 'd',
+    pcpayout: 'pc-payout',
+    pcp: 'pc-payout',
+    'pc-payout': 'pc-payout',
+    pc: 'pc-payout',
   };
   const STAFF_COMMANDS = new Set([
     'ahelp', 'setup', 'v', 'pending', 'vs', 'vouchstatus',
     'banned', 'paid', 'vouched', 'hunt', 'lotto', 'sticky', 'd',
+    'pcpayout', 'pcp', 'pc-payout', 'pc',
   ]);
   if (BOSS_LOCK_COMMANDS.has(command)) {
     if (!hasCommandAccess(message.member, cfg, 'boss-lock')) return;
@@ -473,6 +479,13 @@ async function handlePrefixCommand(client, message, cfg) {
 
   if (command === 'd') {
     return handleDividerCommand(message, args);
+  }
+
+  if (command === 'pcpayout' || command === 'pcp' || command === 'pc-payout' || (command === 'pc' && (args[0] || '').toLowerCase() === 'payout')) {
+    return openPcPayoutMenu(message, message.author);
+  }
+  if (command === 'pc') {
+    return sendV2(message.channel, v2Notice(`❌ Usage: \`${PREFIX}pcpayout\` (or \`${PREFIX}pc payout\`) to open the Pray/Curse payout queue menu.`));
   }
 
   if (command === 'ahelp') {

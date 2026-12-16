@@ -21,7 +21,7 @@ const {
   handleVerifiedGrindUserMessage, handleVerifiedGrindBotMessage,
 } = require('./src/features/verifiedGrind');
 const { catchUpHuntPayoutAnnouncements } = require('./src/features/huntAnnounce');
-const { handlePcBotConfirmation } = require('./src/features/prayCurse');
+const { handlePcBotConfirmation, handlePcPayoutOwOConfirmation } = require('./src/features/prayCurse');
 const { HUNT_ALIASES, recordHunter, handleHuntEventConfirmation } = require('./src/features/huntEvent');
 const { handleLotteryEntry } = require('./src/features/lottery');
 const { handleLiveDonationMessage } = require('./src/features/donations');
@@ -202,6 +202,9 @@ client.on('messageCreate', async (message) => {
     void handleVerifiedGrindBotMessage(message, cfg).catch(err =>
       console.error('[VerifiedGrind] Bot snapshot error:', err?.message || err)
     );
+    void handlePcPayoutOwOConfirmation(client, message, message.guild).catch(err =>
+      console.error('[PC Payout] OwO confirm error:', err?.message || err)
+    );
   }
 
   // Lottery entry confirmation watcher
@@ -348,6 +351,9 @@ client.on('messageUpdate', async (oldMessage, newMessage) => {
         await handleOwOBossMessage(client, full).catch(() => {});
         await handleOwOEconMessage(full, cfg).catch(() => {});
         await handleVerifiedGrindBotMessage(full, cfg).catch(() => {});
+        await handlePcPayoutOwOConfirmation(client, full, newMessage.guild).catch(err =>
+          console.error('[PC Payout] OwO edit confirm error:', err?.message || err)
+        );
       }
     }
     return;

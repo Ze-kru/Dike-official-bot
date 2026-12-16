@@ -1476,8 +1476,8 @@ async function handleDraftInteraction(interaction) {
       ephemeral: true,
     });
   }
-  if (interaction.user.id !== draft.hostId && !canManageGiveaway(interaction.member)) {
-    return replyV2(interaction, v2Notice('❌ Only the creator of this draft can edit it.'), { ephemeral: true });
+  if (interaction.user.id !== draft.hostId) {
+    return replyV2(interaction, v2Notice('❌ Only the creator of this draft can interact with it.'), { ephemeral: true });
   }
   draft.updatedAt = Date.now();
 

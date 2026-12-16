@@ -54,8 +54,9 @@ function emptyState() {
     econ_gifts: [],      // array of { id, guild_id, sender_id, sender_name, recipient_id, recipient_name, recipient_avatar, amount, note, owner_gift, created_at, unwrapped_at, thanked_at }
     giveaways: [],       // array of Dike giveaways
     giveaway_templates: [], // array of saved giveaway templates
+    pc_payouts: [],      // array of pray/curse pending & paid payout queue entries
     verified_grind: {},  // guildId -> { baselines: { [userId]: {...} }, sections: [...], reminders: { [userId]: {...} } }
-    _nextId: { vouch_pending: 1, unban_pending: 1, bump_log: 1, ghost_ping: 1, owoweekly_pending: 1, mail_claims: 1, mod_appeals: 1, econ_transactions: 1, econ_mails: 1, econ_gifts: 1, giveaways: 1, giveaway_templates: 1 },
+    _nextId: { vouch_pending: 1, unban_pending: 1, bump_log: 1, ghost_ping: 1, owoweekly_pending: 1, mail_claims: 1, mod_appeals: 1, econ_transactions: 1, econ_mails: 1, econ_gifts: 1, giveaways: 1, giveaway_templates: 1, pc_payouts: 1 },
   };
 }
 
@@ -479,7 +480,73 @@ function getAllPcEntries(guildId) {
 // callers only clear the event-related fields separately.
 function wipePcProgress(guildId) {
   state.pc_progress = state.pc_progress.filter(e => e.guild_id !== guildId);
+  state.pc_payouts = (state.pc_payouts || []).filter(e => e.guild_id !== guildId);
   save();
+}
+
+function addPcPendingPayout({ guildId, userId, targetId = null, pcType = 'pray', pcGoal = 0, count = 0, amount = 0, source = 'claim' }) {
+  state.pc_payouts ||= [];
+  const entry = {
+    id: nextId('pc_payouts'),
+    guild_id: guildId,
+    user_id: String(userId),
+    target_id: targetId ? String(targetId) : null,
+    pc_type: pcType || 'pray',
+    pc_goal: Number(pcGoal) || 0,
+    count: Number(count) || 0,
+    amount: Math.max(0, Math.floor(Number(amount) || 0)),
+    source,
+    created_at: Date.now(),
+    paid_at: null,
+    paid_by: null,
+  };
+  state.pc_payouts.push(entry);
+  save();
+  return entry;
+}
+
+function getPcPendingPayouts(guildId) {
+  return (state.pc_payouts || [])
+    .filter(p => p.guild_id === guildId && !p.paid_at)
+    .sort((a, b) => a.id - b.id);
+}
+
+function getPcPayoutById(id) {
+  return (state.pc_payouts || []).find(p => p.id === Number(id)) || null;
+}
+
+function getPcPayoutStats(guildId) {
+  const all = (state.pc_payouts || []).filter(p => p.guild_id === guildId);
+  const pending = all.filter(p => !p.paid_at).sort((a, b) => a.id - b.id);
+  const paid = all.filter(p => Boolean(p.paid_at));
+  return {
+    pending,
+    pendingCount: pending.length,
+    pendingAmount: pending.reduce((acc, p) => acc + (p.amount || 0), 0),
+    paidCount: paid.length,
+    paidAmount: paid.reduce((acc, p) => acc + (p.amount || 0), 0),
+  };
+}
+
+function markPcPayoutPaid(id, paidBy = null) {
+  const entry = getPcPayoutById(id);
+  if (!entry || entry.paid_at) return null;
+  entry.paid_at = Date.now();
+  entry.paid_by = paidBy ? String(paidBy) : null;
+  save();
+  return entry;
+}
+
+function findMatchingPcPendingPayout(guildId, userId, amount = null) {
+  const pending = getPcPendingPayouts(guildId).filter(p => p.user_id === String(userId));
+  if (!pending.length) return null;
+  if (amount !== null && amount !== undefined) {
+    const exact = pending.find(p => p.amount === Number(amount));
+    if (exact) return exact;
+    const gte = pending.find(p => Number(amount) >= p.amount);
+    if (gte) return gte;
+  }
+  return pending[0];
 }
 
 // ── Vouch DM Reminder Preference ─────────────────────────────
@@ -1782,6 +1849,7 @@ module.exports = {
   getOwoWeeklyDuration, addOwoWeeklyPending, getOwoWeeklyPendingForPlayer, getAllOwoWeeklyPending, deleteOwoWeeklyPending,
   markOwoWeeklyHandled, isOwoWeeklyHandled, pruneOwoWeeklyHandled,
   getPcEntry, incrementPc, markPcAwaitingClaim, claimPc, addPcEarned, resetPcProgressCounts, getAllPcEntries, wipePcProgress,
+  addPcPendingPayout, getPcPendingPayouts, getPcPayoutById, getPcPayoutStats, markPcPayoutPaid, findMatchingPcPendingPayout,
   getVouchReminder, setVouchReminder,
   getHuntEntry, addHuntEarnings, claimHunt,
   getDividers, setDividers, addDivider, getRandomDivider,

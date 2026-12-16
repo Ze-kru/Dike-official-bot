@@ -309,8 +309,12 @@ async function handleDiceButton(interaction) {
   }
 
   if (action === 'begin' || action === 'cancel') {
-    if (!hasCommandAccess(interaction.member, cfg, 'minigame')) {
-      return replyV2(interaction, v2Notice(`${cross}   Only staff can start or cancel this minigame.`, COLOR_DANGER), { ephemeral: true });
+    if (interaction.user.id !== game.startedBy) {
+      return replyV2(
+        interaction,
+        v2Notice(`${cross}   Only <@${game.startedBy}> (who started this minigame) can press this button.`, COLOR_DANGER),
+        { ephemeral: true, allowedMentions: { parse: [] } }
+      );
     }
     if (action === 'cancel') {
       game.ended = true;
@@ -612,8 +616,12 @@ async function handleGuessButton(interaction) {
     return replyV2(interaction, v2Notice(`${cross}   This Guess the Number game has already ended.`, COLOR_DANGER), { ephemeral: true });
   }
 
-  if (!hasCommandAccess(interaction.member, cfg, 'minigame')) {
-    return replyV2(interaction, v2Notice(`${cross}   Only staff can start or cancel this minigame.`, COLOR_DANGER), { ephemeral: true });
+  if (interaction.user.id !== game.starterId) {
+    return replyV2(
+      interaction,
+      v2Notice(`${cross}   Only <@${game.starterId}> (who started this minigame) can press this button.`, COLOR_DANGER),
+      { ephemeral: true, allowedMentions: { parse: [] } }
+    );
   }
 
   if (action === 'cancel') {

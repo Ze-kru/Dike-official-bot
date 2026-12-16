@@ -1,7 +1,7 @@
 'use strict';
 
 const DB = require('../../db');
-const { COLOR_DANGER } = require('../constants');
+const { DROP_PING_ROLE_ID, COLOR_DANGER } = require('../constants');
 const {
   fmt, getEmoji, getStyleEmoji, getEmbedColor, parseEmojiObject, spacedTitle, spacedSubtitle,
   loopDivider, getPTDateParts, listDayKeys, todayKey, isOwner,
@@ -14,7 +14,7 @@ const { getDonationTiers } = require('./donations');
 const { getMemberLevelSnapshot, formatLevelProgressBar, grantLevel5RoleIfEligible, MAX_LEVEL } = require('./leveling');
 const { hasServerTag } = require('./vanityTag');
 const { getSelfRolesConfig, resolveButtonEmoji, resolveRoleEmojiString } = require('./selfRoles');
-const { getSyncedWallet, buildEconomySectionBody } = require('./economy');
+const { getSyncedWallet, buildEconomySectionBody, getEconConfig } = require('./economy');
 
 function getLastNDaysKeys(days = 60, atMs = Date.now()) {
   const end = getPTDateParts(atMs);
@@ -29,10 +29,21 @@ function getLastNDaysKeys(days = 60, atMs = Date.now()) {
 function hasProfilePerkAccess(guild, member, cfg, sr) {
   if (!member) return false;
   if (member.premiumSinceTimestamp) return true;
+  if (guild.roles.premiumSubscriberRole && member.roles?.cache?.has(guild.roles.premiumSubscriberRole.id)) return true;
   if (cfg?.boost_role_id && member.roles?.cache?.has(cfg.boost_role_id)) return true;
+  if (DB.getBoostMemberState(guild.id, member.id)?.manual_grant) return true;
   const reqs = sr?.requiredRoleIds || [];
-  if (!reqs.length) return true;
-  return reqs.some(rid => member.roles?.cache?.has(rid));
+  if (reqs.some(rid => member.roles?.cache?.has(rid))) return true;
+  const donorTiers = getDonationTiers(cfg);
+  return donorTiers.some(t => t.threshold >= 250_000 && member.roles?.cache?.has(t.roleId));
+}
+
+function resolvePerkChannelsText(cfg) {
+  const donoCh = cfg?.donation_channel_id ? `<#${cfg.donation_channel_id}>` : '<#1522486472287060059>';
+  const boostPerksCh = cfg?.boost_perks_channel_id
+    ? `<#${cfg.boost_perks_channel_id}>`
+    : (cfg?.boost_channel_id ? `<#${cfg.boost_channel_id}>` : '<#1570934687264809110>');
+  return { donoCh, boostPerksCh };
 }
 
 function resolveDonorTierLabel(guild, member, cfg, totalDonated) {
@@ -90,17 +101,12 @@ function buildProfileTabRow(guildId, userId, activeTab, hasPerkAccess, disabled 
       .setLabel('Settings')
       .setStyle(activeTab === 'settings' ? ButtonStyle.Primary : ButtonStyle.Secondary)
       .setDisabled(disabled || activeTab === 'settings'),
+    new ButtonBuilder()
+      .setCustomId(`prof:tab:perk:${guildId}:${userId}`)
+      .setLabel(hasPerkAccess ? 'Perk' : '🔒 Perk')
+      .setStyle(activeTab === 'perk' ? ButtonStyle.Primary : ButtonStyle.Secondary)
+      .setDisabled(disabled || activeTab === 'perk'),
   );
-
-  if (hasPerkAccess) {
-    row.addComponents(
-      new ButtonBuilder()
-        .setCustomId(`prof:tab:perk:${guildId}:${userId}`)
-        .setLabel('Perk')
-        .setStyle(activeTab === 'perk' ? ButtonStyle.Primary : ButtonStyle.Secondary)
-        .setDisabled(disabled || activeTab === 'perk')
-    );
-  }
   return row.toJSON();
 }
 
@@ -108,8 +114,10 @@ function buildProfileComponents(guild, user, member, activeTab = 'overview', dis
   const gid = guild.id;
   const cfg = DB.getConfig(gid);
   const sr = getSelfRolesConfig(gid);
+  const econCfg = getEconConfig(gid);
+  const dropRoleId = econCfg?.drop_role_id || DROP_PING_ROLE_ID;
   const hasPerkAccess = hasProfilePerkAccess(guild, member, cfg, sr);
-  const safeTab = activeTab === 'perk' && !hasPerkAccess ? 'overview' : activeTab;
+  const safeTab = ['overview', 'economy', 'settings', 'perk'].includes(activeTab) ? activeTab : 'overview';
 
   const sp = getStyleEmoji(cfg, 'sparkle', 'softFlare');
   const st = getStyleEmoji(cfg, 'starOut', 'softStarGlow');
@@ -117,39 +125,60 @@ function buildProfileComponents(guild, user, member, activeTab = 'overview', dis
   const cw = getEmoji(cfg, 'cowoncy');
   const yes = getEmoji(cfg, 'checkBlk');
   const no = getEmoji(cfg, 'cross');
+  const lock = getEmoji(cfg, 'lock');
+  const ub = getEmoji(cfg, 'utilityBoosting');
   const displayName = member?.displayName || user.username;
   const avatarUrl = (member || user).displayAvatarURL({ extension: 'png', size: 256 });
   const accent = getEmbedColor(cfg);
 
   if (safeTab === 'settings') {
-    const pings = (sr.pings || []).slice(0, 10);
-    const header = `## ${spacedTitle(cfg, `${displayName} · Ping Settings`, 'bell')}\n> ${spacedSubtitle(cfg, 'Toggle your notification ping roles on the right')}`;
+    const bill = getEmoji(cfg, 'dikebill');
+    const otherPings = (sr.pings || []).filter(p => p.roleId !== dropRoleId).slice(0, 15);
+    const header = `## ${spacedTitle(cfg, `${displayName} · Ping Settings`, 'bell')}\n> ${spacedSubtitle(cfg, 'Toggle your coin drop & server notification pings')}`;
     const inner = [
       v2Text(header),
       v2Separator(true, 1),
     ];
 
-    if (!pings.length) {
-      inner.push(v2Text('*No ping roles configured in `/roles`.*'));
-    } else {
-      // Keep total V2 component count <= 40 (1 container + 1 header + 1 sep + 10*3 sections + 1 sep + 4 row = 38 <= 40)
-      for (const p of pings) {
+    // Featured Dike Coin Drop Ping toggle section
+    const dropEquipped = Boolean(member?.roles?.cache?.has(dropRoleId));
+    const dropBtn = new ButtonBuilder()
+      .setCustomId(`prof:ping:${gid}:${user.id}:${dropRoleId}`)
+      .setLabel(dropEquipped ? 'On' : 'Get')
+      .setStyle(dropEquipped ? ButtonStyle.Success : ButtonStyle.Secondary)
+      .setDisabled(disabled);
+    const dropEmoji = parseEmojiObject(bill);
+    if (dropEmoji) {
+      try { dropBtn.setEmoji(dropEmoji); } catch (_) {}
+    }
+    inner.push(v2Section([`${bill}   <@&${dropRoleId}> — *Dike Coin free drop alerts*`], dropBtn.toJSON()));
+
+    if (otherPings.length) {
+      inner.push(v2Separator(true, 1));
+      const pad = idx => String(idx + 1).padStart(2, '0');
+      const pingLines = otherPings.map((p, i) => {
         const equipped = Boolean(member?.roles?.cache?.has(p.roleId));
         const icon = resolveRoleEmojiString(p, cfg);
         const desc = p.desc ? ` — *${p.desc}*` : '';
-        const line = `${icon}   <@&${p.roleId}>${desc}`;
+        return `\`${pad(i)}.\`  ${icon}   <@&${p.roleId}>${desc}${equipped ? '  *(On)*' : ''}`;
+      }).join('\n');
+      inner.push(v2Text(pingLines));
 
+      const pingBtns = otherPings.map((p, i) => {
+        const equipped = Boolean(member?.roles?.cache?.has(p.roleId));
         const btn = new ButtonBuilder()
           .setCustomId(`prof:ping:${gid}:${user.id}:${p.roleId}`)
-          .setLabel(equipped ? 'On' : 'Get')
+          .setLabel(pad(i))
           .setStyle(equipped ? ButtonStyle.Success : ButtonStyle.Secondary)
           .setDisabled(disabled);
-
         const btnEmoji = resolveButtonEmoji(p, cfg);
         if (btnEmoji) {
           try { btn.setEmoji(btnEmoji); } catch (_) {}
         }
-        inner.push(v2Section([line], btn.toJSON()));
+        return btn;
+      });
+      for (let i = 0; i < pingBtns.length; i += 5) {
+        inner.push(new ActionRowBuilder().addComponents(pingBtns.slice(i, i + 5)).toJSON());
       }
     }
 
@@ -176,6 +205,7 @@ function buildProfileComponents(guild, user, member, activeTab = 'overview', dis
 
   if (safeTab === 'perk') {
     const exclusives = (sr.exclusives || []).slice(0, 10);
+    const { donoCh, boostPerksCh } = resolvePerkChannelsText(cfg);
     const header = `## ${spacedTitle(cfg, `${displayName} · Gradient Perks`, 'ribbonW')}\n> ${spacedSubtitle(cfg, 'U Donator & Booster gradient color roles')}`;
     const inner = [
       v2Text(header),
@@ -185,7 +215,11 @@ function buildProfileComponents(guild, user, member, activeTab = 'overview', dis
     if (!exclusives.length) {
       inner.push(v2Text('*No gradient roles configured yet.*'));
     } else {
-      inner.push(v2Text(`-# Click **Equip** to apply a gradient role, or click **Equipped** again to remove it.`));
+      inner.push(v2Text(
+        hasPerkAccess
+          ? `-# Click **Equip** to apply a gradient role, or click **Equipped** again to remove it.`
+          : `${lock}   **Donor & Booster Exclusive** — Donate **250K+** in ${donoCh} or **Boost the server** (see ${boostPerksCh}) to unlock equipping these gradient color roles!`
+      ));
       for (const e of exclusives) {
         const equipped = Boolean(member?.roles?.cache?.has(e.roleId));
         const line = `${equipped ? yes : st}   <@&${e.roleId}>${equipped ? ' *(Equipped)*' : ''}`;
@@ -314,7 +348,8 @@ async function handleProfileButtonInteraction(interaction) {
   }
 
   if (action === 'ping') {
-    const valid = sr.pings.some(p => p.roleId === targetRoleId);
+    const dropRoleId = getEconConfig(guildId)?.drop_role_id || DROP_PING_ROLE_ID;
+    const valid = targetRoleId === dropRoleId || sr.pings.some(p => p.roleId === targetRoleId);
     const role = valid
       ? (guild.roles.cache.get(targetRoleId) || await guild.roles.fetch(targetRoleId).catch(() => null))
       : null;
@@ -340,10 +375,22 @@ async function handleProfileButtonInteraction(interaction) {
 
   if (action === 'perk') {
     if (!hasProfilePerkAccess(guild, member, cfg, sr)) {
+      const { donoCh, boostPerksCh } = resolvePerkChannelsText(cfg);
+      const cw = getEmoji(cfg, 'cowoncy');
+      const ub = getEmoji(cfg, 'utilityBoosting');
+      const lock = getEmoji(cfg, 'lock');
       await replyV2(
         interaction,
-        v2Notice('❌ Exclusive gradient roles are reserved for **U Donator** and **Server Boosters**.', COLOR_DANGER),
-        { ephemeral: true, guildId }
+        v2Panel({
+          title: spacedTitle(cfg, 'Unlock Gradient Color Perks', 'ribbonW'),
+          body:
+            `${lock}   Exclusive gradient roles like <@&${targetRoleId}> are for **Donors** and **Server Boosters**!\n\n` +
+            `${cw}   **Donate 250K+** in ${donoCh} to unlock **Donor Perks** & gradient color roles.\n` +
+            `${ub}   **Boost the Server** — check ${boostPerksCh} for all booster perks & gradient access!`,
+          footer: 'Once you donate or boost, tap Equip here anytime!',
+          accentColor: getEmbedColor(cfg),
+        }),
+        { ephemeral: true, allowedMentions: { parse: [] }, guildId }
       );
       return true;
     }

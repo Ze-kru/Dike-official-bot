@@ -1,13 +1,21 @@
 'use strict';
 
+const crypto = require('node:crypto');
 const { ComponentType } = require('discord.js');
 const DB = require('../../db');
-const { COLOR_SUCCESS, COLOR_WARNING } = require('../constants');
-const { fmt, getEmoji, getStyleEmoji, getBanner, getEmbedColor, spacedTitle, spacedSubtitle, loopDivider, reactWithCustomEmoji } = require('../utils');
+const { COLOR_SUCCESS, COLOR_WARNING, COLOR_DANGER } = require('../constants');
+const {
+  fmt, getEmoji, getStyleEmoji, getBanner, getEmbedColor,
+  spacedTitle, spacedSubtitle, loopDivider, reactWithCustomEmoji, parseOwOConfirmation,
+} = require('../utils');
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle,
   v2Panel, v2Notice, v2Payload, sendV2, replyV2,
 } = require('../v2');
+
+const activePcPayoutSessions = new Map(); // sessionId -> session state
+const processedPcPayoutMessages = new Set(); // OwO message IDs handled by queue
+const PC_PAYOUT_SESSION_TTL_MS = 2 * 60 * 60 * 1000;
 
 function pcActionWord(type) {
   return type === 'curse' ? 'curses' : 'prays';
@@ -26,6 +34,19 @@ async function claimPcReward(guild, userId) {
     .filter(m => m.kind === 'praycurse' && m.target_id === cfg.pc_event_target_id && m.pc_type === cfg.pc_event_type);
   for (const m of mailItems) DB.markMailClaimed(m.id);
 
+  const pendingRec = rate > 0
+    ? DB.addPcPendingPayout({
+        guildId: guild.id,
+        userId,
+        targetId: cfg.pc_event_target_id,
+        pcType: cfg.pc_event_type,
+        pcGoal: cfg.pc_event_goal,
+        count: entry.count,
+        amount: rate,
+        source: 'claim',
+      })
+    : null;
+
   const payoutCh = cfg.pc_payout_channel_id
     ? (guild.channels.cache.get(cfg.pc_payout_channel_id) || await guild.channels.fetch(cfg.pc_payout_channel_id).catch(() => null))
     : null;
@@ -35,6 +56,7 @@ async function claimPcReward(guild, userId) {
     await sendV2(payoutCh, v2Panel({
       title: spacedTitle(cfg, 'Pray/Curse Reward Claimed', 'pcevent'),
       body:
+        (pendingRec ? `${sp}   **Pending ID** ⋮ **#${pendingRec.id}**\n` : '') +
         `${sp}   **Player** ⋮ <@${userId}>\n` +
         `${sp}   **Completed** ⋮ **${cfg.pc_event_goal}** ${pcActionWord(cfg.pc_event_type)} on <@${cfg.pc_event_target_id}>\n\n` +
         `${loopDivider(cfg)}\n` +
@@ -43,7 +65,8 @@ async function claimPcReward(guild, userId) {
     }), { allowedMentions: { users: [cfg.pc_event_target_id] } });
   }
 
-  return { rate, goal: cfg.pc_event_goal };
+  await refreshOpenPcPayoutMenusForGuild(guild);
+  return { rate, goal: cfg.pc_event_goal, pendingId: pendingRec?.id || null };
 }
 
 async function claimMailPcReward(guild, mailClaimId, requestingUserId) {
@@ -69,6 +92,19 @@ async function claimMailPcReward(guild, mailClaimId, requestingUserId) {
 
   DB.markMailClaimed(item.id);
 
+  const pendingRec = (item.amount || 0) > 0
+    ? DB.addPcPendingPayout({
+        guildId: guild.id,
+        userId: requestingUserId,
+        targetId: item.target_id,
+        pcType: item.pc_type,
+        pcGoal: item.pc_goal || item.count,
+        count: item.count || item.pc_goal,
+        amount: item.amount || 0,
+        source: 'mail',
+      })
+    : null;
+
   const payoutCh = cfg?.pc_payout_channel_id
     ? (guild.channels.cache.get(cfg.pc_payout_channel_id) || await guild.channels.fetch(cfg.pc_payout_channel_id).catch(() => null))
     : null;
@@ -78,6 +114,7 @@ async function claimMailPcReward(guild, mailClaimId, requestingUserId) {
     await sendV2(payoutCh, v2Panel({
       title: spacedTitle(cfg, 'Pray/Curse Reward Claimed (Mail)', 'pcevent'),
       body:
+        (pendingRec ? `${sp}   **Pending ID** ⋮ **#${pendingRec.id}**\n` : '') +
         `${sp}   **Player** ⋮ <@${requestingUserId}>\n` +
         `${sp}   **Completed** ⋮ **${item.count || item.pc_goal}** ${pcActionWord(item.pc_type)} on <@${item.target_id}>\n\n` +
         `${loopDivider(cfg)}\n` +
@@ -86,7 +123,8 @@ async function claimMailPcReward(guild, mailClaimId, requestingUserId) {
     }), { allowedMentions: { users: item.target_id ? [item.target_id] : [] } });
   }
 
-  return { rate: item.amount || 0, goal: item.pc_goal || item.count };
+  await refreshOpenPcPayoutMenusForGuild(guild);
+  return { rate: item.amount || 0, goal: item.pc_goal || item.count, pendingId: pendingRec?.id || null };
 }
 
 function getMailPcClaimRows(guildId, userId) {
@@ -207,10 +245,23 @@ async function finalizePcEvent(guild, type, targetId, amount) {
       for (const e of leftover) {
         const payout = Math.round((e.count / goal) * rate);
         DB.addPcEarned(guild.id, e.user_id, payout);
+        const pendingRec = payout > 0
+          ? DB.addPcPendingPayout({
+              guildId: guild.id,
+              userId: e.user_id,
+              targetId: cfg.pc_event_target_id,
+              pcType: cfg.pc_event_type,
+              pcGoal: goal,
+              count: e.count,
+              amount: payout,
+              source: 'flush',
+            })
+          : null;
         if (ch) {
           await sendV2(ch, v2Panel({
             title: '📦  Prorated Event Flush',
             body:
+              (pendingRec ? `**Pending ID** ⋮ **#${pendingRec.id}**\n` : '') +
               `**Player** ⋮ <@${e.user_id}>\n` +
               `**Progress** ⋮ **${e.count}** ${actionWord} on <@${cfg.pc_event_target_id}>\n\n` +
               `**Pay command** ⋮ \`owo give <@${e.user_id}> ${payout}\``,
@@ -293,6 +344,405 @@ async function confirmPcEventInteraction(interaction, type, targetId, amount) {
   });
 }
 
+// ── Interactive PC Event Payout Host Menu ───────────────────────
+function cleanupExpiredPcPayoutSessions() {
+  const cutoff = Date.now() - PC_PAYOUT_SESSION_TTL_MS;
+  for (const [id, s] of activePcPayoutSessions.entries()) {
+    if ((s.updatedAt || 0) < cutoff) activePcPayoutSessions.delete(id);
+  }
+}
+
+function buildPcPayoutPromptCard(guild, cfg, item, { remainingCount = 1, totalPendingAmount = 0, hostId = null } = {}) {
+  const sp = getStyleEmoji(cfg, 'sparkle', 'softBowTwin');
+  return v2Panel({
+    title: spacedTitle(cfg, `Pray/Curse Payout Due (#${item.id})`, 'pcevent'),
+    body:
+      `${sp}   **Pending ID** ⋮ **#${item.id}**\n` +
+      `${sp}   **Player** ⋮ <@${item.user_id}>\n` +
+      `${sp}   **Completed** ⋮ **${item.count || item.pc_goal || cfg?.pc_event_goal || '?'}** ${pcActionWord(item.pc_type || cfg?.pc_event_type)} on ${item.target_id ? `<@${item.target_id}>` : '*target*'}\n\n` +
+      `${loopDivider(cfg)}\n` +
+      `**Pay command** ⋮ \`owo give <@${item.user_id}> ${item.amount}\``,
+    footer: `${remainingCount} pending (${fmt(totalPendingAmount)} cowoncy total)${hostId ? ' · Run owo give above to auto-advance' : ''}`,
+    accentColor: COLOR_WARNING,
+  });
+}
+
+function buildPcPayoutDoneCard(guild, cfg, session, stats = null) {
+  const check = getEmoji(cfg, 'vouched');
+  const sp = getStyleEmoji(cfg, 'sparkle', 'softBowTwin');
+  const cw = getEmoji(cfg, 'cowoncy');
+  return v2Panel({
+    title: spacedTitle(cfg, 'All Pray/Curse Payouts Paid!', 'pcevent'),
+    body:
+      `${check}   **All payouts are paid** — there are **0** pending payouts left!\n\n` +
+      `${sp}   **Paid This Session** ⋮ **${fmt(session.paidInSession)}** payout(s) (**${fmt(session.paidAmountInSession)}** ${cw})\n` +
+      `${sp}   **Host** ⋮ <@${session.hostId}>` +
+      (stats ? `\n${sp}   **All-Time Paid** ⋮ **${fmt(stats.paidCount)}** (**${fmt(stats.paidAmount)}** ${cw})` : '') +
+      `\n\n${loopDivider(cfg)}`,
+    footer: 'Payout queue cleared',
+    accentColor: COLOR_SUCCESS,
+  });
+}
+
+function buildPcPayoutMenuPanel(guild, session, disabled = false) {
+  const cfg = DB.getConfig(guild.id);
+  const stats = DB.getPcPayoutStats(guild.id);
+  const sp = getStyleEmoji(cfg, 'sparkle', 'softBowTwin');
+  const st = getStyleEmoji(cfg, 'starOut', 'softStarGlow');
+  const cw = getEmoji(cfg, 'cowoncy');
+
+  let statusText = '⏸️ Idle *(press **Start** to begin)*';
+  let accent = getEmbedColor(cfg);
+  if (session.active) {
+    statusText = session.currentItemId
+      ? `🟢 Paying Active *(currently on **#${session.currentItemId}**)*`
+      : '🟢 Paying Active';
+    accent = COLOR_WARNING;
+  } else if (stats.pendingCount === 0) {
+    statusText = '✅ All Payouts Paid *(0 pending)*';
+    accent = COLOR_SUCCESS;
+  } else if (session.stopped) {
+    statusText = '⏹️ Stopped *(press **Start** to resume)*';
+  }
+
+  const eventSummary = cfg?.pc_event_target_id
+    ? `**${cfg.pc_event_type}** on <@${cfg.pc_event_target_id}> · Goal **${fmt(cfg.pc_event_goal || 0)}** · Rate **${fmt(cfg.pc_rate || 0)}** ${cw}`
+    : `*No active event* · Rate **${fmt(cfg?.pc_rate || 0)}** ${cw}`;
+
+  const previewLines = stats.pending.length
+    ? stats.pending.slice(0, 6).map(p => {
+        const curMark = session.active && p.id === session.currentItemId ? '▶ ' : '• ';
+        return `${curMark}**#${p.id}** ⋮ <@${p.user_id}> — **${fmt(p.amount)}** ${cw}`;
+      }).join('\n') + (stats.pending.length > 6 ? `\n*...and ${stats.pending.length - 6} more pending*` : '')
+    : '*No pending payouts right now.*';
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`pc_pay:start:${session.id}`)
+      .setLabel(session.stopped && stats.pendingCount > 0 ? '▶ Resume' : '▶ Start')
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(disabled || session.active || stats.pendingCount === 0),
+    new ButtonBuilder()
+      .setCustomId(`pc_pay:stop:${session.id}`)
+      .setLabel('⏹ Stop')
+      .setStyle(ButtonStyle.Danger)
+      .setDisabled(disabled || !session.active),
+    new ButtonBuilder()
+      .setCustomId(`pc_pay:skip:${session.id}`)
+      .setLabel('⏭ Next')
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(disabled || !session.active || stats.pendingCount <= 1),
+    new ButtonBuilder()
+      .setCustomId(`pc_pay:refresh:${session.id}`)
+      .setLabel('🔄 Refresh')
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(disabled),
+  );
+
+  return v2Panel({
+    title: spacedTitle(cfg, 'Pray/Curse Payout Menu', 'pcevent'),
+    subtitle: spacedSubtitle(cfg, 'Host Interactive Queue Control'),
+    sections: [
+      `${sp}   **Host** ⋮ <@${session.hostId}>\n` +
+      `${sp}   **Status** ⋮ ${statusText}\n` +
+      `${sp}   **Event Info** ⋮ ${eventSummary}\n` +
+      `${sp}   **Payout Channel** ⋮ ${cfg?.pc_payout_channel_id ? `<#${cfg.pc_payout_channel_id}>` : `<#${session.channelId}>`}`,
+      `${st}   **Pending Payouts** ⋮ **${fmt(stats.pendingCount)}**\n` +
+      `${st}   **Total Pending Amount** ⋮ **${fmt(stats.pendingAmount)}** ${cw}\n` +
+      `${st}   **Paid This Session** ⋮ **${fmt(session.paidInSession)}** (**${fmt(session.paidAmountInSession)}** ${cw})\n` +
+      `${st}   **All-Time Paid** ⋮ **${fmt(stats.paidCount)}** (**${fmt(stats.paidAmount)}** ${cw})`,
+      `### ${getEmoji(cfg, 'pcevent')}   ·   ***Pending Queue***\n${previewLines}\n\n${loopDivider(cfg)}`,
+    ],
+    innerRows: [row],
+    footer: `Locked to host (${session.hostName}) · Press Start to send payable prompts`,
+    accentColor: accent,
+  });
+}
+
+async function deleteMessageSafe(guild, channelId, messageId) {
+  if (!guild || !channelId || !messageId) return;
+  const ch = guild.channels.cache.get(channelId) || await guild.channels.fetch(channelId).catch(() => null);
+  if (!ch?.messages) return;
+  const msg = ch.messages.cache.get(messageId) || await ch.messages.fetch(messageId).catch(() => null);
+  if (msg?.deletable) await msg.delete().catch(() => {});
+}
+
+async function updateSessionMenuMessage(guild, session) {
+  if (!guild || !session?.channelId || !session?.menuMessageId) return;
+  const ch = guild.channels.cache.get(session.channelId) || await guild.channels.fetch(session.channelId).catch(() => null);
+  if (!ch?.messages) return;
+  const msg = ch.messages.cache.get(session.menuMessageId) || await ch.messages.fetch(session.menuMessageId).catch(() => null);
+  if (!msg) return;
+  await msg.edit(v2Payload(buildPcPayoutMenuPanel(guild, session), {
+    allowedMentions: { parse: [] },
+    guildId: guild.id,
+  })).catch(() => {});
+}
+
+async function refreshOpenPcPayoutMenusForGuild(guild) {
+  if (!guild) return;
+  for (const s of activePcPayoutSessions.values()) {
+    if (s.guildId === guild.id && s.menuMessageId) {
+      await updateSessionMenuMessage(guild, s).catch(() => {});
+    }
+  }
+}
+
+async function openPcPayoutMenu(target, hostUser) {
+  cleanupExpiredPcPayoutSessions();
+  const guild = target.guild;
+  const channelId = target.channel?.id || target.channelId;
+  if (!guild || !channelId) return null;
+
+  // Pause any older active session by the same host in this guild so prompts don't collide
+  for (const old of activePcPayoutSessions.values()) {
+    if (old.guildId === guild.id && old.hostId === hostUser.id && old.active) {
+      old.active = false;
+      old.stopped = true;
+      await deleteMessageSafe(guild, old.channelId, old.currentPromptMessageId);
+      old.currentPromptMessageId = null;
+      old.currentItemId = null;
+      await updateSessionMenuMessage(guild, old);
+    }
+  }
+
+  const session = {
+    id: crypto.randomBytes(4).toString('hex'),
+    guildId: guild.id,
+    channelId,
+    hostId: hostUser.id,
+    hostName: hostUser.username || hostUser.tag || hostUser.id,
+    menuMessageId: null,
+    active: false,
+    stopped: false,
+    currentItemId: null,
+    currentPromptMessageId: null,
+    paidInSession: 0,
+    paidAmountInSession: 0,
+    updatedAt: Date.now(),
+  };
+
+  activePcPayoutSessions.set(session.id, session);
+  const sent = await replyV2(target, buildPcPayoutMenuPanel(guild, session), {
+    allowedMentions: { parse: [] },
+    guildId: guild.id,
+    fetchReply: true,
+  });
+  if (sent) {
+    session.menuMessageId = sent.id;
+  } else {
+    activePcPayoutSessions.delete(session.id);
+  }
+  return sent;
+}
+
+async function handlePcPayoutInteraction(interaction) {
+  if (!interaction.isButton() || !interaction.customId?.startsWith('pc_pay:')) return false;
+  cleanupExpiredPcPayoutSessions();
+  const [, action, sessionId] = interaction.customId.split(':');
+  const session = activePcPayoutSessions.get(sessionId);
+
+  if (!session || session.guildId !== interaction.guild?.id) {
+    await replyV2(interaction, v2Notice('⌛ This PC Event Payout menu has expired. Run `/pc-payout` or `-pcpayout` again.', COLOR_WARNING), {
+      ephemeral: true,
+    });
+    return true;
+  }
+
+  if (interaction.user.id !== session.hostId) {
+    await replyV2(interaction, v2Notice(`❌ Only <@${session.hostId}> can interact with this PC Event Payout menu.`, COLOR_DANGER), {
+      ephemeral: true,
+      allowedMentions: { parse: [] },
+      guildId: interaction.guild.id,
+    });
+    return true;
+  }
+
+  session.updatedAt = Date.now();
+  const guild = interaction.guild;
+  const cfg = DB.getConfig(guild.id);
+  const stats = DB.getPcPayoutStats(guild.id);
+
+  if (action === 'refresh') {
+    await interaction.update(v2Payload(buildPcPayoutMenuPanel(guild, session), {
+      allowedMentions: { parse: [] },
+      guildId: guild.id,
+    })).catch(() => {});
+    return true;
+  }
+
+  if (action === 'stop') {
+    session.active = false;
+    session.stopped = true;
+    await deleteMessageSafe(guild, session.channelId, session.currentPromptMessageId);
+    session.currentPromptMessageId = null;
+    session.currentItemId = null;
+    await interaction.update(v2Payload(buildPcPayoutMenuPanel(guild, session), {
+      allowedMentions: { parse: [] },
+      guildId: guild.id,
+    })).catch(() => {});
+    return true;
+  }
+
+  if (action === 'start') {
+    if (stats.pendingCount === 0) {
+      session.active = false;
+      session.stopped = false;
+      session.currentItemId = null;
+      await interaction.update(v2Payload(buildPcPayoutMenuPanel(guild, session), {
+        allowedMentions: { parse: [] },
+        guildId: guild.id,
+      })).catch(() => {});
+      await sendV2(interaction.channel, buildPcPayoutDoneCard(guild, cfg, session, stats), {
+        allowedMentions: { parse: [] },
+        guildId: guild.id,
+      });
+      return true;
+    }
+
+    const nextItem = stats.pending[0];
+    await deleteMessageSafe(guild, session.channelId, session.currentPromptMessageId);
+    session.active = true;
+    session.stopped = false;
+    session.currentItemId = nextItem.id;
+
+    const promptMsg = await sendV2(
+      interaction.channel,
+      buildPcPayoutPromptCard(guild, cfg, nextItem, {
+        remainingCount: stats.pendingCount,
+        totalPendingAmount: stats.pendingAmount,
+        hostId: session.hostId,
+      }),
+      { allowedMentions: { parse: [] }, guildId: guild.id }
+    );
+    session.currentPromptMessageId = promptMsg?.id || null;
+
+    await interaction.update(v2Payload(buildPcPayoutMenuPanel(guild, session), {
+      allowedMentions: { parse: [] },
+      guildId: guild.id,
+    })).catch(() => {});
+    return true;
+  }
+
+  if (action === 'skip') {
+    if (!session.active || stats.pendingCount <= 1) {
+      await interaction.update(v2Payload(buildPcPayoutMenuPanel(guild, session), {
+        allowedMentions: { parse: [] },
+        guildId: guild.id,
+      })).catch(() => {});
+      return true;
+    }
+
+    const curIdx = stats.pending.findIndex(p => p.id === session.currentItemId);
+    const nextIdx = curIdx >= 0 ? (curIdx + 1) % stats.pending.length : 0;
+    const nextItem = stats.pending[nextIdx];
+
+    await deleteMessageSafe(guild, session.channelId, session.currentPromptMessageId);
+    session.currentItemId = nextItem.id;
+    const promptMsg = await sendV2(
+      interaction.channel,
+      buildPcPayoutPromptCard(guild, cfg, nextItem, {
+        remainingCount: stats.pendingCount,
+        totalPendingAmount: stats.pendingAmount,
+        hostId: session.hostId,
+      }),
+      { allowedMentions: { parse: [] }, guildId: guild.id }
+    );
+    session.currentPromptMessageId = promptMsg?.id || null;
+
+    await interaction.update(v2Payload(buildPcPayoutMenuPanel(guild, session), {
+      allowedMentions: { parse: [] },
+      guildId: guild.id,
+    })).catch(() => {});
+    return true;
+  }
+
+  return false;
+}
+
+async function handlePcPayoutOwOConfirmation(client, message, guild) {
+  if (!message || !guild || processedPcPayoutMessages.has(message.id)) return false;
+  const owo = parseOwOConfirmation(message);
+  if (!owo) return false;
+
+  processedPcPayoutMessages.add(message.id);
+  if (processedPcPayoutMessages.size > 2000) {
+    const first = processedPcPayoutMessages.values().next().value;
+    processedPcPayoutMessages.delete(first);
+  }
+
+  cleanupExpiredPcPayoutSessions();
+  const cfg = DB.getConfig(guild.id);
+
+  // Check if an active interactive session for this host + channel is waiting for this payment
+  const session = [...activePcPayoutSessions.values()].find(s =>
+    s.guildId === guild.id
+    && s.channelId === message.channel.id
+    && s.active
+    && s.hostId === owo.staffId
+  );
+
+  if (session) {
+    session.updatedAt = Date.now();
+    const currentItem = session.currentItemId ? DB.getPcPayoutById(session.currentItemId) : null;
+    let matched = null;
+    if (currentItem && !currentItem.paid_at && currentItem.user_id === owo.playerId && owo.amount >= currentItem.amount) {
+      matched = currentItem;
+    } else {
+      matched = DB.findMatchingPcPendingPayout(guild.id, owo.playerId, owo.amount);
+    }
+
+    if (!matched) return false;
+
+    DB.markPcPayoutPaid(matched.id, owo.staffId);
+    session.paidInSession += 1;
+    session.paidAmountInSession += matched.amount;
+
+    await deleteMessageSafe(guild, session.channelId, session.currentPromptMessageId);
+    session.currentPromptMessageId = null;
+
+    const freshStats = DB.getPcPayoutStats(guild.id);
+    if (freshStats.pendingCount === 0) {
+      session.active = false;
+      session.stopped = false;
+      session.currentItemId = null;
+      await sendV2(message.channel, buildPcPayoutDoneCard(guild, cfg, session, freshStats), {
+        allowedMentions: { parse: [] },
+        guildId: guild.id,
+      });
+      await updateSessionMenuMessage(guild, session);
+      return true;
+    }
+
+    const nextItem = freshStats.pending.find(p => p.id === session.currentItemId) || freshStats.pending[0];
+    session.currentItemId = nextItem.id;
+    const promptMsg = await sendV2(
+      message.channel,
+      buildPcPayoutPromptCard(guild, cfg, nextItem, {
+        remainingCount: freshStats.pendingCount,
+        totalPendingAmount: freshStats.pendingAmount,
+        hostId: session.hostId,
+      }),
+      { allowedMentions: { parse: [] }, guildId: guild.id }
+    );
+    session.currentPromptMessageId = promptMsg?.id || null;
+    await updateSessionMenuMessage(guild, session);
+    return true;
+  }
+
+  // Also clear matching pending P/C payout if a staff paid directly inside the PC payout channel
+  if (cfg?.pc_payout_channel_id && message.channel.id === cfg.pc_payout_channel_id) {
+    const matched = DB.findMatchingPcPendingPayout(guild.id, owo.playerId, owo.amount);
+    if (matched) {
+      DB.markPcPayoutPaid(matched.id, owo.staffId);
+      await refreshOpenPcPayoutMenusForGuild(guild);
+      return true;
+    }
+  }
+
+  return false;
+}
+
 module.exports = {
   pcActionWord,
   claimPcReward,
@@ -303,4 +753,7 @@ module.exports = {
   finalizePcEvent,
   sendPcStatus,
   confirmPcEventInteraction,
+  openPcPayoutMenu,
+  handlePcPayoutInteraction,
+  handlePcPayoutOwOConfirmation,
 };

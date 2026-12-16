@@ -179,6 +179,7 @@ const GRANTABLE_COMMANDS = Object.freeze({
   spending:        { label: '/spending · -spending', desc: 'View total server payout spending' },
   whois:           { label: '/whois', desc: 'Inspect member info, roles & earnings' },
   'announce-test': { label: '/announce-test', desc: 'Preview Monday hunt payout announcement' },
+  'pc-payout':     { label: '/pc-payout · -pcpayout', desc: 'Interactive Pray/Curse payout queue menu' },
   ahelp:           { label: '/ahelp · -ahelp', desc: 'View staff/admin command menu' },
 });
 

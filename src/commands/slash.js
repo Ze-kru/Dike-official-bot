@@ -29,6 +29,7 @@ const {
 } = require('../features/owo');
 const {
   sendPcCongrats, confirmPcEventInteraction,
+  openPcPayoutMenu, handlePcPayoutInteraction,
 } = require('../features/prayCurse');
 const {
   buildHuntPayoutComponents, buildWeeklyLbComponents,
@@ -558,6 +559,10 @@ function buildSlashCommands() {
   const pcWipe = new SlashCommandBuilder()
     .setName('pcwipe')
     .setDescription('Wipe all Pray/Curse progress, claims, earnings, and active event (Owner only)');
+
+  const pcPayout = new SlashCommandBuilder()
+    .setName('pc-payout')
+    .setDescription('Open the interactive Pray/Curse Event Payout queue menu');
 
   const vouchClear = new SlashCommandBuilder()
     .setName('vouch-clear')
@@ -1513,7 +1518,7 @@ function buildSlashCommands() {
     );
 
   return [
-    help, ahelp, mail, walletCmd, earnCmd, giveCmd, giftCmd, giveawayCmd, economyCmd, remCmd, reminderCmd, profileCmd, levelCmd, accessCmd, minigameCmd, spendingCmd, reactionRoleCmd, panelCmd, donatelb, earnings, earningsScan, messageScan, dailyCheck, weeklyCheck, boostCmd, serverStats, say, whois, bossLock, template, setup, ignore, roles, donate, prv, pcEvent, pcAdd, pcWipe,
+    help, ahelp, mail, walletCmd, earnCmd, giveCmd, giftCmd, giveawayCmd, economyCmd, remCmd, reminderCmd, profileCmd, levelCmd, accessCmd, minigameCmd, spendingCmd, reactionRoleCmd, panelCmd, donatelb, earnings, earningsScan, messageScan, dailyCheck, weeklyCheck, boostCmd, serverStats, say, whois, bossLock, template, setup, ignore, roles, donate, prv, pcEvent, pcAdd, pcWipe, pcPayout,
     vouchClear, weeklyPaid, announceTest, ghost, vc,
     ...buildModSlashCommands(),
   ].map(c => c.toJSON());
@@ -2662,6 +2667,9 @@ async function handleSlashInteraction(client, interaction) {
     if (interaction.customId.startsWith('mail_pc:') || interaction.customId.startsWith('mail_econ:')) {
       return handleMailInteraction(interaction);
     }
+    if (interaction.customId.startsWith('pc_pay:')) {
+      return handlePcPayoutInteraction(interaction);
+    }
     if (interaction.customId.startsWith('econ:')) {
       return handleEconomyButtonInteraction(interaction);
     }
@@ -3674,6 +3682,7 @@ async function handleSlashInteraction(client, interaction) {
     const { editStatus, finish } = await createLongScanUpdater(interaction);
     const res = await scanGuildMessageHistory(interaction.guild, {
       onProgress: (snapshot) => editStatus(buildMessageScanProgressPanel(snapshot)),
+      startedBy: interaction.user.id,
     });
     if (res.ok && (!res.stopped || res.savedPartial)) {
       syncGuildLevelsFromMessageStats(gid);
@@ -4092,6 +4101,13 @@ async function handleSlashInteraction(client, interaction) {
     ));
   }
 
+  if (cmd === 'pc-payout') {
+    if (!hasCommandAccess(interaction.member, cfg, 'pc-payout')) {
+      return replyV2(interaction, v2Notice('❌ You don\'t have permission to manage Pray/Curse payouts.'), { ephemeral: true });
+    }
+    return openPcPayoutMenu(interaction, interaction.user);
+  }
+
   if (cmd === 'pc-event') {
     if (!isOwnerOrAdmin(interaction.member)) {
       return replyV2(interaction, v2Notice('❌ Only admins or the owner can start a pray/curse event.'), { ephemeral: true });
@@ -4141,7 +4157,7 @@ async function handleSlashInteraction(client, interaction) {
     if (!sent) return;
     const collector = sent.createMessageComponentCollector({ componentType: ComponentType.Button, time: 30_000, max: 1 });
     collector.on('collect', async (i) => {
-      if (!isOwner(i.user.id)) return i.reply({ content: 'Only the bot owner can confirm this.', ephemeral: true }).catch(() => {});
+      if (i.user.id !== interaction.user.id) return i.reply({ content: 'Only the person who ran `/pcwipe` can confirm this.', ephemeral: true }).catch(() => {});
       if (i.customId === 'pcwipe_cancel') {
         return i.update(v2Payload(buildWipe('❌ Cancelled.', true))).catch(() => {});
       }
