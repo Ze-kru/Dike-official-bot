@@ -8,7 +8,7 @@ const {
 } = require('../constants');
 const {
   fmt, parseAmount, parseDuration, fmtDuration,
-  parseHexColor, formatHexColor, getStyle,
+  parseHexColor, formatHexColor, getStyle, getEmbedColor,
   isOwner, isOwnerOrAdmin, isAuthorized, isBossLockAuthorized, GRANTABLE_COMMANDS, hasCommandAccess,
   dayKey, weekKey, getCurrentPTMonday, buildNclDates, getNextMondayResetAt, getPTDateParts,
 } = require('../utils');
@@ -44,7 +44,9 @@ const {
 const {
   hasVoiceLib, connectToVoice, scheduleGhost, cancelGhost, buildGhostListComponents,
 } = require('../features/utility');
-const { refreshAllLiveBoards } = require('../features/styleRefresh');
+const { refreshAllLiveBoards, refreshAllPanelsDetailed } = require('../features/styleRefresh');
+const { postBumpLeaderboard } = require('../features/bump');
+const { refreshLotteryBoard } = require('../features/lottery');
 const { sendMailBox, handleMailInteraction } = require('../features/mail');
 const {
   formatCompactCowoncy, getDonationTiers, ensureDefaultDonationTiers, getDonationRecipientId,
@@ -213,6 +215,7 @@ function buildSlashCommands() {
       .addStringOption(o => o.setName('mode').setDescription('Style').setRequired(true).addChoices(
         { name: 'Gothic Noir', value: 'gothic' },
         { name: 'Soft White', value: 'softwhite' },
+        { name: 'Minimal Plain', value: 'minimal' },
       ))
     )
     .addSubcommandGroup(g => g
@@ -449,6 +452,7 @@ function buildSlashCommands() {
         .addStringOption(o => o.setName('style').setDescription('Style').addChoices(
           { name: 'Gothic Noir', value: 'gothic' },
           { name: 'Soft White', value: 'softwhite' },
+          { name: 'Minimal Plain', value: 'minimal' },
         ))
       )
       .addSubcommand(s => s
@@ -458,6 +462,7 @@ function buildSlashCommands() {
         .addStringOption(o => o.setName('style').setDescription('Style').addChoices(
           { name: 'Gothic Noir', value: 'gothic' },
           { name: 'Soft White', value: 'softwhite' },
+          { name: 'Minimal Plain', value: 'minimal' },
         ))
       )
     )
@@ -1235,6 +1240,9 @@ function buildSlashCommands() {
         { name: 'Booster Perks', value: 'booster-perks' },
         { name: 'Self-Roles', value: 'self-roles' },
         { name: 'Server Stats', value: 'server-stats' },
+        { name: 'Donation Leaderboard', value: 'donation-lb' },
+        { name: 'Bump Leaderboard', value: 'bump-lb' },
+        { name: 'Lottery Board', value: 'lottery' },
       ))
     );
 
@@ -1577,7 +1585,7 @@ async function handleSetupSlash(interaction) {
     await interaction.deferReply({ ephemeral: true });
     DB.setConfigField(gid, 'embed_style', mode);
     const updatedBoards = await refreshAllLiveBoards(interaction.client, interaction.guild);
-    const label = mode === 'softwhite' ? 'Soft White' : 'Gothic Noir';
+    const label = mode === 'softwhite' ? 'Soft White' : mode === 'minimal' ? 'Minimal Plain' : 'Gothic Noir';
     const boardNote = updatedBoards.length
       ? `\nUpdated live boards in place with zero pings: **${updatedBoards.join(', ')}**.`
       : '\nNo live boards were posted yet; panels will render in this style from now on.';
@@ -1587,15 +1595,21 @@ async function handleSetupSlash(interaction) {
   if (!group && sub === 'color') {
     const raw = interaction.options.getString('hex', true).trim();
     if (raw.toLowerCase() === 'reset') {
+      await interaction.deferReply({ ephemeral: true });
       DB.setConfigField(gid, 'embed_color', undefined);
-      return replyV2(interaction, v2Notice(`✅ Reset global embed color to \`${formatHexColor(DEFAULT_EMBED_COLOR)}\`.`));
+      const updatedBoards = await refreshAllLiveBoards(interaction.client, interaction.guild).catch(() => []);
+      const note = updatedBoards.length ? ` Refreshed **${updatedBoards.length}** live panel(s).` : '';
+      return replyV2(interaction, v2Notice(`✅ Reset global embed color to style default (\`${formatHexColor(getEmbedColor(DB.getConfig(gid)))}\`).${note}`), { ephemeral: true });
     }
     const parsed = parseHexColor(raw);
     if (parsed === null) {
-      return replyV2(interaction, v2Notice('❌ Invalid hex color. Use a 6-digit hex like `#1F1F23` or `reset`.'), { ephemeral: true });
+      return replyV2(interaction, v2Notice('❌ Invalid hex color. Use a 6-digit hex like `#18191C` or `reset`.'), { ephemeral: true });
     }
+    await interaction.deferReply({ ephemeral: true });
     DB.setConfigField(gid, 'embed_color', parsed);
-    return replyV2(interaction, v2Notice(`✅ Updated global embed color across Dike to \`${formatHexColor(parsed)}\`.`));
+    const updatedBoards = await refreshAllLiveBoards(interaction.client, interaction.guild).catch(() => []);
+    const note = updatedBoards.length ? ` Refreshed **${updatedBoards.length}** live panel(s).` : '';
+    return replyV2(interaction, v2Notice(`✅ Updated global embed color across Dike to \`${formatHexColor(parsed)}\`.${note}`), { ephemeral: true });
   }
 
   if (group === 'vouch') {
@@ -1868,6 +1882,24 @@ async function handleSetupSlash(interaction) {
   if (group === 'banners') {
     const panel = interaction.options.getString('panel', true);
     const targetStyle = interaction.options.getString('style') || getStyle(DB.getConfig(gid));
+
+    if (targetStyle === 'minimal') {
+      const minBanners = { ...(DB.getConfig(gid)?.banners_minimal || {}) };
+      if (sub === 'clear') {
+        delete minBanners[panel];
+        DB.setConfigField(gid, 'banners_minimal', minBanners);
+        await refreshAllLiveBoards(interaction.client, interaction.guild).catch(() => {});
+        return replyV2(interaction, v2Notice(`✅ Cleared the **${panel}** banner in **Minimal Plain** style.`));
+      }
+      const url = interaction.options.getString('url', true).trim();
+      if (!/^https?:\/\//i.test(url)) {
+        return replyV2(interaction, v2Notice('❌ Please provide a valid `https://` image URL.'), { ephemeral: true });
+      }
+      minBanners[panel] = url;
+      DB.setConfigField(gid, 'banners_minimal', minBanners);
+      await refreshAllLiveBoards(interaction.client, interaction.guild).catch(() => {});
+      return replyV2(interaction, v2Notice(`✅ Updated the **${panel}** banner URL for **Minimal Plain** style.`));
+    }
 
     if (targetStyle === 'softwhite') {
       const softBanners = { ...(DB.getConfig(gid)?.banners_softwhite || {}) };
@@ -3316,6 +3348,23 @@ async function handleSlashInteraction(client, interaction) {
 
     if (sub === 'refresh') {
       const target = interaction.options.getString('target') || 'all';
+      if (target === 'all') {
+        const res = await refreshAllPanelsDetailed(interaction.client, interaction.guild);
+        const lines = [];
+        if (res.updated.length) {
+          lines.push(`✅ Refreshed **${res.updated.length}** panel(s) in-place with zero pings:\n• ${res.updated.join(', ')}`);
+        } else {
+          lines.push('ℹ️ No posted panels found to refresh yet.');
+        }
+        if (res.missing.length) {
+          lines.push(`\n⚠️ **Deleted/Missing messages** (${res.missing.length}): ${res.missing.join(', ')} *(re-post via \`/panel\`)*`);
+        }
+        if (res.failed.length) {
+          lines.push(`\n❌ **Failed**: ${res.failed.join(', ')}`);
+        }
+        return replyV2(interaction, v2Notice(lines.join(''), res.updated.length ? COLOR_SUCCESS : COLOR_WARNING), { ephemeral: true });
+      }
+
       const refreshed = [];
       for (const [subKey, panelType, label] of [
         ['roadmap', 'roadmap', 'Roadmap'],
@@ -3328,29 +3377,50 @@ async function handleSlashInteraction(client, interaction) {
         ['grinder-event', 'grinder', 'Grinder Event'],
         ['economy', 'economy', 'Economy'],
       ]) {
-        if (target === 'all' || target === subKey) {
+        if (target === subKey) {
           const r = await postOrRefreshStaticPanel(interaction.guild, panelType);
           if (r.action === 'updated') refreshed.push(label);
         }
       }
-      if (target === 'all' || target === 'booster-perks') {
+      if (target === 'booster-perks') {
         if (await refreshBoosterPerksMessage(interaction.guild)) refreshed.push('Booster Perks');
       }
-      if (target === 'all' || target === 'self-roles') {
+      if (target === 'self-roles') {
         const r = await postOrRefreshSelfRoles(interaction.guild);
         if (r.action === 'updated') refreshed.push('Self-Roles');
       }
-      if (target === 'all' || target === 'server-stats') {
+      if (target === 'server-stats') {
         const cfgNow = DB.getConfig(gid);
         if (cfgNow?.server_stats_channel_id && cfgNow?.server_stats_message_id) {
           const m = await postOrRefreshServerStats(interaction.guild, cfgNow.server_stats_channel_id);
           if (m) refreshed.push('Server Stats');
         }
       }
+      if (target === 'donation-lb') {
+        const cfgNow = DB.getConfig(gid);
+        if (cfgNow?.donation_lb_message_id && (cfgNow?.donation_lb_channel_id || cfgNow?.donation_channel_id)) {
+          const m = await updateDonationLeaderboard(interaction.client, interaction.guild);
+          if (m) refreshed.push('Donation LB');
+        }
+      }
+      if (target === 'bump-lb') {
+        const cfgNow = DB.getConfig(gid);
+        if (cfgNow?.bump_board_channel_id && cfgNow?.bump_board_message_id) {
+          await postBumpLeaderboard(interaction.guild, cfgNow, 'weekly');
+          refreshed.push('Bump LB');
+        }
+      }
+      if (target === 'lottery') {
+        const cfgNow = DB.getConfig(gid);
+        if (cfgNow?.lottery_board_channel_id && cfgNow?.lottery_board_message_id) {
+          await refreshLotteryBoard(interaction.guild, cfgNow, { editInPlace: true });
+          refreshed.push('Lottery Board');
+        }
+      }
       return replyV2(interaction, v2Notice(
         refreshed.length
           ? `✅ Refreshed **${refreshed.join(', ')}** in place with zero pings.`
-          : 'ℹ️ No posted matching panels found to refresh yet.'
+          : 'ℹ️ That panel is not currently posted (or its message was deleted).'
       ), { ephemeral: true });
     }
   }

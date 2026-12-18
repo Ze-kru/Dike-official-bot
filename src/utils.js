@@ -1,6 +1,6 @@
 'use strict';
 
-const { OWNER_ID, EMOJIS, DEFAULT_BANNERS, DEFAULT_EMBED_COLOR, SOFT_WHITE_COLOR, DEFAULT_WELCOME_COLOR } = require('./constants');
+const { OWNER_ID, EMOJIS, DEFAULT_BANNERS, DEFAULT_EMBED_COLOR, SOFT_WHITE_COLOR, MINIMAL_EMBED_COLOR, DEFAULT_WELCOME_COLOR } = require('./constants');
 
 const fmt = (n) => Math.round(n).toLocaleString('en-US');
 const nf  = (n) => Number(n || 0).toLocaleString('en-US');
@@ -22,6 +22,7 @@ function parseEmojiObject(raw) {
 }
 
 function swordDivider(cfg) {
+  if (isMinimalStyle(cfg)) return '';
   if (isCustomEmojiBound(cfg, 'swordL') && isCustomEmojiBound(cfg, 'swordM') && isCustomEmojiBound(cfg, 'swordR')) {
     return `${getEmoji(cfg, 'swordL')}${getEmoji(cfg, 'swordM')}${getEmoji(cfg, 'swordR')}`;
   }
@@ -29,15 +30,50 @@ function swordDivider(cfg) {
 }
 
 function getStyle(cfg) {
-  return cfg?.embed_style === 'softwhite' ? 'softwhite' : 'gothic';
+  if (cfg?.embed_style === 'softwhite') return 'softwhite';
+  if (cfg?.embed_style === 'minimal') return 'minimal';
+  return 'gothic';
 }
 
 function isSoftStyle(cfg) {
   return getStyle(cfg) === 'softwhite';
 }
 
-// Style-aware emoji lookup: in softwhite mode prefers white bunnies/bows/ribbons
+function isMinimalStyle(cfg) {
+  return getStyle(cfg) === 'minimal';
+}
+
+// Style-aware emoji lookup:
+// - softwhite: white bunnies/bows/ribbons
+// - minimal: clean monochrome static icons matching Zuko minimal aesthetic
+// - gothic: default monochrome gothic icons
 function getStyleEmoji(cfg, gothicKey, softKey = null) {
+  if (isMinimalStyle(cfg)) {
+    const minimalMap = {
+      crown:           'seal',
+      vouched:         'checkBlk',
+      yey:             'sparkle',
+      noted:           'scroll',
+      kittybow:        'sparkle',
+      twinkle:         'starOut',
+      ribbonW:         'sparkle',
+      loop:            'starOut',
+      bumpWave:        'bump',
+      bumpReady:       'bump',
+      swirlL:          'sparkle',
+      swirlR:          'starOut',
+      wingL:           'sparkle',
+      wingR:           'sparkle',
+      fabledBox:       'gift',
+      fabledStar:      'starOut',
+      zheart:          'sparkle',
+      zsip:            'sparkle',
+      utilityBoosting: 'whiteBoost',
+      ggGiveaway:      'giveaway2',
+    };
+    const mapped = minimalMap[gothicKey] || gothicKey;
+    return getEmoji(cfg, mapped);
+  }
   if (isSoftStyle(cfg)) {
     if (softKey && EMOJIS[softKey] !== undefined) return getEmoji(cfg, softKey);
     const softMap = {
@@ -63,6 +99,7 @@ function getStyleEmoji(cfg, gothicKey, softKey = null) {
 }
 
 function loopDivider(cfg) {
+  if (isMinimalStyle(cfg)) return '';
   if (isSoftStyle(cfg)) {
     const l = getEmoji(cfg, 'loop');
     return `.  ${l}  .  ｡  ${l}  .  ｡  ${l}  .`;
@@ -75,6 +112,10 @@ function loopDivider(cfg) {
 }
 
 function spacedTitle(cfg, title, iconKey = 'crown') {
+  if (isMinimalStyle(cfg)) {
+    const icon = iconKey ? getStyleEmoji(cfg, iconKey) : '';
+    return `${icon ? `${icon}   ` : ''}**${title}**`;
+  }
   if (isSoftStyle(cfg)) {
     const swirl = getEmoji(cfg, 'swirlL');
     const bow   = getEmoji(cfg, 'softBowSatin');
@@ -86,6 +127,9 @@ function spacedTitle(cfg, title, iconKey = 'crown') {
 }
 
 function spacedSubtitle(cfg, text) {
+  if (isMinimalStyle(cfg)) {
+    return String(text || '');
+  }
   if (isSoftStyle(cfg)) {
     const heart   = getEmoji(cfg, 'softHeartPearl');
     const twinkle = getEmoji(cfg, 'twinkle');
@@ -97,6 +141,17 @@ function spacedSubtitle(cfg, text) {
 const SOFTWHITE_KEPT_DEFAULT_BANNERS = new Set(['roles', 'welcome']);
 
 function getBanner(cfg, key) {
+  if (isMinimalStyle(cfg)) {
+    // Keep welcome banner identical; strip decorative banners & divider GIFs from all other panels unless overridden
+    if (key === 'welcome') {
+      return cfg?.banners?.[key] || DEFAULT_BANNERS[key] || null;
+    }
+    const minMap = cfg?.banners_minimal;
+    if (minMap && Object.prototype.hasOwnProperty.call(minMap, key)) {
+      return minMap[key] || null;
+    }
+    return null;
+  }
   if (isSoftStyle(cfg)) {
     const softMap = cfg?.banners_softwhite;
     if (softMap && Object.prototype.hasOwnProperty.call(softMap, key)) {
@@ -123,7 +178,10 @@ function formatHexColor(num) {
 
 function getEmbedColor(cfg) {
   if (typeof cfg?.embed_color === 'number') return cfg.embed_color;
-  return isSoftStyle(cfg) ? SOFT_WHITE_COLOR : DEFAULT_EMBED_COLOR;
+  const st = getStyle(cfg);
+  if (st === 'minimal') return MINIMAL_EMBED_COLOR;
+  if (st === 'softwhite') return SOFT_WHITE_COLOR;
+  return DEFAULT_EMBED_COLOR;
 }
 
 function getWelcomeColor(cfg) {
@@ -466,7 +524,7 @@ async function reactWithCustomEmoji(message, cfg, emojiKey, fallbackEmoji = null
 }
 
 module.exports = {
-  fmt, nf, getEmoji, getStyle, isSoftStyle, getStyleEmoji, isCustomEmojiBound, parseEmojiObject, swordDivider, loopDivider, spacedTitle, spacedSubtitle, getBanner,
+  fmt, nf, getEmoji, getStyle, isSoftStyle, isMinimalStyle, getStyleEmoji, isCustomEmojiBound, parseEmojiObject, swordDivider, loopDivider, spacedTitle, spacedSubtitle, getBanner,
   parseHexColor, formatHexColor, getEmbedColor, getWelcomeColor,
   isOwner, isOwnerOrAdmin, isAuthorized, isBossLockAuthorized, GRANTABLE_COMMANDS, hasCommandAccess, tryDelete, reactWithCustomEmoji,
   AMOUNT_TOKEN_REGEX, stripMarkup, stripMarkdownEmphasis,

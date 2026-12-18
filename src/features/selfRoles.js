@@ -2,10 +2,10 @@
 
 const DB = require('../../db');
 const { COMPONENTS_V2_FLAG } = require('../constants');
-const { getEmoji, getStyleEmoji, isSoftStyle, getBanner, getEmbedColor, loopDivider } = require('../utils');
+const { getEmoji, getStyleEmoji, isSoftStyle, isMinimalStyle, getBanner, getEmbedColor, loopDivider } = require('../utils');
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle,
-  v2Container, v2Text, v2Separator, v2Panel, v2Notice, v2Payload,
+  v2Container, v2Text, v2Separator, v2Panel, v2Notice, v2Payload, themeV2,
 } = require('../v2');
 
 const DEFAULT_SELF_ROLES = {
@@ -109,7 +109,8 @@ function buildSelfRolesComponents(guildId) {
   const cfg   = DB.getConfig(guildId);
   const sr    = getSelfRolesConfig(guildId);
   const soft  = isSoftStyle(cfg);
-  const color = soft
+  const minimal = isMinimalStyle(cfg);
+  const color = (soft || minimal)
     ? (cfg?.embed_color ?? getEmbedColor(cfg))
     : (sr.accentColor ?? cfg?.embed_color ?? 3050495);
   const top   = [];
@@ -118,7 +119,9 @@ function buildSelfRolesComponents(guildId) {
     && Object.prototype.hasOwnProperty.call(cfg.banners_softwhite, 'roles');
   const bannerUrl = hasSoftOverride
     ? (cfg.banners_softwhite.roles || null)
-    : (getBanner(cfg, 'roles') || sr.bannerUrl);
+    : minimal
+      ? getBanner(cfg, 'roles')
+      : (getBanner(cfg, 'roles') || sr.bannerUrl);
   if (bannerUrl) {
     top.push(v2Container([
       { type: 12, items: [{ media: { url: bannerUrl } }] },
@@ -131,11 +134,13 @@ function buildSelfRolesComponents(guildId) {
     const hdrM = getStyleEmoji(cfg, 'ribbonW', 'softBunnyHeart');
     const hdrR = getStyleEmoji(cfg, 'twinkle', 'softStarsTrio');
     top.push(v2Text(
-      `### ${hdrL}   ${hdrM}   ·   ***${sr.pingsTitle || 'Pings'}***   ${hdrR}`
+      minimal
+        ? `${getEmoji(cfg, 'bell')}   **${sr.pingsTitle || 'Pings'}**`
+        : `### ${hdrL}   ${hdrM}   ·   ***${sr.pingsTitle || 'Pings'}***   ${hdrR}`
     ));
 
     const pingLines = sr.pings.map((p, i) =>
-      `\`${padNum(i)}.\`   ${resolveRoleEmojiString(p, cfg)}   ⋮   ${p.desc}`
+      `\`${padNum(i)}.\`   ${resolveRoleEmojiString(p, cfg)}   ${minimal ? '·' : '⋮'}   ${p.desc}`
     ).join('\n');
 
     const pingButtons = sr.pings.slice(0, 25).map((p, i) => {
@@ -149,8 +154,12 @@ function buildSelfRolesComponents(guildId) {
     });
 
     top.push(v2Container([
-      v2Text(`${pingLines}\n\n*Toggleable anytime inside \`/profile\` (\`-p\`) → **Settings**.*\n\n${loopDivider(cfg)}`),
-      v2Separator(true, 1),
+      v2Text(
+        minimal
+          ? `${pingLines}\n\n-# toggle anytime in \`/profile\` (\`-p\`) → **Settings**`
+          : `${pingLines}\n\n*Toggleable anytime inside \`/profile\` (\`-p\`) → **Settings**.*\n\n${loopDivider(cfg)}`
+      ),
+      v2Separator(!minimal, 1),
       ...chunkButtons(pingButtons, 5),
     ], color));
   }
@@ -160,19 +169,25 @@ function buildSelfRolesComponents(guildId) {
     const exL = getStyleEmoji(cfg, 'dagger', 'softBowFluffy');
     const exR = getStyleEmoji(cfg, 'starOut', 'softStarGlow');
     top.push(v2Text(
-      `### ${exL}   ·   ***${sr.exclusiveTitle || 'U donator and booster'}***   ${exR}`
+      minimal
+        ? `${getEmoji(cfg, 'roles')}   **${sr.exclusiveTitle || 'U donator and booster'}**`
+        : `### ${exL}   ·   ***${sr.exclusiveTitle || 'U donator and booster'}***   ${exR}`
     ));
 
     const wingL   = getStyleEmoji(cfg, 'wingL', 'softWingSmL');
     const wingR   = getStyleEmoji(cfg, 'wingR', 'softWingSmR');
-    const starOut = getStyleEmoji(cfg, 'starOut', 'softHeartPearl');
+    const starOut = minimal ? getEmoji(cfg, 'starOut') : getStyleEmoji(cfg, 'starOut', 'softHeartPearl');
 
-    const reqLine = sr.requiredRoleIds.length
-      ? `${wingL}  ${sr.requiredRoleIds.map(id => `<@&${id}>`).join('   /   ')}  ${wingR}\n*Pick one role — clicking again removes it, choosing another swaps it.*`
-      : `${wingL}  *Pick one role*  ${wingR}\n*Clicking again removes it, choosing another swaps it.*`;
+    const reqLine = minimal
+      ? (sr.requiredRoleIds.length
+          ? `${sr.requiredRoleIds.map(id => `<@&${id}>`).join('  /  ')}\n-# pick one role — clicking again removes it, choosing another swaps it`
+          : `-# pick one role — clicking again removes it, choosing another swaps it`)
+      : (sr.requiredRoleIds.length
+          ? `${wingL}  ${sr.requiredRoleIds.map(id => `<@&${id}>`).join('   /   ')}  ${wingR}\n*Pick one role — clicking again removes it, choosing another swaps it.*`
+          : `${wingL}  *Pick one role*  ${wingR}\n*Clicking again removes it, choosing another swaps it.*`);
 
     const exclLines = sr.exclusives.map((e, i) =>
-      `\`${padNum(i)}.\`   ${starOut}   ⋮   <@&${e.roleId}>`
+      `\`${padNum(i)}.\`   ${starOut}   ${minimal ? '·' : '⋮'}   <@&${e.roleId}>`
     ).join('\n');
 
     const exclButtons = sr.exclusives.slice(0, 25).map((e, i) =>
@@ -184,12 +199,12 @@ function buildSelfRolesComponents(guildId) {
 
     top.push(v2Container([
       v2Text(`${reqLine}\n\n${exclLines}`),
-      v2Separator(true, 1),
+      v2Separator(!minimal, 1),
       ...chunkButtons(exclButtons, 5),
     ], color));
   }
 
-  return top;
+  return themeV2(top, guildId);
 }
 
 async function postOrRefreshSelfRoles(guild, targetChannel = null) {

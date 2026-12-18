@@ -6,7 +6,7 @@ const {
   COLOR_SUCCESS, COLOR_WARNING, COLOR_DANGER, COLOR_INFO, COMPONENTS_V2_FLAG,
 } = require('../constants');
 const { fmtDuration, getEmoji } = require('../utils');
-const { v2ModPanel, v2Container, v2Text, v2Separator, v2Payload, sendV2 } = require('../v2');
+const { v2ModPanel, v2Container, v2Text, v2Separator, v2Payload, themeV2, sendV2 } = require('../v2');
 
 // Dedup map so Dike's own mod actions don't trigger duplicate audit-log entries
 const recentModActions = new Map(); // `${guildId}:${action}:${targetId}` -> expiresAt
@@ -357,7 +357,7 @@ async function logMessageDeleteBulk(messages, channel) {
   ], COLOR_DANGER);
 
   await ch.send({
-    components: [container],
+    components: themeV2([container], channel.guild.id),
     files: [attachment],
     flags: COMPONENTS_V2_FLAG,
     allowedMentions: { parse: [] },

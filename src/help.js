@@ -4,7 +4,7 @@ const { ComponentType } = require('discord.js');
 const DB = require('../db');
 const { BOT_NAME, PREFIX } = require('./constants');
 const {
-  getEmoji, getStyleEmoji, getBanner, getEmbedColor, parseEmojiObject, loopDivider, spacedTitle, spacedSubtitle,
+  getEmoji, getStyleEmoji, isMinimalStyle, getBanner, getEmbedColor, parseEmojiObject, loopDivider, spacedTitle, spacedSubtitle,
 } = require('./utils');
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle,
@@ -116,7 +116,7 @@ const ADMIN_CATEGORIES = [
     commands: [
       { name: `/setup view [section]  (or ${PREFIX}setup view)`, desc: 'Open the ungrouped interactive server configuration viewer.' },
       { name: '/setup color <hex|reset>', desc: 'Set the global embed accent color or reset to theme default.' },
-      { name: '/setup style <gothic|softwhite>', desc: 'Switch bot-wide embed theme style with zero pings.' },
+      { name: '/setup style <gothic|softwhite|minimal>', desc: 'Switch bot-wide embed theme style (`gothic`, `softwhite`, or `minimal`) with zero pings.' },
       { name: '/setup banners set|clear <slot> [url]', desc: 'Customize or clear banner URLs (`help`, `vouch`, `leaderboard`, `hunt`, `lottery`, `bump`, `praycurse`, `config`, `roles`, `welcome`, `divider`).' },
       { name: '/setup emojis set|reset|list', desc: 'Override any Dike emoji slot with a custom emoji or reset to portal defaults.' },
     ],
@@ -382,7 +382,7 @@ const ADMIN_CATEGORIES = [
       { name: '/panel roadmap · role-info · rules · booster-perks · self-roles · economy · server-stats', desc: 'Post or move core server info & utility panels.' },
       { name: '/panel donation-perks [tier] [amount] [description] [channel_time] [role_time]', desc: 'Post Donation Perks panel and edit tier amounts, descriptions & private times in real time.' },
       { name: '/panel hunt-event · monthly-event · bump-event · grinder-event', desc: 'Post interactive event panels with buttons.' },
-      { name: '/panel refresh [target]', desc: 'Refresh all (or a selected) posted panels in-place without pinging.' },
+      { name: `/panel refresh [target]  (or ${PREFIX}refreshpanels · ${PREFIX}panel refresh)`, desc: 'Refresh all posted panels, leaderboards & live giveaways in-place without pinging.' },
       { name: '/server-stats post · color · refresh · staff-roles · disable', desc: 'Post & customize the live auto-updating Server Stats V2 board.' },
     ],
   },
@@ -475,6 +475,7 @@ function buildCategoryButtonRows(categories, cfg, activeId, disabled = false) {
 }
 
 function buildHelpComponents({ categories, activeId, page, isAdmin, botAvatarUrl, bannerUrl = null, cfg = null, disabled = false }) {
+  const minimal = isMinimalStyle(cfg);
   const titleText = isAdmin
     ? spacedTitle(cfg, 'STAFF COMMANDS', 'sword')
     : spacedTitle(cfg, 'COMMAND LIST', 'crown');
@@ -488,7 +489,7 @@ function buildHelpComponents({ categories, activeId, page, isAdmin, botAvatarUrl
 
   if (bannerUrl) {
     inner.push(v2Media(bannerUrl));
-    inner.push(v2Separator(true, 1));
+    inner.push(v2Separator(!minimal, 1));
   }
 
   if (botAvatarUrl && !compactHome) {
@@ -496,7 +497,7 @@ function buildHelpComponents({ categories, activeId, page, isAdmin, botAvatarUrl
   } else {
     inner.push(v2Text(`## ${titleText}\n> ${introText}`));
   }
-  inner.push(v2Separator(true, 1));
+  inner.push(v2Separator(!minimal, 1));
 
   const swirl = getStyleEmoji(cfg, 'swirlL', 'softBowSatin');
   const spark = getStyleEmoji(cfg, 'sparkle', 'softFlare');
@@ -507,12 +508,14 @@ function buildHelpComponents({ categories, activeId, page, isAdmin, botAvatarUrl
 
   if (activeId === 'home') {
     const listLines = categories.map(c =>
-      `${getEmoji(cfg, c.emojiKey)}   **${c.label}**   ⋮   *${c.summary}*`
+      `${getEmoji(cfg, c.emojiKey)}   **${c.label}**   ${minimal ? '·' : '⋮'}   *${c.summary}*`
     ).join('\n');
     inner.push(v2Text(
-      `### ${swirl}   ·   *All Categories (${categories.length})*   ${spark}\n\n${listLines}\n\n${loopDivider(cfg)}`
+      minimal
+        ? `**categories (${categories.length})**\n\n${listLines}`
+        : `### ${swirl}   ·   *All Categories (${categories.length})*   ${spark}\n\n${listLines}\n\n${loopDivider(cfg)}`
     ));
-    inner.push(v2Separator(true, 1));
+    inner.push(v2Separator(!minimal, 1));
     for (const rowJson of buildCategoryButtonRows(categories, cfg, activeId, disabled)) {
       inner.push(rowJson);
     }
@@ -523,10 +526,12 @@ function buildHelpComponents({ categories, activeId, page, isAdmin, botAvatarUrl
   totalPages = Math.max(1, Math.ceil(cat.commands.length / pageSize));
   safePage = Math.max(0, Math.min(page, totalPages - 1));
   const slice = cat.commands.slice(safePage * pageSize, safePage * pageSize + pageSize);
-  const cmdText = slice.map(c => `${spark}   **${c.name}**\n› ${c.desc}`).join('\n\n');
+  const cmdText = slice.map(c => `${spark}   **${c.name}**\n${minimal ? '-#' : '›'} ${c.desc}`).join('\n\n');
 
   inner.push(v2Text(
-    `### ${getEmoji(cfg, cat.emojiKey)}   ·   *${cat.label}*   ${star}\n-# ${cat.summary}\n\n${cmdText}\n\n${loopDivider(cfg)}`
+    minimal
+      ? `${getEmoji(cfg, cat.emojiKey)}   **${cat.label}**\n-# ${cat.summary}\n\n${cmdText}`
+      : `### ${getEmoji(cfg, cat.emojiKey)}   ·   *${cat.label}*   ${star}\n-# ${cat.summary}\n\n${cmdText}\n\n${loopDivider(cfg)}`
   ));
 
   const components = [v2Container(inner, getEmbedColor(cfg))];

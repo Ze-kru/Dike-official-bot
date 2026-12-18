@@ -424,7 +424,11 @@ function buildConfigSectionBody(guildId, tab, cfg) {
   if (tab === 'theme') {
     const bannerKeys = ['help', 'vouch', 'leaderboard', 'hunt', 'lottery', 'bump', 'praycurse', 'config', 'roles', 'welcome', 'divider'];
     const activeBanners = bannerKeys.filter(k => Boolean(getBanner(cfg, k))).map(k => `\`${k}\``).join(' · ');
-    const customBannerSrc = style === 'softwhite' ? (cfg?.banners_softwhite || {}) : (cfg?.banners || {});
+    const customBannerSrc = style === 'softwhite'
+      ? (cfg?.banners_softwhite || {})
+      : style === 'minimal'
+        ? (cfg?.banners_minimal || {})
+        : (cfg?.banners || {});
     const customBanners = bannerKeys.filter(k => Boolean(customBannerSrc[k])).map(k => `\`${k}\``).join(' · ');
     const emojiOverrides = Object.keys(cfg?.emojis || {});
     return {

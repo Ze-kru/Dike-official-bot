@@ -43,6 +43,7 @@ const {
 } = require('../features/lottery');
 const { handleStickyCommand } = require('../features/sticky');
 const { handleDividerCommand } = require('../features/utility');
+const { refreshAllPanelsDetailed } = require('../features/styleRefresh');
 const { handleWinnerCommand } = require('../features/winner');
 const {
   syncGuildLevelsFromMessageStats, handleLevelCardReply, handleLevelLeaderboardReply,
@@ -464,6 +465,7 @@ async function handlePrefixCommand(client, message, cfg) {
     'ahelp', 'setup', 'v', 'pending', 'vs', 'vouchstatus',
     'banned', 'paid', 'vouched', 'hunt', 'lotto', 'sticky', 'd',
     'pcpayout', 'pcp', 'pc-payout', 'pc',
+    'refreshpanels', 'panelrefresh', 'panel',
   ]);
   if (BOSS_LOCK_COMMANDS.has(command)) {
     if (!hasCommandAccess(message.member, cfg, 'boss-lock')) return;
@@ -490,6 +492,33 @@ async function handlePrefixCommand(client, message, cfg) {
 
   if (command === 'ahelp') {
     return sendHelpMenu(message, message.author.id, client, true, args[0] || 'home');
+  }
+
+  if (command === 'refreshpanels' || command === 'panelrefresh' || (command === 'panel' && (args[0] || '').toLowerCase() === 'refresh')) {
+    if (!isOwnerOrAdmin(message.member)) {
+      return sendV2(message.channel, v2Notice('❌ Only admins or the server owner can refresh server panels.'));
+    }
+    const statusMsg = await sendV2(message.channel, v2Notice('⏳ Refreshing all posted server panels in place...'));
+    const res = await refreshAllPanelsDetailed(client, message.guild);
+    const lines = [];
+    if (res.updated.length) {
+      lines.push(`✅ Refreshed **${res.updated.length}** panel(s) in-place with zero pings:\n• ${res.updated.join(', ')}`);
+    } else {
+      lines.push('ℹ️ No posted panels found to refresh yet.');
+    }
+    if (res.missing.length) {
+      lines.push(`\n⚠️ **Deleted/Missing messages** (${res.missing.length}): ${res.missing.join(', ')}`);
+    }
+    if (res.failed.length) {
+      lines.push(`\n❌ **Failed**: ${res.failed.join(', ')}`);
+    }
+    const panel = v2Notice(lines.join(''), res.updated.length ? COLOR_SUCCESS : COLOR_WARNING);
+    return statusMsg
+      ? statusMsg.edit(v2Payload(panel, { allowedMentions: { parse: [] }, guildId: gid })).catch(() => {})
+      : sendV2(message.channel, panel, { allowedMentions: { parse: [] }, guildId: gid });
+  }
+  if (command === 'panel') {
+    return sendV2(message.channel, v2Notice(`❌ Usage: \`${PREFIX}panel refresh\` or \`${PREFIX}refreshpanels\` to refresh all panels.`));
   }
 
   if (command === 'setup') {
