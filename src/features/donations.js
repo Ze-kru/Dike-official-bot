@@ -4,7 +4,7 @@ const { ComponentType } = require('discord.js');
 const DB = require('../../db');
 const { OWO_BOT_ID, OWNER_ID, COLOR_SUCCESS, COLOR_WARNING } = require('../constants');
 const {
-  fmt, parseOwOConfirmation, getEmoji, getStyleEmoji, isSoftStyle,
+  fmt, parseOwOConfirmation, getEmoji, getStyleEmoji, isSoftStyle, isMinimalStyle,
   getBanner, getEmbedColor, spacedTitle, spacedSubtitle, loopDivider,
 } = require('../utils');
 const {
@@ -633,6 +633,76 @@ function buildDonationMeComponents(guildId, userId, view = 'summary', page = 1) 
       .setDisabled(view === 'history'),
   );
 
+  if (isMinimalStyle(cfg)) {
+    const cr = getEmoji(cfg, 'seal');
+    if (view === 'history') {
+      const hist = DB.getDonorHistoryPage(guildId, userId, page, 8);
+      const lines = hist.items.length
+        ? hist.items.map(r => {
+            const idx = (hist.page - 1) * hist.pageSize + hist.items.indexOf(r) + 1;
+            const dateStr = r.timestamp ? `<t:${Math.floor(r.timestamp / 1000)}:d>` : '*recorded*';
+            const note = r.note ? ` · *${r.note}*` : '';
+            return `\`${String(idx).padStart(2, '0')}.\`  **+${fmt(r.amount)}** ${coin} · ${dateStr}${note}`;
+          }).join('\n')
+        : '*no donation entries yet*';
+
+      const outerRows = hist.totalPages > 1 ? [new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId(`donate_me:${guildId}:${userId}:history:${Math.max(1, hist.page - 1)}:prev`)
+          .setLabel('‹ prev')
+          .setStyle(ButtonStyle.Secondary)
+          .setDisabled(hist.page <= 1),
+        new ButtonBuilder()
+          .setCustomId(`donate_me:${guildId}:${userId}:history:${hist.page}:ind`)
+          .setLabel(`${hist.page}/${hist.totalPages}`)
+          .setStyle(ButtonStyle.Secondary)
+          .setDisabled(true),
+        new ButtonBuilder()
+          .setCustomId(`donate_me:${guildId}:${userId}:history:${Math.min(hist.totalPages, hist.page + 1)}:next`)
+          .setLabel('next ›')
+          .setStyle(ButtonStyle.Secondary)
+          .setDisabled(hist.page >= hist.totalPages),
+      )] : [];
+
+      return v2Panel({
+        title: `${cr}   **donation history**`,
+        subtitle: `${fmt(total)} cowoncy total`,
+        body: `<@${userId}>\n\n${lines}`,
+        footer: `${hist.total} record${hist.total === 1 ? '' : 's'} · page ${hist.page}/${hist.totalPages}`,
+        innerRows: [tabRow],
+        outerRows,
+        dividers: false,
+        accentColor: getEmbedColor(cfg),
+      });
+    }
+
+    const bodyLines = [
+      `**donor**  ·  <@${userId}>`,
+      `**total donated**  ·  **${fmt(total)}** ${coin}`,
+      `**current tier**  ·  ${current ? `<@&${current.roleId}>` : '*none yet*'}`,
+    ];
+    if (next) {
+      bodyLines.push(
+        '',
+        `**next milestone**  ·  <@&${next.roleId}>`,
+        `${formatDonationProgress(cfg, total, next.threshold)}`,
+        `**needed**  ·  **${fmt(next.threshold - total)}** ${coin}`
+      );
+    } else if (tiers.length) {
+      bodyLines.push('', `*all donation milestones unlocked*`);
+    }
+
+    return v2Panel({
+      title: `${cr}   **my donations**`,
+      subtitle: 'overview',
+      body: bodyLines.join('\n'),
+      footer: 'all-time donation tracker',
+      innerRows: [tabRow],
+      dividers: false,
+      accentColor: getEmbedColor(cfg),
+    });
+  }
+
   if (view === 'history') {
     const hist = DB.getDonorHistory(guildId, userId, page, 5);
     const lines = hist.entries.length
@@ -779,6 +849,7 @@ async function sendDonationLeaderboardCard(target) {
   const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
   const invokerId = target.user?.id || target.author?.id;
 
+  const minimal = isMinimalStyle(cfg);
   const soft = isSoftStyle(cfg);
   const sp = getStyleEmoji(cfg, 'sparkle', 'softBowTwin');
   const coin = getStyleEmoji(cfg, 'coin', 'softStarGlow');
@@ -796,17 +867,35 @@ async function sendDonationLeaderboardCard(target) {
       const member = guild.members.cache.get(r.userId)
         || await guild.members.fetch(r.userId).catch(() => null);
       const name = member?.displayName || member?.user?.username || `User ${r.userId}`;
-      const prefix = rank < 3 ? rankIcons[rank] : `\`${String(rank + 1).padStart(2, '0')}.\``;
-      const nameLabel = r.userId === highlightId ? `➤ ***${name}*** *(You)*` : `**${name}**`;
-      lines.push(`${prefix}   ${nameLabel}   ⋮   **${fmt(r.amount)}** ${coin}`);
+      const prefix = minimal
+        ? (rank < 3 ? rankIcons[rank] : `\`${String(rank + 1).padStart(2, '0')}.\``)
+        : (rank < 3 ? rankIcons[rank] : `\`${String(rank + 1).padStart(2, '0')}.\``);
+      const nameLabel = r.userId === highlightId
+        ? (minimal ? `› **${name}** *(you)*` : `➤ ***${name}*** *(You)*`)
+        : `**${name}**`;
+      lines.push(minimal
+        ? `${prefix}   ${nameLabel}  —  **${fmt(r.amount)}** ${coin}`
+        : `${prefix}   ${nameLabel}   ⋮   **${fmt(r.amount)}** ${coin}`);
     }
 
     const navRow = new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId('dlb_prev').setLabel('◀').setStyle(ButtonStyle.Secondary).setDisabled(disabled || safePage <= 1),
-      new ButtonBuilder().setCustomId('dlb_myrank').setLabel('My Rank').setStyle(ButtonStyle.Secondary).setDisabled(disabled),
+      new ButtonBuilder().setCustomId('dlb_prev').setLabel(minimal ? '‹ prev' : '◀').setStyle(ButtonStyle.Secondary).setDisabled(disabled || safePage <= 1),
+      new ButtonBuilder().setCustomId('dlb_myrank').setLabel(minimal ? 'my rank' : 'My Rank').setStyle(ButtonStyle.Secondary).setDisabled(disabled),
       new ButtonBuilder().setCustomId('dlb_page').setLabel(`${safePage}/${totalPages}`).setStyle(ButtonStyle.Secondary).setDisabled(true),
-      new ButtonBuilder().setCustomId('dlb_next').setLabel('▶').setStyle(ButtonStyle.Secondary).setDisabled(disabled || safePage >= totalPages),
+      new ButtonBuilder().setCustomId('dlb_next').setLabel(minimal ? 'next ›' : '▶').setStyle(ButtonStyle.Secondary).setDisabled(disabled || safePage >= totalPages),
     );
+
+    if (minimal) {
+      return v2Panel({
+        title: `${getEmoji(cfg, 'seal')}   **donation leaderboard**`,
+        subtitle: `total ${fmt(summary.totalAmount)} · ${summary.donors} donor${summary.donors === 1 ? '' : 's'}`,
+        body: lines.length ? lines.join('\n') : '*no donations tracked yet*',
+        footer: `all-time · page ${safePage}/${totalPages}`,
+        innerRows: [navRow],
+        dividers: false,
+        accentColor: getEmbedColor(cfg),
+      });
+    }
 
     return v2Panel({
       title: spacedTitle(cfg, 'Donation Leaderboard', 'crown'),

@@ -4,7 +4,7 @@ const DB = require('../../db');
 const {
   OWNER_ID, LOTTERY_SEED, DEFAULT_LOTTERY_MIN_ENTRY, COLOR_SUCCESS,
 } = require('../constants');
-const { fmt, parseOwOConfirmation, getEmoji, getStyleEmoji, getBanner, getEmbedColor, spacedTitle, spacedSubtitle, loopDivider } = require('../utils');
+const { fmt, parseOwOConfirmation, getEmoji, getStyleEmoji, isMinimalStyle, getBanner, getEmbedColor, spacedTitle, spacedSubtitle, loopDivider } = require('../utils');
 const { v2Panel, v2Payload, sendV2 } = require('../v2');
 
 const processedLotteryMessages = new Set();
@@ -31,6 +31,19 @@ function buildPrizePoolComponents(cfg) {
   const sp       = getStyleEmoji(cfg, 'sparkle', 'softFlare');
   const st       = getStyleEmoji(cfg, 'starOut', 'softStarGlow');
   const cards    = getStyleEmoji(cfg, 'cards', 'softBowSatin');
+
+  if (isMinimalStyle(cfg)) {
+    return v2Panel({
+      title: `${getEmoji(cfg, 'lotto')}   **prize pool: ${fmt(pool)}** ${coin}`,
+      subtitle: 'live server lottery',
+      body:
+        `**minimum entry**  ·  ${fmt(minEntry)} ${coin}   |   **entrants**  ·  \`${entrants}\`\n` +
+        `**updated**  ·  <t:${ts}:R>\n\n` +
+        `-# cumulative entries count (e.g. 250k twice = 500k; 700k max)`,
+      dividers: false,
+      accentColor: getEmbedColor(cfg),
+    });
+  }
 
   return v2Panel({
     title: spacedTitle(cfg, `Prize Pool: ${fmt(pool)}`, 'lotto'),

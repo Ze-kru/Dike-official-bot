@@ -3,7 +3,7 @@
 const { ComponentType } = require('discord.js');
 const DB = require('../../db');
 const { BUMP_COOLDOWN_MS } = require('../constants');
-const { getWeekStart, getMonthStart, getDayStart, getEmoji, getStyleEmoji, isSoftStyle, getBanner, getEmbedColor, spacedTitle, spacedSubtitle } = require('../utils');
+const { getWeekStart, getMonthStart, getDayStart, getEmoji, getStyleEmoji, isSoftStyle, isMinimalStyle, getBanner, getEmbedColor, spacedTitle, spacedSubtitle } = require('../utils');
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle,
   v2Panel, v2Payload, sendV2,
@@ -63,30 +63,32 @@ function buildBumpLeaderboardComponents(guildId, period = 'weekly', disabled = f
     }).join('\n');
   }
 
-  const activeStyle = isSoftStyle(cfg) ? ButtonStyle.Primary : ButtonStyle.Danger;
+  const minimal = isMinimalStyle(cfg);
+  const activeStyle = (isSoftStyle(cfg) || minimal) ? ButtonStyle.Primary : ButtonStyle.Danger;
   const row = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId('bumplb_daily').setLabel('Daily').setStyle(period === 'daily' ? activeStyle : ButtonStyle.Secondary).setDisabled(disabled),
-    new ButtonBuilder().setCustomId('bumplb_weekly').setLabel('Weekly').setStyle(period === 'weekly' ? activeStyle : ButtonStyle.Secondary).setDisabled(disabled),
-    new ButtonBuilder().setCustomId('bumplb_monthly').setLabel('Monthly').setStyle(period === 'monthly' ? activeStyle : ButtonStyle.Secondary).setDisabled(disabled),
-    ...(interactive ? [new ButtonBuilder().setCustomId('bumplb_myrank').setLabel('My Rank').setStyle(ButtonStyle.Secondary).setDisabled(disabled)] : []),
+    new ButtonBuilder().setCustomId('bumplb_daily').setLabel(minimal ? 'daily' : 'Daily').setStyle(period === 'daily' ? activeStyle : ButtonStyle.Secondary).setDisabled(disabled),
+    new ButtonBuilder().setCustomId('bumplb_weekly').setLabel(minimal ? 'weekly' : 'Weekly').setStyle(period === 'weekly' ? activeStyle : ButtonStyle.Secondary).setDisabled(disabled),
+    new ButtonBuilder().setCustomId('bumplb_monthly').setLabel(minimal ? 'monthly' : 'Monthly').setStyle(period === 'monthly' ? activeStyle : ButtonStyle.Secondary).setDisabled(disabled),
+    ...(interactive ? [new ButtonBuilder().setCustomId('bumplb_myrank').setLabel(minimal ? 'my rank' : 'My Rank').setStyle(ButtonStyle.Secondary).setDisabled(disabled)] : []),
   );
 
   const innerRows = [row];
   if (interactive && totalPages > 1) {
     innerRows.push(new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId('bumplb_prev').setLabel('◀').setStyle(ButtonStyle.Secondary).setDisabled(disabled || safePage === 0),
+      new ButtonBuilder().setCustomId('bumplb_prev').setLabel(minimal ? '‹ prev' : '◀').setStyle(ButtonStyle.Secondary).setDisabled(disabled || safePage === 0),
       new ButtonBuilder().setCustomId('bumplb_page').setLabel(`${safePage + 1}/${totalPages}`).setStyle(ButtonStyle.Secondary).setDisabled(true),
-      new ButtonBuilder().setCustomId('bumplb_next').setLabel('▶').setStyle(ButtonStyle.Secondary).setDisabled(disabled || safePage >= totalPages - 1),
+      new ButtonBuilder().setCustomId('bumplb_next').setLabel(minimal ? 'next ›' : '▶').setStyle(ButtonStyle.Secondary).setDisabled(disabled || safePage >= totalPages - 1),
     ));
   }
 
   return v2Panel({
-    title: spacedTitle(cfg, title, 'crown'),
-    subtitle: spacedSubtitle(cfg, 'Disboard Rankings'),
+    title: minimal ? `${getEmoji(cfg, 'seal')}   **${title.toLowerCase()}**` : spacedTitle(cfg, title, 'crown'),
+    subtitle: minimal ? 'disboard rankings' : spacedSubtitle(cfg, 'Disboard Rankings'),
     dividerUrl: getBanner(cfg, 'divider'),
     body,
-    footer: `Total bumps: ${total} · ${resetNote}${interactive && totalPages > 1 ? ` · Page ${safePage + 1}/${totalPages}` : ''}`,
+    footer: `${minimal ? 'total bumps' : 'Total bumps'}: ${total} · ${minimal ? resetNote.toLowerCase() : resetNote}${interactive && totalPages > 1 ? ` · ${minimal ? 'page' : 'Page'} ${safePage + 1}/${totalPages}` : ''}`,
     innerRows,
+    dividers: !minimal,
     accentColor: getEmbedColor(cfg),
   });
 }

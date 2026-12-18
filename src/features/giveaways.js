@@ -12,7 +12,7 @@ const {
 } = require('../constants');
 const {
   fmt, parseDuration, fmtDuration, parseHexColor, formatHexColor,
-  getEmoji, getStyleEmoji, getEmbedColor, parseEmojiObject,
+  getEmoji, getStyleEmoji, getEmbedColor, parseEmojiObject, isMinimalStyle,
   spacedTitle, spacedSubtitle, loopDivider,
   isOwner, isOwnerOrAdmin, isAuthorized, hasCommandAccess,
   todayKey, getStatRangeKeys,
@@ -317,45 +317,62 @@ function buildGiveawayCardComponents(guild, cfg, g, { forInitialSend = false } =
 
   const entrantCount = Object.keys(g.entries || {}).length;
   const membersEmoji = parseEmojiObject(gwyMembers);
-  const color = typeof g.color === 'number'
-    ? g.color
-    : g.status === 'ended'
-      ? COLOR_SUCCESS
-      : getEmbedColor(cfg);
+  const minimal = isMinimalStyle(cfg);
+  const color = minimal
+    ? getEmbedColor(cfg)
+    : (typeof g.color === 'number'
+        ? g.color
+        : g.status === 'ended'
+          ? COLOR_SUCCESS
+          : getEmbedColor(cfg));
 
   const infoBtn = new ButtonBuilder()
     .setCustomId(`gwy:info:${g.id}`)
-    .setLabel('🔍')
     .setStyle(ButtonStyle.Secondary);
+  if (minimal) {
+    const infoObj = parseEmojiObject(getEmoji(cfg, 'modInfo'));
+    if (infoObj) {
+      infoBtn.setEmoji(infoObj);
+    } else {
+      infoBtn.setLabel('info');
+    }
+  } else {
+    infoBtn.setLabel('🔍');
+  }
 
   const inner = [];
 
-  if (g.image_url) {
+  if (g.image_url && !minimal) {
     inner.push(v2Media(g.image_url));
     inner.push(v2Separator(true, 1));
   }
 
   if (g.status === 'ended') {
-    const winnersText = g.winners?.length ? g.winners.map(id => `<@${id}>`).join(', ') : '*No valid entries*';
-    const endedHeader = [
-      `## ${box}   ${g.prize} Ended`,
-      `-# ${twinkle}  ·  *Giveaway #${g.id} Concluded*`,
-    ].join('\n');
+    const winnersText = g.winners?.length ? g.winners.map(id => `<@${id}>`).join(', ') : (minimal ? '*no valid entries*' : '*No valid entries*');
+    const endedHeader = minimal
+      ? `${box}   **${g.prize}**  ·  ended\n-# giveaway #${g.id} concluded`
+      : `## ${box}   ${g.prize} Ended\n-# ${twinkle}  ·  *Giveaway #${g.id} Concluded*`;
     inner.push(v2Section([endedHeader], infoBtn.toJSON()));
-    inner.push(v2Separator(true, 1));
+    inner.push(v2Separator(!minimal, 1));
 
-    const endedLines = [
-      `${ggGiveaway}   **Winners** ⋮ ${winnersText}`,
-      `${hostIcon}   **Hosted by** ⋮ <@${g.host_id}>`,
-    ];
-    if (g.donor_id && g.donor_id !== g.host_id) {
-      endedLines.push(`${plove}   **Donor** ⋮ <@${g.donor_id}>`);
-    }
-    endedLines.push(`${sp}   **Ended** ⋮ <t:${Math.floor((g.ended_at || Date.now()) / 1000)}:R>`);
-    if (g.claim_timeout_ms > 0 && g.winners?.length) {
-      const deadlineStr = g.claim_deadline_at ? ` *(deadline <t:${Math.floor(g.claim_deadline_at / 1000)}:R>)*` : '';
-      endedLines.push(`${plove}   **Claimed** ⋮ **${(g.claimed_by || []).length}/${g.winners.length}**${deadlineStr}`);
-    }
+    const endedLines = minimal
+      ? [
+          `**winners**  ·  ${winnersText}`,
+          `**host**  ·  <@${g.host_id}>` + (g.donor_id && g.donor_id !== g.host_id ? `   |   **donor**  ·  <@${g.donor_id}>` : ''),
+          `**ended**  ·  <t:${Math.floor((g.ended_at || Date.now()) / 1000)}:R>`,
+          ...(g.claim_timeout_ms > 0 && g.winners?.length
+            ? [`**claimed**  ·  **${(g.claimed_by || []).length}/${g.winners.length}**${g.claim_deadline_at ? ` *(deadline <t:${Math.floor(g.claim_deadline_at / 1000)}:R>)*` : ''}`]
+            : []),
+        ]
+      : [
+          `${ggGiveaway}   **Winners** ⋮ ${winnersText}`,
+          `${hostIcon}   **Hosted by** ⋮ <@${g.host_id}>`,
+          ...(g.donor_id && g.donor_id !== g.host_id ? [`${plove}   **Donor** ⋮ <@${g.donor_id}>`] : []),
+          `${sp}   **Ended** ⋮ <t:${Math.floor((g.ended_at || Date.now()) / 1000)}:R>`,
+          ...(g.claim_timeout_ms > 0 && g.winners?.length
+            ? [`${plove}   **Claimed** ⋮ **${(g.claimed_by || []).length}/${g.winners.length}**${g.claim_deadline_at ? ` *(deadline <t:${Math.floor(g.claim_deadline_at / 1000)}:R>)*` : ''}`]
+            : []),
+        ];
     inner.push(v2Text(endedLines.join('\n')));
 
     const countBtn = new ButtonBuilder()
@@ -365,14 +382,14 @@ function buildGiveawayCardComponents(guild, cfg, g, { forInitialSend = false } =
     if (membersEmoji) countBtn.setEmoji(membersEmoji);
     const rerollBtn = new ButtonBuilder()
       .setCustomId(`gwy:rerollbtn:${g.id}`)
-      .setLabel('Reroll')
+      .setLabel(minimal ? 'reroll' : 'Reroll')
       .setStyle(ButtonStyle.Secondary);
 
     const rowBtns = [countBtn, rerollBtn];
     if (g.claim_timeout_ms > 0 && g.winners?.length && (g.claimed_by || []).length < g.winners.length) {
       const claimBtn = new ButtonBuilder()
         .setCustomId(`gwy:claim:${g.id}`)
-        .setLabel('Claim Prize')
+        .setLabel(minimal ? 'claim prize' : 'Claim Prize')
         .setStyle(ButtonStyle.Success);
       const boxEmoji = parseEmojiObject(box);
       if (boxEmoji) claimBtn.setEmoji(boxEmoji);
@@ -381,40 +398,53 @@ function buildGiveawayCardComponents(guild, cfg, g, { forInitialSend = false } =
 
     inner.push(v2Separator(true, 1));
     inner.push(new ActionRowBuilder().addComponents(...rowBtns).toJSON());
-    inner.push(v2Separator(true, 1));
-    inner.push(v2Text(`-# Giveaway #${g.id} · Ended <t:${Math.floor((g.ended_at || Date.now()) / 1000)}:f>`));
+    inner.push(v2Separator(!minimal, 1));
+    inner.push(v2Text(`-# ${minimal ? `giveaway #${g.id} · ended <t:${Math.floor((g.ended_at || Date.now()) / 1000)}:f>` : `Giveaway #${g.id} · Ended <t:${Math.floor((g.ended_at || Date.now()) / 1000)}:f>`}`));
     return [v2Container(inner, color)];
   }
 
   // Active or Scheduled Giveaway
-  const leadLine = g.status === 'scheduled'
-    ? `Starts <t:${Math.floor(g.starts_at / 1000)}:R> — prepare your roles!`
-    : g.is_drop
-      ? `First **${g.winners_count}** eligible player(s) to tap Claim win!`
-      : `Click ${gwy} **Join** below to enter!`;
+  const leadLine = minimal
+    ? (g.status === 'scheduled'
+        ? `starts <t:${Math.floor(g.starts_at / 1000)}:R>`
+        : g.is_drop
+          ? `first **${g.winners_count}** to claim win`
+          : `tap join below to enter`)
+    : (g.status === 'scheduled'
+        ? `Starts <t:${Math.floor(g.starts_at / 1000)}:R> — prepare your roles!`
+        : g.is_drop
+          ? `First **${g.winners_count}** eligible player(s) to tap Claim win!`
+          : `Click ${gwy} **Join** below to enter!`);
 
   const hdr = [
-    `## ${ggGiveaway}   ${g.prize}`,
+    minimal ? `${ggGiveaway}   **${g.prize}**` : `## ${ggGiveaway}   ${g.prize}`,
     `-# ${leadLine}`,
   ].join('\n');
 
   inner.push(v2Section([hdr], infoBtn.toJSON()));
-  inner.push(v2Separator(true, 1));
+  inner.push(v2Separator(!minimal, 1));
 
-  const coreLines = [
-    `${box}   **Winners** ⋮ **${g.winners_count}**`,
-    `${hostIcon}   **Hosted by** ⋮ <@${g.host_id}>`,
-  ];
-  if (g.donor_id && g.donor_id !== g.host_id) {
-    coreLines.push(`${plove}   **Donor** ⋮ <@${g.donor_id}>`);
-  }
+  const coreLines = minimal
+    ? [
+        `**winners**  ·  **${g.winners_count}**   |   **host**  ·  <@${g.host_id}>` +
+          (g.donor_id && g.donor_id !== g.host_id ? `   |   **donor**  ·  <@${g.donor_id}>` : ''),
+      ]
+    : [
+        `${box}   **Winners** ⋮ **${g.winners_count}**`,
+        `${hostIcon}   **Hosted by** ⋮ <@${g.host_id}>`,
+        ...(g.donor_id && g.donor_id !== g.host_id ? [`${plove}   **Donor** ⋮ <@${g.donor_id}>`] : []),
+      ];
   if (g.status === 'scheduled') {
-    coreLines.push(`${sp}   **Starts** ⋮ <t:${Math.floor(g.starts_at / 1000)}:R> *(<t:${Math.floor(g.starts_at / 1000)}:f>)*`);
-    coreLines.push(`⏱️   **Duration** ⋮ **${fmtDuration(g.duration_ms)}**`);
+    coreLines.push(minimal
+      ? `**starts**  ·  <t:${Math.floor(g.starts_at / 1000)}:R> *(${fmtDuration(g.duration_ms)})*`
+      : `${sp}   **Starts** ⋮ <t:${Math.floor(g.starts_at / 1000)}:R> *(<t:${Math.floor(g.starts_at / 1000)}:f>)*`);
+    if (!minimal) coreLines.push(`⏱️   **Duration** ⋮ **${fmtDuration(g.duration_ms)}**`);
   } else if (g.is_drop) {
-    coreLines.push(`${sp}   **Mode** ⋮ **Instant Giveaway Drop**`);
+    coreLines.push(minimal ? `**mode**  ·  instant giveaway drop` : `${sp}   **Mode** ⋮ **Instant Giveaway Drop**`);
   } else {
-    coreLines.push(`${sp}   **Ends** ⋮ <t:${Math.floor(g.ends_at / 1000)}:R> *(<t:${Math.floor(g.ends_at / 1000)}:f>)*`);
+    coreLines.push(minimal
+      ? `**ends**  ·  <t:${Math.floor(g.ends_at / 1000)}:R> *(<t:${Math.floor(g.ends_at / 1000)}:f>)*`
+      : `${sp}   **Ends** ⋮ <t:${Math.floor(g.ends_at / 1000)}:R> *(<t:${Math.floor(g.ends_at / 1000)}:f>)*`);
   }
   if (g.description) {
     coreLines.push('', `> *${g.description}*`);
@@ -427,16 +457,16 @@ function buildGiveawayCardComponents(guild, cfg, g, { forInitialSend = false } =
   }
 
   const pingLine = forInitialSend && g.ping_role_id
-    ? `\n<@&${g.ping_role_id}>${g.donor_id ? `  ·  From <@${g.donor_id}>` : ''}`
+    ? `\n<@&${g.ping_role_id}>${g.donor_id ? `  ·  ${minimal ? 'from' : 'From'} <@${g.donor_id}>` : ''}`
     : '';
   if (pingLine) {
-    inner.push(v2Separator(true, 1));
+    inner.push(v2Separator(!minimal, 1));
     inner.push(v2Text(pingLine.trim()));
   }
 
   const joinBtn = new ButtonBuilder()
     .setCustomId(`gwy:join:${g.id}`)
-    .setLabel(g.is_drop ? 'Claim' : 'Join')
+    .setLabel(minimal ? (g.is_drop ? 'claim' : 'join') : (g.is_drop ? 'Claim' : 'Join'))
     .setStyle(ButtonStyle.Success)
     .setDisabled(g.status === 'scheduled');
   const gwyObj = parseEmojiObject(gwy);
@@ -450,13 +480,17 @@ function buildGiveawayCardComponents(guild, cfg, g, { forInitialSend = false } =
 
   const endBtn = new ButtonBuilder()
     .setCustomId(`gwy:endbtn:${g.id}`)
-    .setLabel(g.status === 'scheduled' ? 'Cancel' : 'End')
+    .setLabel(minimal ? (g.status === 'scheduled' ? 'cancel' : 'end') : (g.status === 'scheduled' ? 'Cancel' : 'End'))
     .setStyle(ButtonStyle.Danger);
 
   inner.push(v2Separator(true, 1));
   inner.push(new ActionRowBuilder().addComponents(joinBtn, countBtn, endBtn).toJSON());
-  inner.push(v2Separator(true, 1));
-  inner.push(v2Text(`-# ${loopDivider(cfg)}\n-# Giveaway #${g.id}${g.status === 'scheduled' ? ' · Scheduled' : ''}`));
+  if (minimal) {
+    inner.push(v2Text(`-# giveaway #${g.id}${g.status === 'scheduled' ? ' · scheduled' : ''}`));
+  } else {
+    inner.push(v2Separator(true, 1));
+    inner.push(v2Text(`-# ${loopDivider(cfg)}\n-# Giveaway #${g.id}${g.status === 'scheduled' ? ' · Scheduled' : ''}`));
+  }
 
   return [v2Container(inner, color)];
 }
@@ -1227,46 +1261,57 @@ function buildTemplatePickerPanel(guild, cfg, { mode = 'use', channelId = null, 
 
 function buildDraftStudioPanel(guild, draft) {
   const cfg = DB.getConfig(guild.id);
+  const minimal = isMinimalStyle(cfg);
   const reqs = draft.requirements;
   const gwy = getEmoji(cfg, 'gwy');
   const sp = getStyleEmoji(cfg, 'sparkle', 'softFlare');
 
   const extraStr = draft.extra_entries.length
     ? draft.extra_entries.map(x => `<@&${x.roleId}> **+${x.bonus}**`).join(' · ')
-    : '*None*';
+    : (minimal ? '*none*' : '*None*');
 
-  const summary =
-    `${gwy}   **Prize** ⋮ **${draft.prize}** · **Winners** ⋮ **${draft.winners_count}**\n` +
-    `${sp}   **Channel** ⋮ ${draft.channel_id ? `<#${draft.channel_id}>` : '*Select below*'} · **Duration** ⋮ **${fmtDuration(draft.duration_ms)}**` +
-    `${draft.starts_at_delay_ms > 0 ? ` *(starts in ${fmtDuration(draft.starts_at_delay_ms)})*` : ''}\n` +
-    `${sp}   **Donor** ⋮ <@${draft.donor_id}> · **Ping** ⋮ ${draft.ping_role_id ? `<@&${draft.ping_role_id}>` : '*None*'}\n` +
-    `${sp}   **Winner Role** ⋮ ${draft.winner_role_id ? `<@&${draft.winner_role_id}>${draft.winner_role_duration_ms ? ` (${fmtDuration(draft.winner_role_duration_ms)})` : ''}` : '*None*'}\n` +
-    `${sp}   **Required (${reqs.req_role_mode.toUpperCase()})** ⋮ ${reqs.req_roles.length ? reqs.req_roles.map(id => `<@&${id}>`).join(' ') : '*None*'}\n` +
-    `${sp}   **Blacklist** ⋮ <@&${BANNED_FROM_REWARD_ROLE_ID}> *(locked)* ${reqs.blacklist_roles.map(id => `<@&${id}>`).join(' ')}\n` +
-    `${sp}   **Bypass** ⋮ ${reqs.bypass_roles.length ? reqs.bypass_roles.map(id => `<@&${id}>`).join(' ') : '*None*'}\n` +
-    `${sp}   **Extra Entries (${draft.extra_stack_mode === 'stack' ? 'Stack' : 'Highest'})** ⋮ ${extraStr}\n` +
-    `${sp}   **Activity & Premium** ⋮ ` +
-    `Lvl **${reqs.min_level || 0}** · Msgs **${reqs.min_messages || 0}** (${reqs.msg_period}) · RegOwO **${reqs.min_registered_today || 0}** · ` +
-    `AccAge **${reqs.min_account_age_ms ? fmtDuration(reqs.min_account_age_ms) : 'Off'}** · Stay **${reqs.min_server_age_ms ? fmtDuration(reqs.min_server_age_ms) : 'Off'}** · ` +
-    `Booster **${reqs.booster_only ? 'On' : 'Off'}** · Tag **${reqs.require_vanity_tag ? 'On' : 'Off'}**\n` +
-    `${sp}   **Automation** ⋮ Claim **${draft.claim_timeout_ms ? fmtDuration(draft.claim_timeout_ms) : 'Off'}** · ` +
-    `Repeat **${draft.repeat_interval_ms ? fmtDuration(draft.repeat_interval_ms) : 'Off'}** · ` +
-    `Secret Code **${reqs.secret_code ? 'Set' : 'Off'}** · ` +
-    `Color **${typeof draft.color === 'number' ? formatHexColor(draft.color) : 'Theme'}**`;
+  const summary = minimal
+    ? `**prize**  ·  **${draft.prize}**   |   **winners**  ·  **${draft.winners_count}**\n` +
+      `**channel**  ·  ${draft.channel_id ? `<#${draft.channel_id}>` : '*select below*'}   |   **duration**  ·  **${fmtDuration(draft.duration_ms)}**` +
+      `${draft.starts_at_delay_ms > 0 ? ` *(starts in ${fmtDuration(draft.starts_at_delay_ms)})*` : ''}\n` +
+      `**donor**  ·  <@${draft.donor_id}>   |   **ping**  ·  ${draft.ping_role_id ? `<@&${draft.ping_role_id}>` : '*none*'}\n` +
+      `**winner role**  ·  ${draft.winner_role_id ? `<@&${draft.winner_role_id}>${draft.winner_role_duration_ms ? ` (${fmtDuration(draft.winner_role_duration_ms)})` : ''}` : '*none*'}\n` +
+      `**required (${reqs.req_role_mode})**  ·  ${reqs.req_roles.length ? reqs.req_roles.map(id => `<@&${id}>`).join(' ') : '*none*'}\n` +
+      `**blacklist**  ·  <@&${BANNED_FROM_REWARD_ROLE_ID}> *(locked)* ${reqs.blacklist_roles.map(id => `<@&${id}>`).join(' ')}\n` +
+      `**bypass**  ·  ${reqs.bypass_roles.length ? reqs.bypass_roles.map(id => `<@&${id}>`).join(' ') : '*none*'}   |   **extra (${draft.extra_stack_mode})**  ·  ${extraStr}\n` +
+      `**limits**  ·  lvl **${reqs.min_level || 0}** · msgs **${reqs.min_messages || 0}** (${reqs.msg_period}) · reg **${reqs.min_registered_today || 0}** · age **${reqs.min_account_age_ms ? fmtDuration(reqs.min_account_age_ms) : 'off'}** · stay **${reqs.min_server_age_ms ? fmtDuration(reqs.min_server_age_ms) : 'off'}** · boost **${reqs.booster_only ? 'on' : 'off'}** · tag **${reqs.require_vanity_tag ? 'on' : 'off'}**\n` +
+      `**automation**  ·  claim **${draft.claim_timeout_ms ? fmtDuration(draft.claim_timeout_ms) : 'off'}** · repeat **${draft.repeat_interval_ms ? fmtDuration(draft.repeat_interval_ms) : 'off'}** · code **${reqs.secret_code ? 'set' : 'off'}**`
+    : `${gwy}   **Prize** ⋮ **${draft.prize}** · **Winners** ⋮ **${draft.winners_count}**\n` +
+      `${sp}   **Channel** ⋮ ${draft.channel_id ? `<#${draft.channel_id}>` : '*Select below*'} · **Duration** ⋮ **${fmtDuration(draft.duration_ms)}**` +
+      `${draft.starts_at_delay_ms > 0 ? ` *(starts in ${fmtDuration(draft.starts_at_delay_ms)})*` : ''}\n` +
+      `${sp}   **Donor** ⋮ <@${draft.donor_id}> · **Ping** ⋮ ${draft.ping_role_id ? `<@&${draft.ping_role_id}>` : '*None*'}\n` +
+      `${sp}   **Winner Role** ⋮ ${draft.winner_role_id ? `<@&${draft.winner_role_id}>${draft.winner_role_duration_ms ? ` (${fmtDuration(draft.winner_role_duration_ms)})` : ''}` : '*None*'}\n` +
+      `${sp}   **Required (${reqs.req_role_mode.toUpperCase()})** ⋮ ${reqs.req_roles.length ? reqs.req_roles.map(id => `<@&${id}>`).join(' ') : '*None*'}\n` +
+      `${sp}   **Blacklist** ⋮ <@&${BANNED_FROM_REWARD_ROLE_ID}> *(locked)* ${reqs.blacklist_roles.map(id => `<@&${id}>`).join(' ')}\n` +
+      `${sp}   **Bypass** ⋮ ${reqs.bypass_roles.length ? reqs.bypass_roles.map(id => `<@&${id}>`).join(' ') : '*None*'}\n` +
+      `${sp}   **Extra Entries (${draft.extra_stack_mode === 'stack' ? 'Stack' : 'Highest'})** ⋮ ${extraStr}\n` +
+      `${sp}   **Activity & Premium** ⋮ ` +
+      `Lvl **${reqs.min_level || 0}** · Msgs **${reqs.min_messages || 0}** (${reqs.msg_period}) · RegOwO **${reqs.min_registered_today || 0}** · ` +
+      `AccAge **${reqs.min_account_age_ms ? fmtDuration(reqs.min_account_age_ms) : 'Off'}** · Stay **${reqs.min_server_age_ms ? fmtDuration(reqs.min_server_age_ms) : 'Off'}** · ` +
+      `Booster **${reqs.booster_only ? 'On' : 'Off'}** · Tag **${reqs.require_vanity_tag ? 'On' : 'Off'}**\n` +
+      `${sp}   **Automation** ⋮ Claim **${draft.claim_timeout_ms ? fmtDuration(draft.claim_timeout_ms) : 'Off'}** · ` +
+      `Repeat **${draft.repeat_interval_ms ? fmtDuration(draft.repeat_interval_ms) : 'Off'}** · ` +
+      `Secret Code **${reqs.secret_code ? 'Set' : 'Off'}** · ` +
+      `Color **${typeof draft.color === 'number' ? formatHexColor(draft.color) : 'Theme'}**`;
 
   const row1 = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(`gwy:draft_m_basics:${draft.id}`).setLabel('📝 Basics').setStyle(ButtonStyle.Primary),
-    new ButtonBuilder().setCustomId(`gwy:draft_m_reqs:${draft.id}`).setLabel('📊 Activity & Age').setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder().setCustomId(`gwy:draft_m_auto:${draft.id}`).setLabel('⚡ Claim/Repeat/Code').setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder().setCustomId(`gwy:draft_m_brand:${draft.id}`).setLabel('🎨 Color & Msgs').setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder().setCustomId(`gwy:draft_m_extra:${draft.id}`).setLabel('✨ Extra Entries').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(`gwy:draft_m_basics:${draft.id}`).setLabel(minimal ? 'basics' : '📝 Basics').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId(`gwy:draft_m_reqs:${draft.id}`).setLabel(minimal ? 'activity & age' : '📊 Activity & Age').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(`gwy:draft_m_auto:${draft.id}`).setLabel(minimal ? 'claim / repeat / code' : '⚡ Claim/Repeat/Code').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(`gwy:draft_m_brand:${draft.id}`).setLabel(minimal ? 'color & msgs' : '🎨 Color & Msgs').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(`gwy:draft_m_extra:${draft.id}`).setLabel(minimal ? 'extra entries' : '✨ Extra Entries').setStyle(ButtonStyle.Secondary),
   );
 
   const row2 = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(`gwy:draft_tog:reqmode:${draft.id}`).setLabel(`Req: ${reqs.req_role_mode.toUpperCase()}`).setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder().setCustomId(`gwy:draft_tog:stack:${draft.id}`).setLabel(`Stack: ${draft.extra_stack_mode === 'stack' ? 'All' : 'Highest'}`).setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder().setCustomId(`gwy:draft_tog:booster:${draft.id}`).setLabel(`Booster: ${reqs.booster_only ? 'On' : 'Off'}`).setStyle(reqs.booster_only ? ButtonStyle.Success : ButtonStyle.Secondary),
-    new ButtonBuilder().setCustomId(`gwy:draft_tog:tag:${draft.id}`).setLabel(`Tag: ${reqs.require_vanity_tag ? 'On' : 'Off'}`).setStyle(reqs.require_vanity_tag ? ButtonStyle.Success : ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(`gwy:draft_tog:reqmode:${draft.id}`).setLabel(minimal ? `req: ${reqs.req_role_mode}` : `Req: ${reqs.req_role_mode.toUpperCase()}`).setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(`gwy:draft_tog:stack:${draft.id}`).setLabel(minimal ? `stack: ${draft.extra_stack_mode === 'stack' ? 'all' : 'highest'}` : `Stack: ${draft.extra_stack_mode === 'stack' ? 'All' : 'Highest'}`).setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(`gwy:draft_tog:booster:${draft.id}`).setLabel(minimal ? `booster: ${reqs.booster_only ? 'on' : 'off'}` : `Booster: ${reqs.booster_only ? 'On' : 'Off'}`).setStyle(reqs.booster_only ? ButtonStyle.Success : ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(`gwy:draft_tog:tag:${draft.id}`).setLabel(minimal ? `tag: ${reqs.require_vanity_tag ? 'on' : 'off'}` : `Tag: ${reqs.require_vanity_tag ? 'On' : 'Off'}`).setStyle(reqs.require_vanity_tag ? ButtonStyle.Success : ButtonStyle.Secondary),
   );
 
   const pickerSwitch = new ActionRowBuilder().addComponents(
@@ -1310,20 +1355,25 @@ function buildDraftStudioPanel(guild, draft) {
   const row5 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(`gwy:draft_launch:${draft.id}`)
-      .setLabel(draft.editGiveawayId ? '💾 Save Live Edit' : (draft.starts_at_delay_ms > 0 ? '🗓️ Schedule Giveaway' : '🚀 Launch Giveaway'))
+      .setLabel(minimal
+        ? (draft.editGiveawayId ? 'save edit' : (draft.starts_at_delay_ms > 0 ? 'schedule' : 'launch'))
+        : (draft.editGiveawayId ? '💾 Save Live Edit' : (draft.starts_at_delay_ms > 0 ? '🗓️ Schedule Giveaway' : '🚀 Launch Giveaway')))
       .setStyle(ButtonStyle.Success),
-    new ButtonBuilder().setCustomId(`gwy:draft_pick_tpl:${draft.id}`).setLabel('📂 Load Template').setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder().setCustomId(`gwy:draft_tpl:${draft.id}`).setLabel('📋 Save Template').setStyle(ButtonStyle.Primary),
-    new ButtonBuilder().setCustomId(`gwy:draft_cancel:${draft.id}`).setLabel('✖ Cancel').setStyle(ButtonStyle.Danger),
+    new ButtonBuilder().setCustomId(`gwy:draft_pick_tpl:${draft.id}`).setLabel(minimal ? 'load template' : '📂 Load Template').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(`gwy:draft_tpl:${draft.id}`).setLabel(minimal ? 'save template' : '📋 Save Template').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId(`gwy:draft_cancel:${draft.id}`).setLabel(minimal ? 'cancel' : '✖ Cancel').setStyle(ButtonStyle.Danger),
   );
 
   return v2Panel({
-    title: spacedTitle(cfg, draft.editGiveawayId ? `Edit Giveaway #${draft.editGiveawayId}` : 'Dike Giveaway Studio', 'ggGiveaway'),
-    subtitle: spacedSubtitle(cfg, 'Full Giveaway Boat + Premium Controls'),
+    title: minimal
+      ? `${getEmoji(cfg, 'ggGiveaway')}   **${draft.editGiveawayId ? `edit giveaway #${draft.editGiveawayId}` : 'giveaway studio'}**`
+      : spacedTitle(cfg, draft.editGiveawayId ? `Edit Giveaway #${draft.editGiveawayId}` : 'Dike Giveaway Studio', 'ggGiveaway'),
+    subtitle: minimal ? 'interactive giveaway builder' : spacedSubtitle(cfg, 'Full Giveaway Boat + Premium Controls'),
     body: summary,
     innerRows: [row1, row2, pickerSwitch, activeRow, row5],
-    footer: 'Configure everything interactively, then click Launch Giveaway',
-    accentColor: typeof draft.color === 'number' ? draft.color : getEmbedColor(cfg),
+    footer: minimal ? 'configure options, then tap launch' : 'Configure everything interactively, then click Launch Giveaway',
+    dividers: !minimal,
+    accentColor: minimal ? getEmbedColor(cfg) : (typeof draft.color === 'number' ? draft.color : getEmbedColor(cfg)),
   });
 }
 

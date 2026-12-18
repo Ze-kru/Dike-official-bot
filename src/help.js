@@ -453,6 +453,7 @@ function resolveHelpCategory(categories, rawId) {
 }
 
 function buildCategoryButtonRows(categories, cfg, activeId, disabled = false) {
+  const minimal = isMinimalStyle(cfg);
   const rows = [];
   for (let i = 0; i < categories.length; i += 5) {
     const chunk = categories.slice(i, i + 5);
@@ -460,7 +461,7 @@ function buildCategoryButtonRows(categories, cfg, activeId, disabled = false) {
     for (const cat of chunk) {
       const btn = new ButtonBuilder()
         .setCustomId(`help_tab:${cat.id}`)
-        .setLabel(cat.label)
+        .setLabel(minimal ? cat.label.toLowerCase() : cat.label)
         .setStyle(cat.id === activeId ? ButtonStyle.Primary : ButtonStyle.Secondary)
         .setDisabled(disabled);
       const em = parseEmojiObject(getEmoji(cfg, cat.emojiKey));
@@ -476,26 +477,34 @@ function buildCategoryButtonRows(categories, cfg, activeId, disabled = false) {
 
 function buildHelpComponents({ categories, activeId, page, isAdmin, botAvatarUrl, bannerUrl = null, cfg = null, disabled = false }) {
   const minimal = isMinimalStyle(cfg);
-  const titleText = isAdmin
-    ? spacedTitle(cfg, 'STAFF COMMANDS', 'sword')
-    : spacedTitle(cfg, 'COMMAND LIST', 'crown');
-  const introText = isAdmin
-    ? spacedSubtitle(cfg, `${BOT_NAME} — Pick any category below or via /ahelp category`)
-    : spacedSubtitle(cfg, `${BOT_NAME} — Pick a category below`);
+  const activeCat = activeId !== 'home' ? (categories.find(c => c.id === activeId) || categories[0]) : null;
+  const headerIcon = activeCat
+    ? getEmoji(cfg, activeCat.emojiKey)
+    : getEmoji(cfg, isAdmin ? 'sword' : 'sparkle');
+  const titleText = minimal
+    ? `${headerIcon}   **${BOT_NAME.toLowerCase()} ${isAdmin ? 'staff ' : ''}help${activeCat ? `  ·  ${activeCat.label.toLowerCase()}` : ''}**`
+    : (isAdmin ? spacedTitle(cfg, 'STAFF COMMANDS', 'sword') : spacedTitle(cfg, 'COMMAND LIST', 'crown'));
+  const introText = minimal
+    ? (activeCat
+        ? activeCat.summary.toLowerCase()
+        : (isAdmin ? 'pick any category below or via /ahelp category' : 'pick a category below'))
+    : (isAdmin
+        ? spacedSubtitle(cfg, `${BOT_NAME} — Pick any category below or via /ahelp category`)
+        : spacedSubtitle(cfg, `${BOT_NAME} — Pick a category below`));
 
   const pageSize = isAdmin ? ADMIN_PAGE_SIZE : PLAYER_PAGE_SIZE;
   const inner = [];
   const compactHome = activeId === 'home' && categories.length > 15;
 
-  if (bannerUrl) {
+  if (bannerUrl && !minimal) {
     inner.push(v2Media(bannerUrl));
-    inner.push(v2Separator(!minimal, 1));
+    inner.push(v2Separator(true, 1));
   }
 
   if (botAvatarUrl && !compactHome) {
-    inner.push(v2Section([`## ${titleText}`, `> ${introText}`], v2Thumbnail(botAvatarUrl)));
+    inner.push(v2Section([minimal ? titleText : `## ${titleText}`, `${minimal ? '-#' : '>'} ${introText}`], v2Thumbnail(botAvatarUrl)));
   } else {
-    inner.push(v2Text(`## ${titleText}\n> ${introText}`));
+    inner.push(v2Text(`${minimal ? titleText : `## ${titleText}`}\n${minimal ? '-#' : '>'} ${introText}`));
   }
   inner.push(v2Separator(!minimal, 1));
 
@@ -508,21 +517,23 @@ function buildHelpComponents({ categories, activeId, page, isAdmin, botAvatarUrl
 
   if (activeId === 'home') {
     const listLines = categories.map(c =>
-      `${getEmoji(cfg, c.emojiKey)}   **${c.label}**   ${minimal ? '·' : '⋮'}   *${c.summary}*`
+      minimal
+        ? `· **${c.label.toLowerCase()}**  —  *${c.summary.toLowerCase()}*`
+        : `${getEmoji(cfg, c.emojiKey)}   **${c.label}**   ⋮   *${c.summary}*`
     ).join('\n');
     inner.push(v2Text(
       minimal
         ? `**categories (${categories.length})**\n\n${listLines}`
         : `### ${swirl}   ·   *All Categories (${categories.length})*   ${spark}\n\n${listLines}\n\n${loopDivider(cfg)}`
     ));
-    inner.push(v2Separator(!minimal, 1));
+    inner.push(v2Separator(true, 1));
     for (const rowJson of buildCategoryButtonRows(categories, cfg, activeId, disabled)) {
       inner.push(rowJson);
     }
     return [v2Container(inner, getEmbedColor(cfg))];
   }
 
-  const cat = categories.find(c => c.id === activeId) || categories[0];
+  const cat = activeCat || categories[0];
   totalPages = Math.max(1, Math.ceil(cat.commands.length / pageSize));
   safePage = Math.max(0, Math.min(page, totalPages - 1));
   const slice = cat.commands.slice(safePage * pageSize, safePage * pageSize + pageSize);
@@ -530,7 +541,7 @@ function buildHelpComponents({ categories, activeId, page, isAdmin, botAvatarUrl
 
   inner.push(v2Text(
     minimal
-      ? `${getEmoji(cfg, cat.emojiKey)}   **${cat.label}**\n-# ${cat.summary}\n\n${cmdText}`
+      ? cmdText
       : `### ${getEmoji(cfg, cat.emojiKey)}   ·   *${cat.label}*   ${star}\n-# ${cat.summary}\n\n${cmdText}\n\n${loopDivider(cfg)}`
   ));
 
@@ -539,7 +550,7 @@ function buildHelpComponents({ categories, activeId, page, isAdmin, botAvatarUrl
   const navRow = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId('help_prev')
-      .setLabel('◀')
+      .setLabel(minimal ? '‹ prev' : '◀')
       .setStyle(ButtonStyle.Secondary)
       .setDisabled(disabled || safePage <= 0),
     new ButtonBuilder()
@@ -549,12 +560,12 @@ function buildHelpComponents({ categories, activeId, page, isAdmin, botAvatarUrl
       .setDisabled(true),
     new ButtonBuilder()
       .setCustomId('help_next')
-      .setLabel('▶')
+      .setLabel(minimal ? 'next ›' : '▶')
       .setStyle(ButtonStyle.Secondary)
       .setDisabled(disabled || safePage >= totalPages - 1),
     new ButtonBuilder()
       .setCustomId('help_home')
-      .setLabel('All Categories')
+      .setLabel(minimal ? 'all categories' : 'All Categories')
       .setStyle(ButtonStyle.Primary)
       .setDisabled(disabled),
   );

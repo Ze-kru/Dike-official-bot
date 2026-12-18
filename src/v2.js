@@ -2,7 +2,7 @@
 
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder } = require('discord.js');
 const DB = require('../db');
-const { DEFAULT_EMBED_COLOR, SOFT_WHITE_COLOR, MINIMAL_EMBED_COLOR, COMPONENTS_V2_FLAG, EPHEMERAL_FLAG } = require('./constants');
+const { EMOJIS, DEFAULT_EMBED_COLOR, SOFT_WHITE_COLOR, MINIMAL_EMBED_COLOR, COMPONENTS_V2_FLAG, EPHEMERAL_FLAG } = require('./constants');
 
 function v2Text(content) {
   return { type: 10, content: String(content) };
@@ -184,67 +184,149 @@ function resolveGuildColor(guildId) {
   return cfg?.embed_style === 'softwhite' ? SOFT_WHITE_COLOR : DEFAULT_EMBED_COLOR;
 }
 
-function formatMinimalTextBlock(rawText) {
+function emojiForCfg(cfg, key) {
+  return cfg?.emojis?.[key] || EMOJIS[key] || '';
+}
+
+function replaceMinimalStatusEmojis(str, cfg) {
+  const ok = emojiForCfg(cfg, 'checkBlk');
+  const no = emojiForCfg(cfg, 'cross');
+  const warn = emojiForCfg(cfg, 'warn');
+  const lock = emojiForCfg(cfg, 'lock');
+  const unlock = emojiForCfg(cfg, 'unlock');
+  const mail = emojiForCfg(cfg, 'mail');
+  const sp = emojiForCfg(cfg, 'sparkle');
+  return str
+    .replace(/✅\s*/g, ok ? `${ok}   ` : '')
+    .replace(/❌\s*/g, no ? `${no}   ` : '')
+    .replace(/⚠️?\s*/g, warn ? `${warn}   ` : '')
+    .replace(/🚫\s*/g, no ? `${no}   ` : '')
+    .replace(/🔒\s*/g, lock ? `${lock}   ` : '')
+    .replace(/🔓\s*/g, unlock ? `${unlock}   ` : '')
+    .replace(/📬\s*/g, mail ? `${mail}   ` : '')
+    .replace(/(?:🛑|⏳|⌛|🗓️?|🧪|ℹ️?|🎉|🚀|🔍)\s*/g, sp ? `${sp}   ` : '');
+}
+
+function stripButtonEmojiUnicode(label) {
+  return String(label || '')
+    .replace(/^[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2300}-\u{23FF}▶⏹⏭⏮🔄✖🔒🔓]+\s*/gu, '')
+    .trim() || String(label || '');
+}
+
+function formatMinimalTextBlock(rawText, cfg = null) {
   const s = String(rawText ?? '');
   if (s === '\u200b') return s;
 
-  const lines = s.split('\n').map(line => {
-    // 1. Convert "## heading" -> crisp bold heading without giant H2 scale
+  const lines = s.split('\n');
+  const outLines = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i];
+    const prevLine = i > 0 ? lines[i - 1] : '';
+
+    // 1. Convert "## heading" -> Zuko single-weight bold title line
     if (/^##\s+/.test(line)) {
-      const rest = line.replace(/^##\s+/, '').trim();
-      return /\*\*/.test(rest) ? rest : `**${rest}**`;
+      const rest = replaceMinimalStatusEmojis(line.replace(/^##\s+/, '').trim(), cfg);
+      outLines.push(/\*\*/.test(rest) ? rest : `**${rest}**`);
+      continue;
     }
-    // 2. Convert "### section header" -> crisp minimal icon + bold header (Zuko style)
+
+    // 2. Convert "### section header" -> Zuko icon + bold section title
     if (/^###\s+/.test(line)) {
       let rest = line.replace(/^###\s+/, '').trim();
       rest = rest.replace(/\*\*\*([^*]+)\*\*\*/g, '**$1**');
       rest = rest.replace(/\s+·\s+(\*\*|\*)/g, '   $1');
-      return /\*\*/.test(rest) ? rest : `**${rest}**`;
+      rest = replaceMinimalStatusEmojis(rest, cfg);
+      outLines.push(/\*\*/.test(rest) ? rest : `**${rest}**`);
+      continue;
     }
-    // 3. Convert blockquote sub-lines "> text" into muted "-# text" (keep literal quoted notes intact)
-    if (/^>\s+/.test(line) && !/^>\s*[*_]?[“"]/.test(line)) {
-      let rest = line.replace(/^>\s+/, '').trim();
-      if (rest.startsWith('-# ')) return rest;
-      rest = rest.replace(/\*\*\*([^*]+)\*\*\*/g, '*$1*');
-      return `-# ${rest}`;
-    }
-    // Clean blockquote wrapped bold-italic like > ***Description***
-    if (/^>\s+\*\*\*[^*]+\*\*\*/.test(line)) {
-      const rest = line.replace(/^>\s+/, '').replace(/\*\*\*([^*]+)\*\*\*/g, '*$1*').trim();
-      return `-# ${rest}`;
-    }
-    return line;
-  });
 
-  let out = lines
+    // 3. Preserve literal Zuko reason/quote blockquotes (`**reason**\n> *...*` or quoted gift note)
+    if (/^>\s+/.test(line)) {
+      const prevLow = prevLine.toLowerCase();
+      const isReasonOrQuote = /\*\*(?:reason|why|note|description|gift\s*tag|gift\s*note|proof)\*\*/i.test(prevLow)
+        || /^>\s*[*_]?[“"]/.test(line);
+      if (isReasonOrQuote) {
+        outLines.push(line);
+        continue;
+      }
+      let rest = line.replace(/^>\s+/, '').trim();
+      if (rest.startsWith('-# ')) {
+        outLines.push(rest);
+        continue;
+      }
+      rest = rest.replace(/\*\*\*([^*]+)\*\*\*/g, '*$1*');
+      outLines.push(`-# ${rest}`);
+      continue;
+    }
+
+    // 4. Clean status emoji prefixes & sub-bullets
+    line = replaceMinimalStatusEmojis(line, cfg);
+    if (/^›\s+/.test(line)) {
+      line = line.replace(/^›\s+/, '· ');
+    }
+    if (/^\s*•\s+/.test(line)) {
+      line = line.replace(/^(\s*)•\s+/, '$1· ');
+    }
+
+    outLines.push(line);
+  }
+
+  return outLines
     .join('\n')
     .replace(/\s+⋮\s+/g, '  ·  ')
     .replace(/\n{3,}/g, '\n\n')
     .replace(/^\n+|\n+$/g, '');
-
-  return out;
 }
 
-function transformMinimalInner(items) {
+function cleanMinimalButtonRow(row, cfg) {
+  if (!row || row.type !== 1 || !Array.isArray(row.components)) return row;
+  return {
+    ...row,
+    components: row.components.map(btn => {
+      if (!btn || btn.type !== 2) return btn;
+      let nextLabel = btn.label ? stripButtonEmojiUnicode(btn.label) : btn.label;
+      // Preserve arrow symbols when label ONLY had arrows like ◀ / ▶
+      if (!nextLabel && btn.label) nextLabel = btn.label;
+      if (/^[◀▶]$/.test(String(btn.label || '').trim())) {
+        nextLabel = btn.label === '◀' ? '‹ prev' : 'next ›';
+      }
+      return { ...btn, label: nextLabel };
+    }),
+  };
+}
+
+function transformMinimalInner(items, cfg) {
   if (!Array.isArray(items)) return items;
   const out = [];
-  for (const item of items) {
+  for (let idx = 0; idx < items.length; idx++) {
+    const item = items[idx];
     if (!item || typeof item !== 'object') continue;
+
     if (item.type === 14) {
-      // Minimal dark plain aesthetic: airy invisible vertical spacing instead of horizontal rules
-      out.push({ ...item, divider: false, spacing: item.spacing ?? 1 });
+      // Selective separator rule: keep thin divider line ONLY where structurally meaningful:
+      // directly after header OR right above an ActionRow button bar; otherwise airy spacing (divider: false)
+      const prev = out[out.length - 1];
+      const next = items[idx + 1];
+      const isRightAboveButtons = next?.type === 1;
+      const isFooterGap = typeof next?.content === 'string' && next.content.trim().startsWith('-#');
+      const keepVisibleDivider = Boolean(item.divider) && (isRightAboveButtons || (idx <= 2 && !isFooterGap && items.length >= 4));
+      if (prev?.type === 14) continue;
+      out.push({ ...item, divider: keepVisibleDivider, spacing: item.spacing ?? 1 });
       continue;
     }
+
     if (item.type === 10) {
-      const formatted = formatMinimalTextBlock(item.content);
+      const formatted = formatMinimalTextBlock(item.content, cfg);
       if (!formatted) continue;
       out.push({ ...item, content: formatted });
       continue;
     }
+
     if (item.type === 9) {
       const nextComps = (item.components || []).map(sub => {
         if (sub?.type === 10) {
-          const formatted = formatMinimalTextBlock(sub.content);
+          const formatted = formatMinimalTextBlock(sub.content, cfg);
           return { ...sub, content: formatted || '\u200b' };
         }
         return sub;
@@ -252,9 +334,15 @@ function transformMinimalInner(items) {
       out.push({ ...item, components: nextComps });
       continue;
     }
+
+    if (item.type === 1) {
+      out.push(cleanMinimalButtonRow(item, cfg));
+      continue;
+    }
+
     out.push(item);
   }
-  // Never emit leading or trailing orphan separators or consecutive duplicate separators
+
   const cleaned = [];
   for (const item of out) {
     if (item.type === 14) {
@@ -285,12 +373,15 @@ function themeV2(components, guildId, { preserveColors = false } = {}) {
       return {
         ...c,
         accent_color: preserveColors && typeof c.accent_color === 'number' ? c.accent_color : color,
-        components: transformMinimalInner(c.components),
+        components: transformMinimalInner(c.components, cfg),
       };
     }
     if (c.type === 10) {
-      const formatted = formatMinimalTextBlock(c.content);
+      const formatted = formatMinimalTextBlock(c.content, cfg);
       return formatted ? { ...c, content: formatted } : c;
+    }
+    if (c.type === 1) {
+      return cleanMinimalButtonRow(c, cfg);
     }
     return c;
   });

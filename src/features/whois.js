@@ -3,7 +3,7 @@
 const { ComponentType, PermissionFlagsBits: P } = require('discord.js');
 const DB = require('../../db');
 const { OWNER_ID } = require('../constants');
-const { fmt, getEmoji, getEmbedColor, parseEmojiObject, todayKey, getStatRangeKeys, isOwner } = require('../utils');
+const { fmt, getEmoji, getEmbedColor, parseEmojiObject, todayKey, getStatRangeKeys, isOwner, isMinimalStyle } = require('../utils');
 const { getDonationTiers } = require('./donations');
 const { buildEarningsBody } = require('./earnings');
 const { buildEconomySectionBody } = require('./economy');
@@ -74,6 +74,8 @@ function analyzeMemberRoles(guild, member, cfg) {
 function buildWhoisComponents(guild, targetUser, member, tab = 'overview', disabled = false) {
   const cfg = DB.getConfig(guild.id);
 
+  const minimal = isMinimalStyle(cfg);
+
   // Bot Owner privacy: completely blank card
   if (isOwner(targetUser.id)) {
     return [v2Container([v2Text('\u200b')], getEmbedColor(cfg))];
@@ -83,11 +85,23 @@ function buildWhoisComponents(guild, targetUser, member, tab = 'overview', disab
   if (guild.client?.user?.id && targetUser.id === guild.client.user.id) {
     const botAvatar = targetUser.displayAvatarURL({ extension: 'png', size: 256 });
     const ownerMention = OWNER_ID ? `<@${OWNER_ID}>` : '@Zekru.';
+    if (minimal) {
+      return v2ModPanel({
+        title: `${getEmoji(cfg, 'sparkle')}   **Dike**`,
+        subtitle: 'moderation  ·  logging  ·  owo tracking  ·  economy',
+        body:
+          `a minimal discord utility built for clean server management, moderation, logging, leveling, and owo grind tracking.\n\n` +
+          `**developer**  ·  ${ownerMention}`,
+        thumbnailUrl: botAvatar,
+        dividers: false,
+        accentColor: getEmbedColor(cfg),
+      });
+    }
     return v2ModPanel({
       title: 'Dike',
       subtitle: 'Server Management & OwO Companion Bot',
       body:
-        `Dike is a powerful Discord bot built in new component v2 interface featuring advanced moderation, comprehensive server logging, server statistics, level progression, and extensive OwO tracking. Dike offers two distinct style presets seamlessly switchable at any time without requiring a restart.\n\n` +
+        `Dike is a powerful Discord bot built in new component v2 interface featuring advanced moderation, comprehensive server logging, server statistics, level progression, and extensive OwO tracking. Dike offers style presets seamlessly switchable at any time without requiring a restart.\n\n` +
         `**Bot owner & Developer : ${ownerMention}**`,
       thumbnailUrl: botAvatar,
       accentColor: getEmbedColor(cfg),
@@ -102,7 +116,7 @@ function buildWhoisComponents(guild, targetUser, member, tab = 'overview', disab
 
   let body;
   let sections = null;
-  let footer = `Requested in ${guild.name}`;
+  let footer = minimal ? null : `Requested in ${guild.name}`;
 
   if (tab === 'earnings') {
     body = buildEarningsBody(guild.id, targetUser.id, cfg);
@@ -115,41 +129,52 @@ function buildWhoisComponents(guild, targetUser, member, tab = 'overview', disab
 
     const donorLine = analysis.donorRoles.length
       ? analysis.donorRoles.map(r => `<@&${r.id}>`).join(' ')
-      : '*None*';
+      : (minimal ? '*none*' : '*None*');
 
     const adminVal = analysis.isGuildAdmin
-      ? `${checkYes} Yes — ${analysis.adminRoles.length ? analysis.adminRoles.map(r => `<@&${r.id}>`).join(' ') : (member?.id === guild.ownerId ? 'Server Owner' : 'Administrator')}`
-      : `${checkNo} No`;
+      ? `${checkYes} ${minimal ? 'yes' : 'Yes'} — ${analysis.adminRoles.length ? analysis.adminRoles.map(r => `<@&${r.id}>`).join(' ') : (member?.id === guild.ownerId ? (minimal ? 'server owner' : 'Server Owner') : (minimal ? 'administrator' : 'Administrator'))}`
+      : `${checkNo} ${minimal ? 'no' : 'No'}`;
 
     const staffVal = analysis.isStaff
-      ? `${checkYes} Yes — ${analysis.staffRoles.length ? analysis.staffRoles.map(r => `<@&${r.id}>`).join(' ') : 'Moderation Perm'}`
-      : `${checkNo} No`;
+      ? `${checkYes} ${minimal ? 'yes' : 'Yes'} — ${analysis.staffRoles.length ? analysis.staffRoles.map(r => `<@&${r.id}>`).join(' ') : (minimal ? 'moderation perm' : 'Moderation Perm')}`
+      : `${checkNo} ${minimal ? 'no' : 'No'}`;
 
     const helperVal = analysis.isHelper
-      ? `${checkYes} Yes — ${analysis.helperRoles.map(r => `<@&${r.id}>`).join(' ')}`
-      : `${checkNo} No`;
+      ? `${checkYes} ${minimal ? 'yes' : 'Yes'} — ${analysis.helperRoles.map(r => `<@&${r.id}>`).join(' ')}`
+      : `${checkNo} ${minimal ? 'no' : 'No'}`;
 
     const roleList = analysis.allRoles.length
       ? analysis.allRoles.slice(0, 35).map(r => `<@&${r.id}>`).join(' ') + (analysis.allRoles.length > 35 ? ` *+${analysis.allRoles.length - 35} more*` : '')
-      : 'None';
+      : (minimal ? 'none' : 'None');
 
-    body =
-      `**Tracked Donations** · **${fmt(totalDonated)}** cowoncy\n` +
-      `**Donation Roles (${analysis.donorRoles.length})** · ${donorLine}\n\n` +
-      `**Staff & Authority Check**\n` +
-      `• Admin · ${adminVal}\n` +
-      `• Staff / Mod · ${staffVal}\n` +
-      `• Helper · ${helperVal}`;
-
-    sections = [`**Roles (${analysis.allRoles.length})**\n${roleList}`];
+    if (minimal) {
+      body =
+        `**donations**\n` +
+        `· **tracked**  —  **${fmt(totalDonated)}** cowoncy\n` +
+        `· **roles (${analysis.donorRoles.length})**  —  ${donorLine}\n\n` +
+        `**authority**\n` +
+        `· **admin**  —  ${adminVal}\n` +
+        `· **staff / mod**  —  ${staffVal}\n` +
+        `· **helper**  —  ${helperVal}`;
+      sections = [`**roles (${analysis.allRoles.length})**\n${roleList}`];
+    } else {
+      body =
+        `**Tracked Donations** · **${fmt(totalDonated)}** cowoncy\n` +
+        `**Donation Roles (${analysis.donorRoles.length})** · ${donorLine}\n\n` +
+        `**Staff & Authority Check**\n` +
+        `• Admin · ${adminVal}\n` +
+        `• Staff / Mod · ${staffVal}\n` +
+        `• Helper · ${helperVal}`;
+      sections = [`**Roles (${analysis.allRoles.length})**\n${roleList}`];
+    }
     footer = null;
   } else {
     const boostLine = member?.premiumSinceTimestamp
       ? `<t:${Math.floor(member.premiumSinceTimestamp / 1000)}:R>`
-      : 'No';
+      : (minimal ? 'no' : 'No');
     const tagEquipped = hasServerTag(targetUser, guild.id)
       ? `\`${targetUser.primaryGuild?.tag || guild.name}\``
-      : 'None';
+      : (minimal ? 'none' : 'None');
     const msgStats = DB.getUserMessageStats(
       guild.id,
       targetUser.id,
@@ -158,16 +183,29 @@ function buildWhoisComponents(guild, targetUser, member, tab = 'overview', disab
       getStatRangeKeys('month')
     );
 
-    body =
-      `**ID** · \`${targetUser.id}\`   |   **Avatar** · [Link](${avatarUrl})\n` +
-      `**Created** · <t:${createdUnix}:d> *(${formatAgeDetailed(Date.now() - targetUser.createdTimestamp)} ago)*\n` +
-      (joinedUnix
-        ? `**Joined** · <t:${joinedUnix}:d> *(${formatAgeDetailed(Date.now() - member.joinedTimestamp)} ago)*\n`
-        : '**Joined** · *Not in server*\n') +
-      `**Booster** · ${boostLine}   |   **Server Tag** · ${tagEquipped}\n\n` +
-      `**Messages Sent**\n` +
-      `**Today** · \`${fmt(msgStats.today)}\`   |   **This Week** · \`${fmt(msgStats.week)}\`\n` +
-      `**This Month** · \`${fmt(msgStats.month)}\`   |   **Total** · \`${fmt(msgStats.total)}\``;
+    if (minimal) {
+      body =
+        `**id**  ·  \`${targetUser.id}\`   |   **avatar**  ·  [link](${avatarUrl})\n` +
+        `**created**  ·  <t:${createdUnix}:d> *(${formatAgeDetailed(Date.now() - targetUser.createdTimestamp)} ago)*\n` +
+        (joinedUnix
+          ? `**joined**  ·  <t:${joinedUnix}:d> *(${formatAgeDetailed(Date.now() - member.joinedTimestamp)} ago)*\n`
+          : '**joined**  ·  *not in server*\n') +
+        `**booster**  ·  ${boostLine}   |   **server tag**  ·  ${tagEquipped}\n\n` +
+        `**messages sent**\n` +
+        `· **today**  —  \`${fmt(msgStats.today)}\`   |   **week**  —  \`${fmt(msgStats.week)}\`\n` +
+        `· **month**  —  \`${fmt(msgStats.month)}\`   |   **total**  —  \`${fmt(msgStats.total)}\``;
+    } else {
+      body =
+        `**ID** · \`${targetUser.id}\`   |   **Avatar** · [Link](${avatarUrl})\n` +
+        `**Created** · <t:${createdUnix}:d> *(${formatAgeDetailed(Date.now() - targetUser.createdTimestamp)} ago)*\n` +
+        (joinedUnix
+          ? `**Joined** · <t:${joinedUnix}:d> *(${formatAgeDetailed(Date.now() - member.joinedTimestamp)} ago)*\n`
+          : '**Joined** · *Not in server*\n') +
+        `**Booster** · ${boostLine}   |   **Server Tag** · ${tagEquipped}\n\n` +
+        `**Messages Sent**\n` +
+        `**Today** · \`${fmt(msgStats.today)}\`   |   **This Week** · \`${fmt(msgStats.week)}\`\n` +
+        `**This Month** · \`${fmt(msgStats.month)}\`   |   **Total** · \`${fmt(msgStats.total)}\``;
+    }
   }
 
   const infoEmoji = parseEmojiObject(getEmoji(cfg, 'modInfo'));
@@ -186,27 +224,35 @@ function buildWhoisComponents(guild, targetUser, member, tab = 'overview', disab
   };
 
   const row = new ActionRowBuilder().addComponents(
-    makeBtn('whois:overview', 'Info', tab === 'overview', infoEmoji),
-    makeBtn('whois:roles', 'Roles', tab === 'roles', roleEmoji),
-    makeBtn('whois:earnings', 'Earnings', tab === 'earnings', earnEmoji),
-    makeBtn('whois:economy', 'Economy', tab === 'economy', billEmoji),
+    makeBtn('whois:overview', minimal ? 'info' : 'Info', tab === 'overview', infoEmoji),
+    makeBtn('whois:roles', minimal ? 'roles' : 'Roles', tab === 'roles', roleEmoji),
+    makeBtn('whois:earnings', minimal ? 'earnings' : 'Earnings', tab === 'earnings', earnEmoji),
+    makeBtn('whois:economy', minimal ? 'economy' : 'Economy', tab === 'economy', billEmoji),
   );
 
-  const subtitleMap = {
-    overview: 'Member Information',
-    roles: 'Donations & Staff Check',
-    earnings: 'Server Payout Earnings',
-    economy: 'Dike Coin Economy',
-  };
+  const subtitleMap = minimal
+    ? {
+        overview: 'member information',
+        roles: 'donations & staff check',
+        earnings: 'server payout earnings',
+        economy: 'dike coin economy',
+      }
+    : {
+        overview: 'Member Information',
+        roles: 'Donations & Staff Check',
+        earnings: 'Server Payout Earnings',
+        economy: 'Dike Coin Economy',
+      };
 
   return v2ModPanel({
     title: member ? `${member.displayName} (@${targetUser.username})` : `${targetUser.tag}`,
-    subtitle: subtitleMap[tab] || 'Member Information',
+    subtitle: subtitleMap[tab] || (minimal ? 'member information' : 'Member Information'),
     body,
     sections,
     thumbnailUrl: avatarUrl,
     footer,
     innerRows: [row],
+    dividers: !minimal,
     accentColor: getEmbedColor(cfg),
   });
 }

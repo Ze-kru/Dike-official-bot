@@ -4,7 +4,7 @@ const { ComponentType } = require('discord.js');
 const DB = require('../../db');
 const { COLOR_WEEKLY, COLOR_MUTED, COLOR_SUCCESS } = require('../constants');
 const {
-  fmt, nf, fmtDuration, longSetTimeout, getEmoji, getStyleEmoji, isSoftStyle, getBanner, getEmbedColor,
+  fmt, nf, fmtDuration, longSetTimeout, getEmoji, getStyleEmoji, isSoftStyle, isMinimalStyle, getBanner, getEmbedColor,
   spacedTitle, spacedSubtitle, loopDivider, stripMarkdownEmphasis, reactWithCustomEmoji,
   getPTDateParts, dayKey, todayKey, weekKey, listDayKeys, getStatRangeKeys,
   getCurrentPTMonday, getNextOwoResetAt, isMondayInPT,
@@ -436,9 +436,12 @@ async function restoreOwoWeeklyTimers(client) {
 const STATS_PERIOD_LABEL = { today: 'Today', week: 'This Week', month: 'This Month', lastmonth: 'Last Month' };
 
 function buildStatsRow(activeMode, showPrevMonth, disabled = false, cfg = null) {
-  const modes = [['today', 'Today'], ['week', 'Week'], ['month', 'Month']];
-  if (showPrevMonth) modes.push(['lastmonth', 'Prev Month']);
-  const activeStyle = isSoftStyle(cfg) ? ButtonStyle.Primary : ButtonStyle.Danger;
+  const minimal = isMinimalStyle(cfg);
+  const modes = minimal
+    ? [['today', 'today'], ['week', 'week'], ['month', 'month']]
+    : [['today', 'Today'], ['week', 'Week'], ['month', 'Month']];
+  if (showPrevMonth) modes.push(['lastmonth', minimal ? 'prev month' : 'Prev Month']);
+  const activeStyle = (isSoftStyle(cfg) || minimal) ? ButtonStyle.Primary : ButtonStyle.Danger;
   return new ActionRowBuilder().addComponents(
     modes.map(([id, label]) =>
       new ButtonBuilder().setCustomId(`stats_${id}`).setLabel(label)
@@ -450,6 +453,7 @@ function buildStatsRow(activeMode, showPrevMonth, disabled = false, cfg = null) 
 
 function buildStatsComponents(guildId, targetUser, mode, showPrevMonth, disabled = false) {
   const cfg        = DB.getConfig(guildId);
+  const minimal    = isMinimalStyle(cfg);
   const keys       = getStatRangeKeys(mode);
   const totals     = DB.getStatsForDays(guildId, targetUser.id, keys);
   const row        = buildStatsRow(mode, showPrevMonth, disabled, cfg);
@@ -458,6 +462,31 @@ function buildStatsComponents(guildId, targetUser, mode, showPrevMonth, disabled
   const verifiedOn = cfg?.verified_grind_enabled !== false;
   const estIcon    = getEmoji(cfg, 'estimate');
   const regSummary = verifiedOn ? DB.getVerifiedGrindSummaryForDays(guildId, targetUser.id, keys) : null;
+
+  if (minimal) {
+    const regLine = verifiedOn
+      ? `\n**registered owo**  ·  \`${nf(regSummary?.totalRegistered || 0)}\` ${estIcon}`
+      : '';
+    return [v2Container([
+      v2Section(
+        [
+          `**${targetUser.username}'s stats**`,
+          `-# ${period.toLowerCase()}`,
+        ],
+        v2Thumbnail(targetUser.displayAvatarURL({ extension: 'png', size: 256 }))
+      ),
+      v2Separator(false, 1),
+      v2Text(
+        `**owo**  ·  \`${nf(totals.owo)}\`   |   **hunt**  ·  \`${nf(totals.hunt)}\`   |   **battle**  ·  \`${nf(totals.battle)}\`` +
+        regLine
+      ),
+      v2Separator(false, 1),
+      v2Text(`-# for detailed info, run \`-profile\``),
+      v2Separator(true, 1),
+      row.toJSON(),
+    ], getEmbedColor(cfg))];
+  }
+
   const regLine    = verifiedOn
     ? `\n${sp}   **Registered OwO**   ⋮   \`${nf(regSummary?.totalRegistered || 0)}\` ${estIcon}`
     : '';
@@ -571,6 +600,7 @@ function lbDateLabel(mode, customKeys = null) {
 
 function buildLeaderboardComponents(guildId, mode, rows, page, disabled = false, customKeys = null, highlightedUserId = null) {
   const cfg        = DB.getConfig(guildId);
+  const minimal    = isMinimalStyle(cfg);
   const isHistorical = mode !== 'today' && cfg?.verified_grind_enabled !== false;
   const pageSize   = 8;
   const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
@@ -587,9 +617,11 @@ function buildLeaderboardComponents(guildId, mode, rows, page, disabled = false,
     ? slice.map((r, i) => {
         const rank = page * pageSize + i;
         const icon = rank < 3 ? rankIcons[rank] : `\`${String(rank + 1).padStart(2, '0')}.\``;
-        const namePart = r.id === highlightedUserId ? `➤ ***${r.name}*** *(You)*` : `**${r.name}**`;
+        const namePart = r.id === highlightedUserId
+          ? (minimal ? `› **${r.name}** *(you)*` : `➤ ***${r.name}*** *(You)*`)
+          : `**${r.name}**`;
         if (!isHistorical) {
-          return `${icon}   ${namePart}\n› \`${nf(r.owo)}\` owo · \`${nf(r.hunt)}\` hunt · \`${nf(r.battle)}\` battle`;
+          return `${icon}   ${namePart}\n${minimal ? '·' : '›'} \`${nf(r.owo)}\` owo · \`${nf(r.hunt)}\` hunt · \`${nf(r.battle)}\` battle`;
         }
         const v = r.verified;
         let vLine;
@@ -597,24 +629,24 @@ function buildLeaderboardComponents(guildId, mode, rows, page, disabled = false,
           const secChips = v.sections.slice(0, 4).map(s => `+${nf(s.registered)}`).join(' · ');
           const moreTxt = v.sections.length > 4 ? ` *+${v.sections.length - 4}*` : '';
           vLine =
-            `\n› ${estIcon} \`${nf(v.totalRegistered)}\` registered · **${v.sectionCount}** sec` +
+            `\n${minimal ? '·' : '›'} ${estIcon} \`${nf(v.totalRegistered)}\` registered · **${v.sectionCount}** sec` +
             (secChips ? `\n-# ${secChips}${moreTxt}` : '');
         } else {
-          vLine = `\n› ${estIcon} *No verified sections*`;
+          vLine = `\n${minimal ? '·' : '›'} ${estIcon} ${minimal ? '*no verified sections*' : '*No verified sections*'}`;
         }
-        return `${icon}   ${namePart}\n› \`${nf(r.owo)}\` typed owo · \`${nf(r.hunt)}\` hunt · \`${nf(r.battle)}\` battle${vLine}`;
+        return `${icon}   ${namePart}\n${minimal ? '·' : '›'} \`${nf(r.owo)}\` typed owo · \`${nf(r.hunt)}\` hunt · \`${nf(r.battle)}\` battle${vLine}`;
       }).join('\n\n')
-    : `${getStyleEmoji(cfg, 'sparkle', 'softStarsTrio')}   No activity tracked yet.`;
+    : (minimal ? 'no activity tracked yet' : `${getStyleEmoji(cfg, 'sparkle', 'softStarsTrio')}   No activity tracked yet.`);
 
   const myRank = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId('lb_myrank').setLabel('My Rank').setStyle(ButtonStyle.Secondary).setDisabled(disabled),
+    new ButtonBuilder().setCustomId('lb_myrank').setLabel(minimal ? 'my rank' : 'My Rank').setStyle(ButtonStyle.Secondary).setDisabled(disabled),
   );
   const nav = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId('lb_first').setLabel('⏮').setStyle(ButtonStyle.Secondary).setDisabled(disabled || page === 0),
-    new ButtonBuilder().setCustomId('lb_prev').setLabel('◀').setStyle(ButtonStyle.Secondary).setDisabled(disabled || page === 0),
+    new ButtonBuilder().setCustomId('lb_first').setLabel(minimal ? '«' : '⏮').setStyle(ButtonStyle.Secondary).setDisabled(disabled || page === 0),
+    new ButtonBuilder().setCustomId('lb_prev').setLabel(minimal ? '‹' : '◀').setStyle(ButtonStyle.Secondary).setDisabled(disabled || page === 0),
     new ButtonBuilder().setCustomId('lb_page').setLabel(`${page + 1}/${totalPages}`).setStyle(ButtonStyle.Secondary).setDisabled(true),
-    new ButtonBuilder().setCustomId('lb_next').setLabel('▶').setStyle(ButtonStyle.Secondary).setDisabled(disabled || page >= totalPages - 1),
-    new ButtonBuilder().setCustomId('lb_last').setLabel('⏭').setStyle(ButtonStyle.Secondary).setDisabled(disabled || page >= totalPages - 1),
+    new ButtonBuilder().setCustomId('lb_next').setLabel(minimal ? '›' : '▶').setStyle(ButtonStyle.Secondary).setDisabled(disabled || page >= totalPages - 1),
+    new ButtonBuilder().setCustomId('lb_last').setLabel(minimal ? '»' : '⏭').setStyle(ButtonStyle.Secondary).setDisabled(disabled || page >= totalPages - 1),
   );
 
   let verifiedHeaderLine = '';
@@ -625,8 +657,26 @@ function buildLeaderboardComponents(guildId, mode, rows, page, disabled = false,
       vTotal += r.verified.totalRegistered || 0;
       vSec += r.verified.sectionCount || 0;
     }
-    verifiedHeaderLine =
-      `\n> **Verified** ⋮ ${estIcon} \`${nf(vTotal)}\` registered · **${vSec}** section${vSec === 1 ? '' : 's'}`;
+    verifiedHeaderLine = minimal
+      ? `\n-# **verified**  ·  ${estIcon} \`${nf(vTotal)}\` registered · ${vSec} sec`
+      : `\n> **Verified** ⋮ ${estIcon} \`${nf(vTotal)}\` registered · **${vSec}** section${vSec === 1 ? '' : 's'}`;
+  }
+
+  if (minimal) {
+    const inner = [
+      v2Text(
+        `${getEmoji(cfg, 'seal')}   **${LB_TITLES[mode].toLowerCase()} leaderboard**\n` +
+        `-# **${isHistorical ? 'typed' : 'totals'}**  ·  \`${nf(sum('owo'))}\` owo · \`${nf(sum('hunt'))}\` hunt · \`${nf(sum('battle'))}\` battle` +
+        verifiedHeaderLine +
+        `\n-# **date**  ·  ${lbDateLabel(mode, customKeys)}`
+      ),
+      v2Separator(false, 1),
+      v2Text(lines),
+      v2Separator(true, 1),
+      myRank.toJSON(),
+      v2Text(`-# updated <t:${Math.floor(Date.now() / 1000)}:t>  ·  ${rows.length} tracked`),
+    ];
+    return [v2Container(inner, getEmbedColor(cfg)), nav.toJSON()];
   }
 
   const inner = [];

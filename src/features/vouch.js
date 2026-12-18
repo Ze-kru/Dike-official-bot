@@ -7,7 +7,7 @@ const {
 } = require('../constants');
 const {
   fmt, fmtDuration, stripMarkup, parseAmount, AMOUNT_TOKEN_REGEX, parseOwOConfirmation,
-  getEmoji, getStyleEmoji, getBanner, getEmbedColor, spacedTitle, spacedSubtitle, loopDivider,
+  getEmoji, getStyleEmoji, isMinimalStyle, getBanner, getEmbedColor, spacedTitle, spacedSubtitle, loopDivider,
 } = require('../utils');
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle,
@@ -313,29 +313,31 @@ function buildVouchStatusComponents(guildId, userId, disabled = false) {
   const sp = getStyleEmoji(cfg, 'sparkle', 'softFlare');
   const st = getStyleEmoji(cfg, 'starOut', 'softStarGlow');
 
+  const minimal = isMinimalStyle(cfg);
   const lines = pending.length
     ? pending.map(e =>
-        `${sp}   **${fmt(e.amount)}** from <@${e.staff_id}>\n› Due <t:${Math.floor(e.deadline / 1000)}:R>` +
-        (e.payout_message_url ? `  ·  [Jump](${e.payout_message_url})` : '')
+        `${minimal ? '·' : sp + '  '} **${fmt(e.amount)}** from <@${e.staff_id}>\n${minimal ? '-#' : '›'} ${minimal ? 'due' : 'Due'} <t:${Math.floor(e.deadline / 1000)}:R>` +
+        (e.payout_message_url ? `  ·  [${minimal ? 'jump' : 'Jump'}](${e.payout_message_url})` : '')
       ).join('\n\n')
-    : `${st}   No pending vouches right now. You are all caught up!`;
+    : (minimal ? '*no pending vouches — all caught up*' : `${st}   No pending vouches right now. You are all caught up!`);
 
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(`vouch_reminder_toggle_${userId}`)
-      .setLabel(reminderOn ? 'Disable DM Reminders' : 'Enable DM Reminders')
+      .setLabel(minimal ? (reminderOn ? 'disable dm reminders' : 'enable dm reminders') : (reminderOn ? 'Disable DM Reminders' : 'Enable DM Reminders'))
       .setStyle(reminderOn ? ButtonStyle.Secondary : ButtonStyle.Success)
       .setDisabled(disabled)
   );
 
   return v2Panel({
-    title: spacedTitle(cfg, 'Your Vouch Status', 'seal'),
-    subtitle: spacedSubtitle(cfg, 'Payout Accountability'),
+    title: minimal ? `${getEmoji(cfg, 'seal')}   **your vouch status**` : spacedTitle(cfg, 'Your Vouch Status', 'seal'),
+    subtitle: minimal ? 'payout accountability' : spacedSubtitle(cfg, 'Payout Accountability'),
     bannerUrl: getBanner(cfg, 'vouch'),
     dividerUrl: getBanner(cfg, 'divider'),
-    body: `${lines}\n\n${loopDivider(cfg)}`,
-    footer: `DM reminders: ${reminderOn ? 'ON' : 'OFF'}`,
+    body: minimal ? lines : `${lines}\n\n${loopDivider(cfg)}`,
+    footer: minimal ? `dm reminders: ${reminderOn ? 'on' : 'off'}` : `DM reminders: ${reminderOn ? 'ON' : 'OFF'}`,
     innerRows: [row],
+    dividers: !minimal,
     accentColor: getEmbedColor(cfg),
   });
 }
@@ -398,22 +400,24 @@ async function sendPendingList(message) {
   const totalPages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
   let page = 0;
 
+  const minimal = isMinimalStyle(cfg);
   const render = (p, disabled = false) => {
     const slice = items.slice(p * PAGE_SIZE, p * PAGE_SIZE + PAGE_SIZE);
     const outerRows = totalPages > 1 ? [new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId('pend_prev').setLabel('◀').setStyle(ButtonStyle.Secondary).setDisabled(disabled || p === 0),
+      new ButtonBuilder().setCustomId('pend_prev').setLabel(minimal ? '‹ prev' : '◀').setStyle(ButtonStyle.Secondary).setDisabled(disabled || p === 0),
       new ButtonBuilder().setCustomId('pend_page').setLabel(`${p + 1}/${totalPages}`).setStyle(ButtonStyle.Secondary).setDisabled(true),
-      new ButtonBuilder().setCustomId('pend_next').setLabel('▶').setStyle(ButtonStyle.Secondary).setDisabled(disabled || p >= totalPages - 1),
+      new ButtonBuilder().setCustomId('pend_next').setLabel(minimal ? 'next ›' : '▶').setStyle(ButtonStyle.Secondary).setDisabled(disabled || p >= totalPages - 1),
     )] : [];
 
     return v2Panel({
-      title: spacedTitle(cfg, `Pending Vouches (${active.length + grace.length})`, 'seal'),
-      subtitle: spacedSubtitle(cfg, `Active: ${active.length} · Grace: ${grace.length}`),
+      title: minimal ? `${getEmoji(cfg, 'seal')}   **pending vouches (${active.length + grace.length})**` : spacedTitle(cfg, `Pending Vouches (${active.length + grace.length})`, 'seal'),
+      subtitle: minimal ? `active ${active.length} · grace ${grace.length}` : spacedSubtitle(cfg, `Active: ${active.length} · Grace: ${grace.length}`),
       bannerUrl: getBanner(cfg, 'vouch'),
       dividerUrl: getBanner(cfg, 'divider'),
       body: slice.join('\n\n'),
-      footer: 'Entries >2h overdue are hidden (ban applied or processing).',
+      footer: minimal ? 'entries >2h overdue are hidden' : 'Entries >2h overdue are hidden (ban applied or processing).',
       outerRows,
+      dividers: !minimal,
       accentColor: getEmbedColor(cfg),
     });
   };
@@ -469,6 +473,17 @@ async function sendBannedList(message) {
 function buildVouchPromptCard(playerId, vouchChannelId, cfg = null) {
   const vouchCh = vouchChannelId ? `<#${vouchChannelId}>` : 'the vouch channel';
   const sp      = getEmoji(cfg, 'sparkle');
+  if (isMinimalStyle(cfg)) {
+    return v2Panel({
+      title: `${getEmoji(cfg, 'seal')}   **reward paid  ·  vouch required**`,
+      body:
+        `<@${playerId}>, please vouch in ${vouchCh}\n\n` +
+        `· mention the exact amount received\n` +
+        `· ping the staff member who paid you`,
+      dividers: false,
+      accentColor: getEmbedColor(cfg),
+    });
+  }
   return v2Panel({
     title: spacedTitle(cfg, 'Reward Paid', 'seal'),
     subtitle: spacedSubtitle(cfg, 'Vouch Required'),

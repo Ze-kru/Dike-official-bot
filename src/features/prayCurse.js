@@ -5,7 +5,7 @@ const { ComponentType } = require('discord.js');
 const DB = require('../../db');
 const { COLOR_SUCCESS, COLOR_WARNING, COLOR_DANGER } = require('../constants');
 const {
-  fmt, getEmoji, getStyleEmoji, getBanner, getEmbedColor,
+  fmt, getEmoji, getStyleEmoji, isMinimalStyle, getBanner, getEmbedColor,
   spacedTitle, spacedSubtitle, loopDivider, reactWithCustomEmoji, parseOwOConfirmation,
 } = require('../utils');
 const {
@@ -354,6 +354,18 @@ function cleanupExpiredPcPayoutSessions() {
 
 function buildPcPayoutPromptCard(guild, cfg, item, { remainingCount = 1, totalPendingAmount = 0, hostId = null } = {}) {
   const sp = getStyleEmoji(cfg, 'sparkle', 'softBowTwin');
+  if (isMinimalStyle(cfg)) {
+    return v2Panel({
+      title: `${getEmoji(cfg, 'pcevent')}   **pc payout due (#${item.id})**`,
+      body:
+        `**pending id**  ·  **#${item.id}**   |   **player**  ·  <@${item.user_id}>\n` +
+        `**completed**  ·  **${item.count || item.pc_goal || cfg?.pc_event_goal || '?'}** ${pcActionWord(item.pc_type || cfg?.pc_event_type)} on ${item.target_id ? `<@${item.target_id}>` : '*target*'}\n\n` +
+        `**pay**  ·  \`owo give <@${item.user_id}> ${item.amount}\``,
+      footer: `${remainingCount} pending (${fmt(totalPendingAmount)} cowoncy total)${hostId ? ' · run command to auto-advance' : ''}`,
+      dividers: false,
+      accentColor: getEmbedColor(cfg),
+    });
+  }
   return v2Panel({
     title: spacedTitle(cfg, `Pray/Curse Payout Due (#${item.id})`, 'pcevent'),
     body:
@@ -371,6 +383,19 @@ function buildPcPayoutDoneCard(guild, cfg, session, stats = null) {
   const check = getEmoji(cfg, 'vouched');
   const sp = getStyleEmoji(cfg, 'sparkle', 'softBowTwin');
   const cw = getEmoji(cfg, 'cowoncy');
+  if (isMinimalStyle(cfg)) {
+    return v2Panel({
+      title: `${check}   **all pc payouts paid**`,
+      body:
+        `**0** pending payouts left\n` +
+        `· **paid this session**  —  **${fmt(session.paidInSession)}** (**${fmt(session.paidAmountInSession)}** ${cw})\n` +
+        `· **host**  —  <@${session.hostId}>` +
+        (stats ? `\n· **all-time paid**  —  **${fmt(stats.paidCount)}** (**${fmt(stats.paidAmount)}** ${cw})` : ''),
+      footer: 'payout queue cleared',
+      dividers: false,
+      accentColor: getEmbedColor(cfg),
+    });
+  }
   return v2Panel({
     title: spacedTitle(cfg, 'All Pray/Curse Payouts Paid!', 'pcevent'),
     body:
@@ -386,58 +411,78 @@ function buildPcPayoutDoneCard(guild, cfg, session, stats = null) {
 
 function buildPcPayoutMenuPanel(guild, session, disabled = false) {
   const cfg = DB.getConfig(guild.id);
+  const minimal = isMinimalStyle(cfg);
   const stats = DB.getPcPayoutStats(guild.id);
   const sp = getStyleEmoji(cfg, 'sparkle', 'softBowTwin');
   const st = getStyleEmoji(cfg, 'starOut', 'softStarGlow');
   const cw = getEmoji(cfg, 'cowoncy');
+  const onIcon = getEmoji(cfg, 'checkBlk');
 
-  let statusText = '⏸️ Idle *(press **Start** to begin)*';
+  let statusText = minimal ? 'idle *(press start)*' : '⏸️ Idle *(press **Start** to begin)*';
   let accent = getEmbedColor(cfg);
   if (session.active) {
-    statusText = session.currentItemId
-      ? `🟢 Paying Active *(currently on **#${session.currentItemId}**)*`
-      : '🟢 Paying Active';
-    accent = COLOR_WARNING;
+    statusText = minimal
+      ? (session.currentItemId ? `paying active *(#${session.currentItemId})*` : 'paying active')
+      : (session.currentItemId ? `🟢 Paying Active *(currently on **#${session.currentItemId}**)*` : '🟢 Paying Active');
+    if (!minimal) accent = COLOR_WARNING;
   } else if (stats.pendingCount === 0) {
-    statusText = '✅ All Payouts Paid *(0 pending)*';
-    accent = COLOR_SUCCESS;
+    statusText = minimal ? `${onIcon} all payouts paid *(0 pending)*` : '✅ All Payouts Paid *(0 pending)*';
+    if (!minimal) accent = COLOR_SUCCESS;
   } else if (session.stopped) {
-    statusText = '⏹️ Stopped *(press **Start** to resume)*';
+    statusText = minimal ? 'stopped *(press start to resume)*' : '⏹️ Stopped *(press **Start** to resume)*';
   }
 
   const eventSummary = cfg?.pc_event_target_id
-    ? `**${cfg.pc_event_type}** on <@${cfg.pc_event_target_id}> · Goal **${fmt(cfg.pc_event_goal || 0)}** · Rate **${fmt(cfg.pc_rate || 0)}** ${cw}`
-    : `*No active event* · Rate **${fmt(cfg?.pc_rate || 0)}** ${cw}`;
+    ? `**${cfg.pc_event_type}** on <@${cfg.pc_event_target_id}> · ${minimal ? 'goal' : 'Goal'} **${fmt(cfg.pc_event_goal || 0)}** · ${minimal ? 'rate' : 'Rate'} **${fmt(cfg.pc_rate || 0)}** ${cw}`
+    : `*${minimal ? 'no active event' : 'No active event'}* · ${minimal ? 'rate' : 'Rate'} **${fmt(cfg?.pc_rate || 0)}** ${cw}`;
 
   const previewLines = stats.pending.length
     ? stats.pending.slice(0, 6).map(p => {
-        const curMark = session.active && p.id === session.currentItemId ? '▶ ' : '• ';
-        return `${curMark}**#${p.id}** ⋮ <@${p.user_id}> — **${fmt(p.amount)}** ${cw}`;
-      }).join('\n') + (stats.pending.length > 6 ? `\n*...and ${stats.pending.length - 6} more pending*` : '')
-    : '*No pending payouts right now.*';
+        const curMark = session.active && p.id === session.currentItemId ? (minimal ? '› ' : '▶ ') : (minimal ? '· ' : '• ');
+        return `${curMark}**#${p.id}** ${minimal ? '·' : '⋮'} <@${p.user_id}> — **${fmt(p.amount)}** ${cw}`;
+      }).join('\n') + (stats.pending.length > 6 ? `\n*+${stats.pending.length - 6} more pending*` : '')
+    : (minimal ? '*no pending payouts*' : '*No pending payouts right now.*');
 
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(`pc_pay:start:${session.id}`)
-      .setLabel(session.stopped && stats.pendingCount > 0 ? '▶ Resume' : '▶ Start')
+      .setLabel(minimal ? (session.stopped && stats.pendingCount > 0 ? 'resume' : 'start') : (session.stopped && stats.pendingCount > 0 ? '▶ Resume' : '▶ Start'))
       .setStyle(ButtonStyle.Success)
       .setDisabled(disabled || session.active || stats.pendingCount === 0),
     new ButtonBuilder()
       .setCustomId(`pc_pay:stop:${session.id}`)
-      .setLabel('⏹ Stop')
+      .setLabel(minimal ? 'stop' : '⏹ Stop')
       .setStyle(ButtonStyle.Danger)
       .setDisabled(disabled || !session.active),
     new ButtonBuilder()
       .setCustomId(`pc_pay:skip:${session.id}`)
-      .setLabel('⏭ Next')
+      .setLabel(minimal ? 'next' : '⏭ Next')
       .setStyle(ButtonStyle.Secondary)
       .setDisabled(disabled || !session.active || stats.pendingCount <= 1),
     new ButtonBuilder()
       .setCustomId(`pc_pay:refresh:${session.id}`)
-      .setLabel('🔄 Refresh')
+      .setLabel(minimal ? 'refresh' : '🔄 Refresh')
       .setStyle(ButtonStyle.Secondary)
       .setDisabled(disabled),
   );
+
+  if (minimal) {
+    return v2Panel({
+      title: `${getEmoji(cfg, 'pcevent')}   **pc payout menu**`,
+      subtitle: 'host interactive queue control',
+      sections: [
+        `**host**  ·  <@${session.hostId}>   |   **status**  ·  ${statusText}\n` +
+        `**event**  ·  ${eventSummary}\n` +
+        `**channel**  ·  ${cfg?.pc_payout_channel_id ? `<#${cfg.pc_payout_channel_id}>` : `<#${session.channelId}>`}`,
+        `**pending**  ·  **${fmt(stats.pendingCount)}** (**${fmt(stats.pendingAmount)}** ${cw})\n` +
+        `**session paid**  ·  **${fmt(session.paidInSession)}** (**${fmt(session.paidAmountInSession)}** ${cw})   |   **all-time**  ·  **${fmt(stats.paidCount)}** (**${fmt(stats.paidAmount)}** ${cw})`,
+        `**pending queue**\n${previewLines}`,
+      ],
+      innerRows: [row],
+      footer: `locked to ${session.hostName}`,
+      accentColor: accent,
+    });
+  }
 
   return v2Panel({
     title: spacedTitle(cfg, 'Pray/Curse Payout Menu', 'pcevent'),

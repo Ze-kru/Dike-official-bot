@@ -3,7 +3,7 @@
 const { ChannelType, PermissionFlagsBits } = require('discord.js');
 const DB = require('../../db');
 const {
-  fmt, getStyleEmoji, getEmbedColor, parseHexColor, spacedTitle, spacedSubtitle, loopDivider,
+  fmt, getEmoji, getStyleEmoji, getEmbedColor, isMinimalStyle, parseHexColor, spacedTitle, spacedSubtitle, loopDivider,
   todayKey, getStatRangeKeys, getNextOwoResetAt,
 } = require('../utils');
 const {
@@ -53,12 +53,20 @@ function buildStaffTeamLines(guild, membersCollection, cfg) {
     for (const m of holders) assigned.add(m.id);
     const list = holders.slice(0, 15).map(m => `<@${m.id}>`).join(', ')
       + (holders.length > 15 ? ` *+${holders.length - 15} more*` : '');
-    blocks.push(`### <@&${role.id}>\n• ${list}`);
+    blocks.push(
+      isMinimalStyle(cfg)
+        ? `· <@&${role.id}>  —  ${list}`
+        : `### <@&${role.id}>\n• ${list}`
+    );
     if (blocks.length >= 6) break;
   }
 
   if (!blocks.length && guild.ownerId) {
-    blocks.push(`### Server Owner\n• <@${guild.ownerId}>`);
+    blocks.push(
+      isMinimalStyle(cfg)
+        ? `· **server owner**  —  <@${guild.ownerId}>`
+        : `### Server Owner\n• <@${guild.ownerId}>`
+    );
   }
 
   return blocks.join('\n');
@@ -126,6 +134,26 @@ async function buildServerStatsComponents(guild, extra = {}) {
   const accentColor = typeof cfg?.server_stats_color === 'number'
     ? cfg.server_stats_color
     : getEmbedColor(cfg);
+
+  if (isMinimalStyle(cfg)) {
+    const minStatsBody =
+      `**members**  ·  \`${fmt(playerCount)}\` players  ·  \`${fmt(botCount)}\` bots  ·  \`${fmt(totalMembers)}\` total\n` +
+      `**channels**  ·  \`${fmt(textCount)}\` text  ·  \`${fmt(voiceCount)}\` voice  ·  \`${fmt(catCount)}\` categories\n` +
+      `**community**  ·  \`${fmt(rolesCount)}\` roles  ·  \`${fmt(boosts)}\` boosts (tier ${tier})${bannedCount !== null ? `  ·  \`${fmt(bannedCount)}\` banned` : ''}\n` +
+      `**activity**  ·  \`${fmt(activity.todayTotal)}\` msgs today\n` +
+      `**yesterday top**  ·  ${activity.yesterdayTop ? `<@${activity.yesterdayTop.userId}> (${fmt(activity.yesterdayTop.count)})` : '*none*'}`;
+
+    const inner = [
+      v2Text(`${getEmoji(cfg, 'seal')}   **${guild.name.toLowerCase()}**\n-# live server statistics`),
+      v2Separator(false, 1),
+      v2Text(minStatsBody),
+      v2Separator(true, 1),
+      v2Text(`**staff team**\n${staffSection}`),
+      v2Separator(false, 1),
+      v2Text(`-# updated <t:${nowUnix}:R>  ·  next reset <t:${nextResetUnix}:R>`),
+    ];
+    return [v2Container(inner, accentColor)];
+  }
 
   const statsBody =
     `${sp}   **Members**\n` +

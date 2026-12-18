@@ -111,6 +111,32 @@ function loopDivider(cfg) {
   return '·   ⌒⌒   ·   ⌒⌒   ·';
 }
 
+// Zuko 1-to-1 plain minimal formatting helpers
+function plainHeader(cfg, title, iconKey = 'sparkle', trailKey = null) {
+  const icon = iconKey ? getEmoji(cfg, iconKey) : '';
+  const trail = trailKey ? getEmoji(cfg, trailKey) : '';
+  const left = icon ? `${icon}   ` : '';
+  const right = trail ? `   ${trail}` : '';
+  return `${left}**${title}**${right}`;
+}
+
+function plainLine(cfg, iconKey, label, value) {
+  const icon = iconKey ? getEmoji(cfg, iconKey) : '·';
+  return `${icon}   **${label}**  ·  ${value}`;
+}
+
+function plainSub(text) {
+  return `-# ${text}`;
+}
+
+function plainDivider(cfg) {
+  const loop = getEmoji(cfg, 'loop');
+  if (isCustomEmojiBound(cfg, 'loop')) {
+    return `.  ${loop}  ｡  ${loop}  ｡  ${loop}  .`;
+  }
+  return '·   ⌒   ·   ⌒   ·';
+}
+
 function spacedTitle(cfg, title, iconKey = 'crown') {
   if (isMinimalStyle(cfg)) {
     const icon = iconKey ? getStyleEmoji(cfg, iconKey) : '';
@@ -525,6 +551,7 @@ async function reactWithCustomEmoji(message, cfg, emojiKey, fallbackEmoji = null
 
 module.exports = {
   fmt, nf, getEmoji, getStyle, isSoftStyle, isMinimalStyle, getStyleEmoji, isCustomEmojiBound, parseEmojiObject, swordDivider, loopDivider, spacedTitle, spacedSubtitle, getBanner,
+  plainHeader, plainLine, plainSub, plainDivider,
   parseHexColor, formatHexColor, getEmbedColor, getWelcomeColor,
   isOwner, isOwnerOrAdmin, isAuthorized, isBossLockAuthorized, GRANTABLE_COMMANDS, hasCommandAccess, tryDelete, reactWithCustomEmoji,
   AMOUNT_TOKEN_REGEX, stripMarkup, stripMarkdownEmphasis,

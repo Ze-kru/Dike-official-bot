@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const DB = require('../../db');
 const { COLOR_SUCCESS, COLOR_WARNING, COLOR_DANGER } = require('../constants');
 const {
-  fmt, getEmoji, getStyleEmoji, getEmbedColor, parseEmojiObject,
+  fmt, getEmoji, getStyleEmoji, getEmbedColor, parseEmojiObject, isMinimalStyle,
   spacedTitle, spacedSubtitle, loopDivider, hasCommandAccess,
 } = require('../utils');
 const {
@@ -158,20 +158,26 @@ function buildDiceComponents(game) {
     rows = [new ActionRowBuilder().addComponents(doneBtn)];
   }
 
-  const body =
-    `${gift}   **Prize** ⋮ **${game.prize}**\n` +
-    `${sp}   **Number Range** ⋮ **${fmt(game.min)} – ${fmt(game.max)}**\n` +
-    `${cr}   **Winning Number** ⋮ **${fmt(game.winningNumber)}**\n` +
-    `${statusLine}\n` +
-    (!isLobby ? `${sp}   **Total Rolls** ⋮ **${fmt(game.totalRolls)}**\n` : '') +
-    `\n${loopDivider(cfg)}`;
+  const minimal = isMinimalStyle(cfg);
+  const body = minimal
+    ? `**prize**  ·  **${game.prize}**   |   **range**  ·  **${fmt(game.min)} – ${fmt(game.max)}**\n` +
+      `**winning number**  ·  **${fmt(game.winningNumber)}**\n` +
+      `${statusLine}` +
+      (!isLobby ? `\n**total rolls**  ·  **${fmt(game.totalRolls)}**` : '')
+    : `${gift}   **Prize** ⋮ **${game.prize}**\n` +
+      `${sp}   **Number Range** ⋮ **${fmt(game.min)} – ${fmt(game.max)}**\n` +
+      `${cr}   **Winning Number** ⋮ **${fmt(game.winningNumber)}**\n` +
+      `${statusLine}\n` +
+      (!isLobby ? `${sp}   **Total Rolls** ⋮ **${fmt(game.totalRolls)}**\n` : '') +
+      `\n${loopDivider(cfg)}`;
 
   return v2Panel({
-    title: spacedTitle(cfg, 'Roll the Dice', 'minigame'),
-    subtitle: spacedSubtitle(cfg, subtitle),
+    title: minimal ? `${mg}   **roll the dice**` : spacedTitle(cfg, 'Roll the Dice', 'minigame'),
+    subtitle: minimal ? subtitle.toLowerCase() : spacedSubtitle(cfg, subtitle),
     body,
-    footer,
+    footer: minimal ? footer.toLowerCase() : footer,
     innerRows: rows,
+    dividers: !minimal,
     accentColor: accent,
   });
 }
@@ -479,18 +485,23 @@ function buildGuessPublicComponents(game) {
     footer = 'First exact number wins and automatically locks the channel';
   }
 
+  const minimal = isMinimalStyle(cfg);
   return v2Panel({
-    title: spacedTitle(cfg, 'Guess the Number', 'minigame'),
-    subtitle: spacedSubtitle(cfg, subtitle),
-    body:
-      `${gift}   **Prize** ⋮ **${game.prize}**\n` +
-      `${sp}   **Number Range** ⋮ **${fmt(game.min)} – ${fmt(game.max)}**\n` +
-      `${sp}   **Slowmode** ⋮ **${slowText}**\n` +
-      `${statusLine}\n` +
-      (!isLobby ? `${sp}   **Guesses So Far** ⋮ **${fmt(game.totalGuesses)}**\n` : '') +
-      `\n${loopDivider(cfg)}`,
-    footer,
+    title: minimal ? `${getEmoji(cfg, 'minigame')}   **guess the number**` : spacedTitle(cfg, 'Guess the Number', 'minigame'),
+    subtitle: minimal ? subtitle.toLowerCase() : spacedSubtitle(cfg, subtitle),
+    body: minimal
+      ? `**prize**  ·  **${game.prize}**   |   **range**  ·  **${fmt(game.min)} – ${fmt(game.max)}**   |   **slowmode**  ·  **${slowText.toLowerCase()}**\n` +
+        `${statusLine}` +
+        (!isLobby ? `\n**guesses**  ·  **${fmt(game.totalGuesses)}**` : '')
+      : `${gift}   **Prize** ⋮ **${game.prize}**\n` +
+        `${sp}   **Number Range** ⋮ **${fmt(game.min)} – ${fmt(game.max)}**\n` +
+        `${sp}   **Slowmode** ⋮ **${slowText}**\n` +
+        `${statusLine}\n` +
+        (!isLobby ? `${sp}   **Guesses So Far** ⋮ **${fmt(game.totalGuesses)}**\n` : '') +
+        `\n${loopDivider(cfg)}`,
+    footer: minimal ? footer.toLowerCase() : footer,
     innerRows: rows,
+    dividers: !minimal,
     accentColor: accent,
   });
 }

@@ -3,7 +3,7 @@
 const DB = require('../../db');
 const { OWNER_ID, COLOR_WEEKLY, ECON_RARITY_ORDER, ECON_RARITY_META, ECON_ACTIVITY_ORDER } = require('../constants');
 const {
-  fmt, getEmoji, getStyleEmoji, getEmbedColor, spacedTitle, spacedSubtitle, loopDivider, parseEmojiObject,
+  fmt, getEmoji, getStyleEmoji, getEmbedColor, isMinimalStyle, spacedTitle, spacedSubtitle, loopDivider, parseEmojiObject,
 } = require('../utils');
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle,
@@ -69,6 +69,39 @@ function buildRoadmapComponents(guild, cfg = null) {
   const selfRolesCh = sr?.channelId ? `<#${sr.channelId}>` : '<#1518993593925107712>';
   const perksCh = cfg?.boost_perks_channel_id ? `<#${cfg.boost_perks_channel_id}>` : '<#1570934687264809110>';
 
+  if (isMinimalStyle(cfg)) {
+    const generalBody =
+      `**general**\n` +
+      `· <#1518264063291817984>  —  server rules & guidelines\n` +
+      `· ${selfRolesCh}  —  ping & gradient roles *(also in \`/profile\`)*\n` +
+      `· <#1532818692847571035>  —  chat in your language\n` +
+      `· <#1521930203981676704>  —  find teammates for streaks & breakers\n` +
+      `· <#1518257605401641060> · <#1518291954528555178> · <#1537158841282596874>  —  server giveaways\n` +
+      `· <#1521930164597035088>  —  questions & help *(\`/help\`, \`-owo\`)*\n` +
+      `· <#1518260962711572480>  —  tickets for claims, hosting & reports`;
+
+    const eventsBody =
+      `**events & rewards**\n` +
+      `· <#1518257583088078849>  —  event announcements\n` +
+      `· <#1557389256341856296>  —  grinder events *(\`-s\`, \`-lb\`, \`/level\`)*\n` +
+      `· <#1527234571492524082>  —  daily cookie rewards\n` +
+      `· <#1518628251482980485>  —  special pet bounties\n` +
+      `· <#1557279811209138256>  —  monthly drops & bounties\n` +
+      `· <#1576104088129503292>  —  boss rewards *(<@&1576082981502722139>)*\n` +
+      `· <#1557081906141470761>  —  pray/curse events *(\`-ps\`, \`-mail\`)*\n` +
+      `· ${perksCh}  —  booster perks *(2 boosts = custom channel/role)*\n` +
+      `· <#1522489183246090271>  —  donator tiers *(\`-donate me\`, \`-donatelb\`)*\n` +
+      `· <#1547939836608905296>  —  lottery & prize pool *(\`-prizepool\`)*`;
+
+    return v2Panel({
+      title: `${yey}   **${guild.name.toLowerCase()} roadmap**`,
+      subtitle: 'important channels & server overview',
+      sections: [generalBody, eventsBody],
+      footer: `check -vouch for payout vouches · /earnings for total payouts`,
+      accentColor: getEmbedColor(cfg),
+    });
+  }
+
   const generalBody =
     `### ${noted}   ·   ***General Information***\n\n` +
     `• <#1518264063291817984>  ⋮  All general server rules and guidelines.\n` +
@@ -112,6 +145,43 @@ function buildRoleInfoComponents(guild, cfg = null) {
   const coin  = getEmoji(cfg, 'cowoncy');
   const sr    = getSelfRolesConfig(guild.id);
   const selfRolesCh = sr?.channelId ? `<#${sr.channelId}>` : '<#1518993593925107712>';
+  const panelTiers = resolvePanelTiers(guild, cfg);
+
+  if (isMinimalStyle(cfg)) {
+    const modSection =
+      `**moderation team**\n` +
+      `· <@&1518302187975999509>  —  server creator\n` +
+      `· <@&1555290554575880222>  —  partner owner\n` +
+      `· <@&1518306992492511334>  —  administrators\n` +
+      `· <@&1561062637553451038>  —  moderators\n` +
+      `· <@&1561062626073518230>  —  trial staff\n\n` +
+      `**helper roles**\n` +
+      `· <@&1525143049355788430>  —  manages server events\n` +
+      `· <@&1541142488159625356>  —  quest assistance\n` +
+      `· <@&1518909880377806928>  —  owo questions\n` +
+      `· <@&1576082981502722139>  —  boss teams & pings`;
+
+    const earnSection =
+      `**special & earnable**\n` +
+      `· <@&1524093200359493755>  —  vip members\n` +
+      `· <@&1523966885333438464>  —  server boosters *(2 boosts = custom channel/role)*\n` +
+      `· <@&1551215513454121111>  —  server tag users\n` +
+      `· <@&1541784169540227102>  —  daily top 3 grinders *(500+ owos)*` +
+      (cfg?.level5_role_id ? `\n· <@&${cfg.level5_role_id}>  —  level 5 role *(\`/level\`)*` : '') +
+      `\n\n-# toggle ping & gradient roles in \`/profile\` (\`-p\`) or ${selfRolesCh}`;
+
+    const donorLines = panelTiers.length
+      ? panelTiers.map(t => `${getEmoji(cfg, t.emojiKey || 'coin')}   <@&${t.roleId}>  ·  **${formatCompactCowoncy(t.threshold)}** ${coin}`).join('\n')
+      : '*no donor tiers configured*';
+
+    return v2Panel({
+      title: `${noted}   **role info**`,
+      subtitle: `${guild.name.toLowerCase()}  ·  staff, earnable & donor roles`,
+      sections: [modSection, earnSection, `**donor roles**\n${donorLines}`],
+      footer: `check roles anytime with /profile (-p), /level (-lvl), or -donate me`,
+      accentColor: getEmbedColor(cfg),
+    });
+  }
 
   const modSection =
     `### ${cr}   ·   ***Moderation Team***\n\n` +
@@ -135,7 +205,6 @@ function buildRoleInfoComponents(guild, cfg = null) {
     (cfg?.level5_role_id ? `\n• <@&${cfg.level5_role_id}>  ⋮  *Unlocked silently at **Level 5** (\`/level\`)*` : '') +
     `\n\n${sp}   *Ping & Booster/Donator gradient roles can be toggled in **` + '`/profile`' + `** (**\`-p\`**) or ${selfRolesCh}*`;
 
-  const panelTiers = resolvePanelTiers(guild, cfg);
   const donorLines = panelTiers.length
     ? panelTiers.map(t =>
         `${getEmoji(cfg, t.emojiKey || 'coin')}   <@&${t.roleId}>  ⋮  **${formatCompactCowoncy(t.threshold)}** ${coin}`
@@ -169,6 +238,38 @@ function buildDonationPerksComponents(guild, cfg = null) {
   const recipientId = getDonationRecipientId(guild, cfg) || '749652933959876718';
 
   const panelTiers = resolvePanelTiers(guild, cfg);
+  const minThreshold = panelTiers.length ? panelTiers[0].threshold : 100_000;
+  const bonusTier = panelTiers.find(t => t.roleId === '1523986048537989240')
+    || panelTiers.find(t => hasPrivateTime(t.channelMs) || hasPrivateTime(t.roleMs));
+  const bonusRef = bonusTier ? `<@&${bonusTier.roleId}>` : '**Legendary Donator**';
+
+  if (isMinimalStyle(cfg)) {
+    const tiersSection = panelTiers.length
+      ? panelTiers.map(t => {
+          const icon = getEmoji(cfg, t.emojiKey || 'coin');
+          const timePart = formatTierTimeSummary(t.channelMs, t.roleMs);
+          const rawDesc = String(t.description || '').replace(/#self-roles/gi, selfRolesCh);
+          const combined = [timePart, rawDesc].filter(Boolean).join(' · ');
+          return `**${formatCompactCowoncy(t.threshold)}** ${coin}  ·  ${icon} <@&${t.roleId}>${combined ? `\n-# ${combined.toLowerCase()}` : ''}`;
+        }).join('\n')
+      : '*no donation tiers configured — run `/panel donation-perks` or `/donate setup`*';
+
+    const notesSection =
+      `**notes & rules**\n` +
+      `· **stacking perks**  —  each tier includes all previous perks\n` +
+      `· **bonus perk**  —  after ${bonusRef}, every **300k** ${coin} grants **+3 weeks** private channel & custom role\n` +
+      `· **where to donate**  —  send cowoncy **only** to <@${recipientId}> in ${donateCh}\n` +
+      `· **warning**  —  minimum **${formatCompactCowoncy(minThreshold)}**, no refunds; leaving removes roles & perks`;
+
+    return v2Panel({
+      title: `${coin}   **donation roles & perks**`,
+      subtitle: `${guild.name.toLowerCase()}  ·  cowoncy tiers & timed perks`,
+      sections: [tiersSection, notesSection],
+      footer: `check stats & perks with -donate me, -donatelb, or /private me`,
+      accentColor: getEmbedColor(cfg),
+    });
+  }
+
   const tiersSection = panelTiers.length
     ? panelTiers.map(t => {
         const icon = getEmoji(cfg, t.emojiKey || 'coin');
@@ -178,11 +279,6 @@ function buildDonationPerksComponents(guild, cfg = null) {
         return `**${formatCompactCowoncy(t.threshold)}** ${coin}  ⋮  ${icon} <@&${t.roleId}>${combined ? `\n> *${combined}*` : ''}`;
       }).join('\n')
     : `${sp}   *No donation tiers configured yet — use \`/panel donation-perks\` or \`/donate setup\`.*`;
-
-  const minThreshold = panelTiers.length ? panelTiers[0].threshold : 100_000;
-  const bonusTier = panelTiers.find(t => t.roleId === '1523986048537989240')
-    || panelTiers.find(t => hasPrivateTime(t.channelMs) || hasPrivateTime(t.roleMs));
-  const bonusRef = bonusTier ? `<@&${bonusTier.roleId}>` : '**Legendary Donator**';
 
   const notesSection =
     `### ${noted}   ·   ***Notes & Rules***\n\n` +
@@ -208,6 +304,65 @@ function buildRulesComponents(guild, cfg = null) {
   const ticket = getEmoji(cfg, 'ticket');
   const lock   = getEmoji(cfg, 'lock');
   const sp     = getStyleEmoji(cfg, 'sparkle', 'softFlare');
+  const minimal = isMinimalStyle(cfg);
+
+  const owoBtn = makePanelButton({
+    style: ButtonStyle.Link,
+    label: minimal ? 'owo tos' : 'OwO TOS',
+    url: 'https://owobot.com/terms-of-service',
+    emojiStr: scroll,
+  });
+  const discordBtn = makePanelButton({
+    style: ButtonStyle.Link,
+    label: minimal ? 'discord tos' : 'Discord TOS',
+    url: 'https://discord.com/terms',
+    emojiStr: noted,
+  });
+
+  if (minimal) {
+    const generalSection =
+      `**general rules**\n` +
+      `\`01.\` keep communication in english as much as possible\n` +
+      `\`02.\` no hate, toxicity, sexism, or racism\n` +
+      `\`03.\` no spamming, flooding caps, or line-splitting\n` +
+      `\`04.\` starting drama is strictly forbidden\n` +
+      `\`05.\` no disrespecting members or other servers\n` +
+      `\`06.\` no cruelty, self-harm, suicide, or nsfw content\n` +
+      `\`07.\` no begging, lending, stalking, or threats\n` +
+      `\`08.\` raiding or planning raids is forbidden\n` +
+      `\`09.\` keep topics in the right channels\n` +
+      `\`10.\` no dm advertising of discord servers\n` +
+      `-# owo rules & discord tos apply strictly`;
+
+    const claimSection =
+      `**claim rules**\n` +
+      `\`01.\` reach **lv.5+** in owo to claim prizes\n` +
+      `\`02.\` at least **50 messages** in server *(\`/profile\` or \`/level\`)*\n` +
+      `\`03.\` server join age must be at least **3 days**\n` +
+      `\`04.\` alt or duplicate accounts are not allowed\n` +
+      `\`05.\` open a ticket in <#1518260962711572480> within **12h** to claim\n` +
+      `\`06.\` failing requirements rerolls a new winner\n` +
+      `\`07.\` prizes are non-transferable and cannot be exchanged for cash\n` +
+      `\`08.\` staff may adjust or cancel events at any time\n` +
+      `\`09.\` requirements must be met inside **${guild.name}**\n` +
+      `\`10.\` payouts cannot exceed your owo receive limit`;
+
+    const accountSection =
+      `**account rules**\n` +
+      `· contact an admin if you disagree with a staff decision\n` +
+      `· no self-bots, macros, or automated scripts\n` +
+      `· nsfw avatars or offensive usernames are forbidden\n` +
+      `· **one account** per person — alts result in both accounts being banned\n` +
+      `-# you can only get unbanned once`;
+
+    return v2Panel({
+      title: `${scroll}   **${guild.name.toLowerCase()} rules**`,
+      subtitle: 'general, claim & account rules',
+      sections: [generalSection, claimSection, accountSection],
+      innerRows: [new ActionRowBuilder().addComponents(owoBtn, discordBtn)],
+      accentColor: getEmbedColor(cfg),
+    });
+  }
 
   const generalSection =
     `### ${scroll}   ·   ***General Rules***\n\n` +
@@ -246,19 +401,6 @@ function buildRulesComponents(guild, cfg = null) {
     `${sp}   **Note** ⋮ *You can only get unbanned **once**.*\n\n` +
     `${loopDivider(cfg)}`;
 
-  const owoBtn = makePanelButton({
-    style: ButtonStyle.Link,
-    label: 'OwO TOS',
-    url: 'https://owobot.com/terms-of-service',
-    emojiStr: scroll,
-  });
-  const discordBtn = makePanelButton({
-    style: ButtonStyle.Link,
-    label: 'Discord TOS',
-    url: 'https://discord.com/terms',
-    emojiStr: noted,
-  });
-
   return v2Panel({
     title: spacedTitle(cfg, `${guild.name} Rules`, 'scroll'),
     subtitle: spacedSubtitle(cfg, 'Community Guidelines, Claim Requirements & Account Policy'),
@@ -272,7 +414,34 @@ function buildRulesComponents(guild, cfg = null) {
 function buildHuntNoteComponents(guild, cfg = null) {
   cfg = cfg || DB.getConfig(guild.id);
   const yey = getEmoji(cfg, 'yey');
+  const noted = getEmoji(cfg, 'noted');
   const sp  = getStyleEmoji(cfg, 'sparkle', 'softFlare');
+  const minimal = isMinimalStyle(cfg);
+
+  const helpBtn = makePanelButton({
+    style: ButtonStyle.Link,
+    label: minimal ? 'help channel' : 'Help Channel',
+    url: 'https://discord.com/channels/1517873528190402794/1521930164597035088',
+    emojiStr: yey,
+  });
+
+  if (minimal) {
+    return v2Panel({
+      title: `${noted}   **hunt event notes**`,
+      subtitle: 'multipliers, deadlines & ticket rules',
+      body:
+        `· catches **without gems** earn **2x reward**\n` +
+        `· open a ticket within **6 hours** to claim **huntbot** drops\n` +
+        `· rewards are **halved** for players with **radar lv. 40+**\n` +
+        `· open claim tickets in <#1518260962711572480>\n` +
+        `· hunts must be done inside **${guild.name}**\n` +
+        `· do **not** ping staff inside tickets\n\n` +
+        `-# ask questions in <#1521930164597035088>`,
+      innerRows: [new ActionRowBuilder().addComponents(helpBtn)],
+      dividers: false,
+      accentColor: getEmbedColor(cfg),
+    });
+  }
 
   const body =
     `• Catches **without gems** earn **2x reward**.\n` +
@@ -283,13 +452,6 @@ function buildHuntNoteComponents(guild, cfg = null) {
     `• Do **not** ping staff inside tickets.\n\n` +
     `${sp}   **Still confused?** *Ask your doubts in <#1521930164597035088>.*\n\n` +
     `${loopDivider(cfg)}`;
-
-  const helpBtn = makePanelButton({
-    style: ButtonStyle.Link,
-    label: 'Help Channel',
-    url: 'https://discord.com/channels/1517873528190402794/1521930164597035088',
-    emojiStr: yey,
-  });
 
   return v2Panel({
     title: spacedTitle(cfg, 'Hunt Event Notes', 'noted'),
@@ -302,6 +464,19 @@ function buildHuntNoteComponents(guild, cfg = null) {
 
 function buildHuntReqComponents(guild, cfg = null) {
   cfg = cfg || DB.getConfig(guild.id);
+  if (isMinimalStyle(cfg)) {
+    return v2Panel({
+      title: `${getEmoji(cfg, 'modWarn')}   **hunt event requirements**`,
+      subtitle: 'eligibility & payout schedule',
+      body:
+        `· enable **neon catchlist** — run the pinned command in <#1544005665448665128>\n` +
+        `· hold <@&1544212965098786846> to claim hunt rewards\n` +
+        `· hold <@&1541783756786901012> to claim **huntbot** rewards\n` +
+        `· tier payments are sent **weekly** — no ticket needed per catch`,
+      dividers: false,
+      accentColor: getEmbedColor(cfg),
+    });
+  }
 
   const body =
     `• Players must enable **Neon Catchlist** to participate — run the pinned command in <#1544005665448665128>.\n` +
@@ -325,6 +500,47 @@ function buildHuntEventPanelComponents(guild, cfg = null) {
   const coin    = getEmoji(cfg, 'cowoncy');
   const noted   = getEmoji(cfg, 'noted');
   const warn    = getEmoji(cfg, 'modWarn');
+  const minimal = isMinimalStyle(cfg);
+
+  const noteBtn = makePanelButton({
+    style: ButtonStyle.Secondary,
+    label: minimal ? 'note' : 'Note',
+    customId: 'huntpanel:note',
+    emojiStr: noted,
+  });
+  const reqBtn = makePanelButton({
+    style: ButtonStyle.Secondary,
+    label: minimal ? 'requirement' : 'Requirement',
+    customId: 'huntpanel:req',
+    emojiStr: warn,
+  });
+
+  if (minimal) {
+    const manualSection =
+      `**manual hunt**\n` +
+      `${getEmoji(cfg, 'tierLegend')}   *legendary*  ·  **6,000** ${coin}/pet\n` +
+      `${getEmoji(cfg, 'tierGem')}   *gem*  ·  **12,000** ${coin}/pet\n` +
+      `${getEmoji(cfg, 'tierCP')}   *custom patreon*  ·  **60,000** ${coin}/pet\n` +
+      `${getEmoji(cfg, 'tierFabled')}   *fabled*  ·  **250,000** ${coin}/pet\n` +
+      `${getEmoji(cfg, 'tierHidden')}   *hidden*  ·  **650,000** ${coin}/pet\n` +
+      `${getEmoji(cfg, 'tierDistorted')}   *distorted*  ·  **1,000,000** ${coin}/pet`;
+
+    const huntBotSection =
+      `**huntbot**\n` +
+      `${getEmoji(cfg, 'tierCP')}   *custom patreon*  ·  **30,000** ${coin}/pet\n` +
+      `${getEmoji(cfg, 'tierFabled')}   *fabled*  ·  **120,000** ${coin}/pet\n` +
+      `${getEmoji(cfg, 'tierBot')}   *bot*  ·  **300,000** ${coin}/pet\n` +
+      `${getEmoji(cfg, 'tierHidden')}   *hidden*  ·  **500,000** ${coin}/pet\n\n` +
+      `-# read **note** & **requirement** below before participating · tracked weekly`;
+
+    return v2Panel({
+      title: `${sword}   **weekly hunt event**`,
+      subtitle: 'manual hunt & huntbot bounties',
+      sections: [manualSection, huntBotSection],
+      innerRows: [new ActionRowBuilder().addComponents(noteBtn, reqBtn)],
+      accentColor: getEmbedColor(cfg),
+    });
+  }
 
   const manualSection =
     `### ${sword}   ·   ***Manual Hunt***\n\n` +
@@ -343,19 +559,6 @@ function buildHuntEventPanelComponents(guild, cfg = null) {
     `${getEmoji(cfg, 'tierHidden')}   *Hidden*  ⋮  **500,000** ${coin} / pet\n\n` +
     `${warn}   *Players participating must read **Note** and **Requirement** before joining.*\n\n` +
     `${loopDivider(cfg)}`;
-
-  const noteBtn = makePanelButton({
-    style: ButtonStyle.Secondary,
-    label: 'Note',
-    customId: 'huntpanel:note',
-    emojiStr: noted,
-  });
-  const reqBtn = makePanelButton({
-    style: ButtonStyle.Secondary,
-    label: 'Requirement',
-    customId: 'huntpanel:req',
-    emojiStr: warn,
-  });
 
   return v2Panel({
     title: spacedTitle(cfg, 'Weekly Hunt Event', 'sword'),
@@ -392,6 +595,34 @@ function buildMonthlyEventComponents(guild, cfg = null) {
   const noted = getEmoji(cfg, 'noted');
   const coin  = getEmoji(cfg, 'cowoncy');
   const sp    = getStyleEmoji(cfg, 'sparkle', 'softFlare');
+
+  if (isMinimalStyle(cfg)) {
+    const specialSection =
+      `**s-tier pets**\n` +
+      `· **day 1**  ·  **30,000** ${coin}/pet   |   **day 2**  ·  **15,000** ${coin}/pet\n` +
+      `· **day 3**  ·  **10,000** ${coin}/pet   |   **day 4+**  ·  **4,000** ${coin}/pet\n\n` +
+      `**claiming s-tier drops**\n` +
+      `· paid alongside weekly hunt payouts — see <#1518628251482980485>\n` +
+      `· enable **neon catchlist** from <#1544005665448665128>`;
+
+    const dropsSection =
+      `**event drop rewards**\n` +
+      `${ws}   **900+ weapon shards**  ·  **25,000** ${coin}\n` +
+      `${flb}   **fabled lootbox**  ·  **20,000** ${coin}\n` +
+      `${fstar}   **fabled special gem**  ·  **15,000** ${coin}\n` +
+      `${rep}   **cookie**  ·  **10,000** ${coin}\n\n` +
+      `**claiming event drops**\n` +
+      `· open a **monthly event drops** ticket in <#1557279811209138256> with screenshot/msg\n` +
+      `· requires <@&1541783260785287258> role · paid **daily before reset**`;
+
+    return v2Panel({
+      title: `${sTier}   **monthly special event**`,
+      subtitle: 's-tier pet bounties & event drops',
+      sections: [specialSection, dropsSection],
+      footer: `track daily owos anytime with -s, /profile (-p), or /level (-lvl)`,
+      accentColor: getEmbedColor(cfg),
+    });
+  }
 
   const specialSection =
     `### ${sTier}   ·   ***Monthly Special Event***\n\n` +
@@ -434,6 +665,36 @@ function buildBumpEventComponents(guild, cfg = null) {
   const coin     = getEmoji(cfg, 'cowoncy');
   const roleId   = cfg?.bump_role_id || null;
   const bumpCh   = cfg?.bump_channel_id ? `<#${cfg.bump_channel_id}>` : '<#1523048496499003663>';
+  const minimal  = isMinimalStyle(cfg);
+
+  const roleBtn = makePanelButton({
+    style: ButtonStyle.Secondary,
+    label: minimal ? 'bump ping role' : 'Bump Ping Role',
+    customId: 'bumppanel:toggle',
+    emojiStr: bump,
+  });
+
+  if (minimal) {
+    const rewardsSection =
+      `**bump rewards**\n` +
+      `\`01.\`  **200,000** ${coin}   |   \`02.\`  **100,000** ${coin}   |   \`03.\`  **50,000** ${coin}\n\n` +
+      `**claiming rules**\n` +
+      `· top 3 must open a ticket in <#1518260962711572480> within **12 hours** after reset\n` +
+      `· failing to claim in time forfeits the prize`;
+
+    const roleSection =
+      `**bump reminders**\n` +
+      `· get pinged every **2 hours** when bump cooldown resets${roleId ? ` (<@&${roleId}>)` : ''}\n` +
+      `· view standings anytime with \`-bumplb\` in ${bumpCh}`;
+
+    return v2Panel({
+      title: `${bump}   **bump rewards**`,
+      subtitle: 'monthly prizes, claim rules & 2h reminders',
+      sections: [rewardsSection, roleSection],
+      innerRows: [new ActionRowBuilder().addComponents(roleBtn)],
+      accentColor: getEmbedColor(cfg),
+    });
+  }
 
   const rewardsSection =
     `### ${bump}   ·   ***Bump Rewards***\n\n` +
@@ -450,13 +711,6 @@ function buildBumpEventComponents(guild, cfg = null) {
     `• Get pinged every **2 hours** once the cooldown is done${roleId ? ` (<@&${roleId}>)` : ''}.\n` +
     `• Check the leaderboard by using \`-bumplb\` in ${bumpCh}.\n\n` +
     `${loopDivider(cfg)}`;
-
-  const roleBtn = makePanelButton({
-    style: ButtonStyle.Secondary,
-    label: 'Bump Ping Role',
-    customId: 'bumppanel:toggle',
-    emojiStr: bump,
-  });
 
   return v2Panel({
     title: spacedTitle(cfg, 'Bump Rewards', 'bump'),
@@ -524,6 +778,21 @@ function buildGrinderRulesComponents(guild, cfg = null) {
   cfg = cfg || DB.getConfig(guild.id);
   const wf = getEmoji(cfg, 'whiteflame');
 
+  if (isMinimalStyle(cfg)) {
+    return v2Panel({
+      title: `${getEmoji(cfg, 'scroll')}   **grinder rules**`,
+      subtitle: 'fair play & verification',
+      body:
+        `· maintain a **10:7** owo : hunt/battle ratio\n` +
+        `· switch channels every **10–15m** to avoid owo soft xp bans\n` +
+        `· grind in **owo → hunt → battle** order *(both required)*\n` +
+        `· botting, macros, or ignoring captchas leads to disqualification\n` +
+        `· payouts follow official event leaderboard data & highest milestone`,
+      dividers: false,
+      accentColor: getEmbedColor(cfg),
+    });
+  }
+
   const body =
     `*Maintain a fair and consistent grind throughout the event. Please read all rules carefully before participating.*\n\n` +
     `${wf}   Maintain a **10:7** OwO : Hunt/Battle ratio.\n` +
@@ -551,6 +820,21 @@ function buildGrinderWeeklyComponents(guild, cfg = null) {
   const yey  = getEmoji(cfg, 'yey');
   const noted = getEmoji(cfg, 'noted');
 
+  if (isMinimalStyle(cfg)) {
+    return v2Panel({
+      title: `${getEmoji(cfg, 'seal')}   **weekly top grinder**`,
+      subtitle: 'top 2 weekly bounties',
+      body:
+        `${lb1}   **#1**  ·  **2,000,000** ${coin} *(10,000+ owo · 6,000+ h/b)*\n` +
+        `${lb2}   **#2**  ·  **1,200,000** ${coin} *(8,000+ owo · 5,000+ h/b)*\n\n` +
+        `**checking stats**\n` +
+        `· live top 10 board updates in <#1557389986071056424>\n` +
+        `· check yours anytime with \`-s w\` and \`-lb w\``,
+      dividers: false,
+      accentColor: getEmbedColor(cfg),
+    });
+  }
+
   const body =
     `*Rewarding the Top 2 Weekly Grinders with Cowoncy bounties.*\n\n` +
     `${lb1}   ***TOP 1***  ⋮  **2,000,000** ${coin} *(10,000+ OwO & 6,000+ Hunt/Battle)*\n` +
@@ -576,6 +860,22 @@ function buildGrinderDailyComponents(guild, cfg = null) {
   const wf   = getEmoji(cfg, 'whiteflame');
   const coin = getEmoji(cfg, 'cowoncy');
   const noted = getEmoji(cfg, 'noted');
+
+  if (isMinimalStyle(cfg)) {
+    return v2Panel({
+      title: `${getEmoji(cfg, 'seal')}   **daily grinders**`,
+      subtitle: 'top 5 daily bounties',
+      body:
+        `${lb1}   **#1**  ·  **500,000** ${coin} *(1,500+ owo · 1,000+ h/b)*\n` +
+        `${lb2}   **#2**  ·  **350,000** ${coin} *(1,300+ owo · 800+ h/b)*\n` +
+        `${lb3}   **#3**  ·  **250,000** ${coin} *(1,100+ owo · 600+ h/b)*\n` +
+        `\`04–05\`  **#4 & #5**  ·  **100,000** ${coin} *(400+ owo · 200+ h/b)*\n\n` +
+        `**checking stats**\n` +
+        `· use \`-s\` for stats · \`-lb\` for live daily standings`,
+      dividers: false,
+      accentColor: getEmbedColor(cfg),
+    });
+  }
 
   const body =
     `*Daily rewards for grinders placed in the Top 5 with verified OwO & Hunt/Battle stats.*\n\n` +
@@ -604,6 +904,60 @@ function buildGrinderEventComponents(guild, cfg = null) {
   const yey      = getEmoji(cfg, 'yey');
   const scroll   = getEmoji(cfg, 'scroll');
   const crown    = getStyleEmoji(cfg, 'crown', 'softBunnyHeart');
+  const minimal  = isMinimalStyle(cfg);
+
+  if (minimal) {
+    const introSection =
+      `**permanent owo grinders event**\n` +
+      `· use \`owo\`, \`owo hunt\`, and \`owo battle\` inside **${guild.name}** to rank up\n` +
+      `· switch channels every **10–15 minutes** to avoid an owo soft xp ban\n` +
+      `· questions? ask in <#1521930164597035088>`;
+
+    const dailySection = v2Section(
+      [`**daily rewards**  —  *top 5 grinders earn daily cowoncy*`],
+      makePanelButton({
+        style: ButtonStyle.Secondary,
+        label: 'daily rewards',
+        customId: 'grinderpanel:daily',
+        emojiStr: crown,
+      }).toJSON()
+    );
+
+    const weeklySection = v2Section(
+      [`**weekly rewards**  —  *top 2 grinders earn weekly cowoncy*`],
+      makePanelButton({
+        style: ButtonStyle.Secondary,
+        label: 'weekly rewards',
+        customId: 'grinderpanel:weekly',
+        emojiStr: crown,
+      }).toJSON()
+    );
+
+    const lbSection =
+      `**leaderboard**\n` +
+      `· live boards update in <#1557389986071056424> — or use \`-lb\`, \`-s\`, & \`/profile\``;
+
+    const rulesBtn = makePanelButton({
+      style: ButtonStyle.Danger,
+      label: 'rules',
+      customId: 'grinderpanel:rules',
+      emojiStr: scroll,
+    });
+    const logsBtn = makePanelButton({
+      style: ButtonStyle.Link,
+      label: 'grinder logs',
+      url: 'https://discord.com/channels/1517873528190402794/1557431402486829096',
+      emojiStr: kittybow,
+    });
+
+    return v2Panel({
+      title: `${getEmoji(cfg, 'seal')}   **owo grinders event**`,
+      subtitle: 'daily top 5 & weekly top 2 bounties',
+      sections: [introSection, dailySection, weeklySection, lbSection],
+      innerRows: [new ActionRowBuilder().addComponents(rulesBtn, logsBtn)],
+      accentColor: getEmbedColor(cfg),
+    });
+  }
 
   const introSection =
     `### ${plove}   ·   ***Permanent OwO Grinders Event***\n\n` +
@@ -688,6 +1042,59 @@ function buildEconomyPanelComponents(guild, cfg = null) {
   const mail  = getEmoji(cfg, 'mail');
   const sp    = getStyleEmoji(cfg, 'sparkle', 'softFlare');
   const targetOwnerId = OWNER_ID || '906758096037232690';
+  const minimal = isMinimalStyle(cfg);
+
+  const dropChText = econCfg.drop_channel_id ? `<#${econCfg.drop_channel_id}>` : (minimal ? '*drop channel*' : '*Configured drop channel*');
+  const dropRoleText = econCfg.drop_role_id ? ` (<@&${econCfg.drop_role_id}>)` : '';
+
+  const pingBtn = makePanelButton({
+    style: ButtonStyle.Secondary,
+    label: minimal ? 'drop ping role' : 'Free Drop Ping Role',
+    customId: 'econpanel:pingrole',
+    emojiStr: bill,
+  });
+
+  if (minimal) {
+    const minActivities = ECON_ACTIVITY_ORDER.map(key => {
+      const src = econCfg.sources[key];
+      if (!src.enabled) return `· **${src.label.toLowerCase()}**  —  *paused*`;
+      if (key === 'cookie') return `· **${src.label.toLowerCase()}**  —  **+${fmt(src.reward)}** ${bill} *(\`w cookie ${targetOwnerId}\`)*`;
+      if (key === 'clover') return `· **${src.label.toLowerCase()}**  —  **+${fmt(src.reward)}** ${bill} *(\`w clover ${targetOwnerId}\`)*`;
+      return `· **${src.label.toLowerCase()}**  —  **+${fmt(src.reward)}** ${bill}`;
+    }).join('\n');
+
+    const minRarities = ECON_RARITY_ORDER.map(rKey => {
+      const meta = ECON_RARITY_META[rKey];
+      const src = econCfg.sources[meta.sourceKey];
+      const rate = econCfg.rarities[rKey];
+      const rewardText = src.enabled ? `**+${fmt(src.reward)}** ${bill}` : '*disabled*';
+      return `${getEmoji(cfg, meta.emojiKey)}   **${meta.label.toLowerCase()}** *(${rate}%)*  ·  ${rewardText}`;
+    }).join('\n');
+
+    const earnSection =
+      `**daily tasks**\n` +
+      `${minActivities}\n\n` +
+      `-# track daily progress in \`/earn\` · resets 00:00 pt`;
+
+    const dropSection =
+      `**random free drops**\n` +
+      `${minRarities}\n\n` +
+      `· spawns every **${econCfg.min_interval_min}m – ${econCfg.max_interval_min}m** in ${dropChText}${dropRoleText}\n` +
+      `· first to tap **claim** collects the drop`;
+
+    const convertSection =
+      `**wallet & conversion**\n` +
+      `· **1** ${bill} dike coin = **5,000** ${cw} cowoncy *(100 = 500,000)*\n` +
+      `· \`/wallet\` to convert at **100+**  ·  \`/give\` quiet transfer  ·  \`/gift\` present  ·  \`/mail\` claims`;
+
+    return v2Panel({
+      title: `${bill}   **dike coin economy**`,
+      subtitle: 'daily tasks, free drops & conversion',
+      sections: [earnSection, dropSection, convertSection],
+      innerRows: [new ActionRowBuilder().addComponents(pingBtn)],
+      accentColor: getEmbedColor(cfg),
+    });
+  }
 
   const activityLines = ECON_ACTIVITY_ORDER.map(key => {
     const src = econCfg.sources[key];
@@ -709,9 +1116,6 @@ function buildEconomyPanelComponents(guild, cfg = null) {
     return `${getEmoji(cfg, meta.emojiKey)}   ***${meta.label}*** *(${rate}%)*  ⋮  ${rewardText}`;
   }).join('\n');
 
-  const dropChText = econCfg.drop_channel_id ? `<#${econCfg.drop_channel_id}>` : '*Configured drop channel*';
-  const dropRoleText = econCfg.drop_role_id ? ` (<@&${econCfg.drop_role_id}>)` : '';
-
   const earnSection =
     `### ${bill}   ·   ***Daily Earning Activities***\n\n` +
     `${activityLines}\n\n` +
@@ -729,13 +1133,6 @@ function buildEconomyPanelComponents(guild, cfg = null) {
     `• Open **` + '`/wallet`' + `** to check your balance and convert at **100+** coins.\n` +
     `• Send quiet transfers with **` + '`/give`' + `**, wrap a present with **` + '`/gift`' + `** (**\`-gift\`**), and claim mails in ${mail} **` + '`-mail`' + `** (**\`/mail\`**).\n\n` +
     `${loopDivider(cfg)}`;
-
-  const pingBtn = makePanelButton({
-    style: ButtonStyle.Secondary,
-    label: 'Free Drop Ping Role',
-    customId: 'econpanel:pingrole',
-    emojiStr: bill,
-  });
 
   return v2Panel({
     title: spacedTitle(cfg, 'Dike Coin Economy', 'dikebill'),

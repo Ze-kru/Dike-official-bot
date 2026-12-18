@@ -8,7 +8,7 @@ const {
 } = require('./constants');
 const {
   fmt, fmtDuration, getBanner, getEmoji, getStyleEmoji, getStyle,
-  getEmbedColor, formatHexColor, parseEmojiObject,
+  getEmbedColor, formatHexColor, parseEmojiObject, isMinimalStyle,
   spacedTitle, spacedSubtitle, loopDivider,
 } = require('./utils');
 const { getPayoutChannels } = require('./features/vouch');
@@ -473,6 +473,7 @@ function buildConfigSectionBody(guildId, tab, cfg) {
 }
 
 function buildConfigButtonRows(cfg, activeTab, disabled = false) {
+  const minimal = isMinimalStyle(cfg);
   const rows = [];
   for (let i = 0; i < VIEW_CATEGORIES.length; i += 5) {
     const chunk = VIEW_CATEGORIES.slice(i, i + 5);
@@ -480,7 +481,7 @@ function buildConfigButtonRows(cfg, activeTab, disabled = false) {
     for (const cat of chunk) {
       const btn = new ButtonBuilder()
         .setCustomId(`cfg_tab:${cat.id}`)
-        .setLabel(cat.label)
+        .setLabel(minimal ? cat.label.toLowerCase() : cat.label)
         .setStyle(cat.id === activeTab ? ButtonStyle.Primary : ButtonStyle.Secondary)
         .setDisabled(disabled);
       const em = parseEmojiObject(getEmoji(cfg, cat.emojiKey));
@@ -494,12 +495,43 @@ function buildConfigButtonRows(cfg, activeTab, disabled = false) {
   return rows;
 }
 
+function formatMinimalConfigBody(body) {
+  return String(body || '')
+    .split('\n')
+    .map(line => line
+      .replace(/^<(?:a)?:[a-zA-Z0-9_]+:\d+>\s{2,}/, '')
+      .replace(/\*\*([^*]+)\*\*\s*[⋮:]\s*/g, (_, k) => `**${k.toLowerCase()}**  ·  `)
+      .replace(/\*Not set\*/g, '*not set*')
+      .replace(/\*None yet\*/g, '*none yet*')
+      .replace(/\*None\*/g, '*none*')
+      .replace(/\*Disabled\*/g, '*disabled*')
+      .replace(/\*Default\*/g, '*default*')
+      .replace(/\*Everyone\*/g, '*everyone*'))
+    .join('\n');
+}
+
 function buildConfigPage(guildId, rawTab = 'vouch', disabled = false) {
   const cfg = DB.getConfig(guildId);
+  const minimal = isMinimalStyle(cfg);
   const tab = resolveViewTab(rawTab);
+  const catMeta = VIEW_CATEGORIES.find(c => c.id === tab) || VIEW_CATEGORIES[0];
   const { subtitle, body } = buildConfigSectionBody(guildId, tab, cfg);
   const bannerUrl = getBanner(cfg, 'config');
   const titleText = spacedTitle(cfg, `${BOT_NAME} Configuration`, 'crown');
+
+  if (minimal) {
+    const icon = getEmoji(cfg, catMeta.emojiKey);
+    const inner = [
+      v2Text(`${icon}   **${BOT_NAME.toLowerCase()} config  ·  ${catMeta.label.toLowerCase()}**\n-# ${subtitle.toLowerCase()}`),
+      v2Separator(false, 1),
+      v2Text(formatMinimalConfigBody(body)),
+      v2Separator(true, 1),
+    ];
+    for (const rowJson of buildConfigButtonRows(cfg, tab, disabled)) {
+      inner.push(rowJson);
+    }
+    return [v2Container(inner, getEmbedColor(cfg))];
+  }
 
   const inner = [];
   if (bannerUrl) {

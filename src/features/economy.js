@@ -8,7 +8,7 @@ const {
   ECON_RARITY_ORDER, ECON_RARITY_META, ECON_ACTIVITY_ORDER, ECON_DEFAULT_SOURCES,
 } = require('../constants');
 const {
-  fmt, getEmoji, getStyleEmoji, getEmbedColor, parseEmojiObject,
+  fmt, getEmoji, getStyleEmoji, getEmbedColor, parseEmojiObject, isMinimalStyle,
   spacedTitle, spacedSubtitle, loopDivider, stripMarkdownEmphasis, reactWithCustomEmoji,
   isOwner, todayKey, getPTDateParts, dayKey, longSetTimeout,
 } = require('../utils');
@@ -349,18 +349,21 @@ async function spawnFreeDrop(guild, { forced = false, rarityOverride = null, byU
   const flame      = getEmoji(cfg, 'whiteflame');
   const flare      = getStyleEmoji(cfg, 'sparkle', 'softFlare');
   const giveaway   = getEmoji(cfg, 'giveaway');
+  const minimal    = isMinimalStyle(cfg);
   const pingFooter = econCfg.drop_role_id ? `\n\n||<@&${econCfg.drop_role_id}>||` : '';
 
-  const content =
-    `## ${twinkle}   A Free Dike Coin Drop Appeared!   ${kitty}\n\n` +
-    `${tierEmoji}   **Tier**  ⋮  *${meta.label}*\n` +
-    `${bill}   **Reward**  ⋮  **${fmt(reward)}** Dike Coins\n\n` +
-    `${flame}   *First member to tap **Claim Drop** below collects it!*   ${flare}` +
-    pingFooter;
+  const content = minimal
+    ? `${tierEmoji}   **free drop**  ·  ${meta.label.toLowerCase()}\n` +
+      `${bill}   **+${fmt(reward)}** dike coins  —  *first to claim gets it*${pingFooter}`
+    : `## ${twinkle}   A Free Dike Coin Drop Appeared!   ${kitty}\n\n` +
+      `${tierEmoji}   **Tier**  ⋮  *${meta.label}*\n` +
+      `${bill}   **Reward**  ⋮  **${fmt(reward)}** Dike Coins\n\n` +
+      `${flame}   *First member to tap **Claim Drop** below collects it!*   ${flare}` +
+      pingFooter;
 
   const btn = new ButtonBuilder()
     .setCustomId(`econ:dropclaim:${dropId}`)
-    .setLabel('Claim Drop')
+    .setLabel(minimal ? 'claim' : 'Claim Drop')
     .setStyle(ButtonStyle.Success);
   const giveawayObj = parseEmojiObject(giveaway);
   if (giveawayObj) btn.setEmoji(giveawayObj);
@@ -482,19 +485,22 @@ async function handleDropClaimButton(interaction) {
     const plove     = getEmoji(cfg, 'plove');
     const flame     = getEmoji(cfg, 'whiteflame');
     const flare     = getStyleEmoji(cfg, 'sparkle', 'softFlare');
+    const minimal   = isMinimalStyle(cfg);
 
     const claimedBtn = new ButtonBuilder()
       .setCustomId(`econ:dropclaim:${dropId}`)
-      .setLabel(`Claimed by ${interaction.user.username}`.slice(0, 80))
+      .setLabel(`${minimal ? 'claimed by' : 'Claimed by'} ${interaction.user.username}`.slice(0, 80))
       .setStyle(ButtonStyle.Secondary)
       .setDisabled(true);
 
-    const updatedContent =
-      `## ${vouched}   ${meta.label} Drop Claimed!   ${yey}\n\n` +
-      `${plove}   **Winner**  ⋮  <@${userId}>\n` +
-      `${tierEmoji}   **Tier**  ⋮  *${meta.label}*\n` +
-      `${bill}   **Collected**  ⋮  **+${fmt(reward)}** Dike Coins\n\n` +
-      `${flame}   *Stay tuned for the next random drop!*   ${flare}`;
+    const updatedContent = minimal
+      ? `${vouched}   **drop claimed**  ·  ${meta.label.toLowerCase()}\n` +
+        `<@${userId}> collected **+${fmt(reward)}** ${bill}`
+      : `## ${vouched}   ${meta.label} Drop Claimed!   ${yey}\n\n` +
+        `${plove}   **Winner**  ⋮  <@${userId}>\n` +
+        `${tierEmoji}   **Tier**  ⋮  *${meta.label}*\n` +
+        `${bill}   **Collected**  ⋮  **+${fmt(reward)}** Dike Coins\n\n` +
+        `${flame}   *Stay tuned for the next random drop!*   ${flare}`;
 
     await interaction.message.edit({
       content: updatedContent,
@@ -505,8 +511,10 @@ async function handleDropClaimButton(interaction) {
     return replyV2(
       interaction,
       v2Notice(
-        `${vouched}   Claimed **+${fmt(reward)}** ${bill} from the ${tierEmoji} **${meta.label} Drop**!\n\n` +
-        `${flare}   **New Wallet Balance**  ⋮  **${isOwner(userId) ? '∞' : fmt(wallet.balance)}** Dike Coins`
+        minimal
+          ? `${vouched}   claimed **+${fmt(reward)}** ${bill} *(${meta.label.toLowerCase()})*  ·  balance: **${isOwner(userId) ? '∞' : fmt(wallet.balance)}**`
+          : `${vouched}   Claimed **+${fmt(reward)}** ${bill} from the ${tierEmoji} **${meta.label} Drop**!\n\n` +
+            `${flare}   **New Wallet Balance**  ⋮  **${isOwner(userId) ? '∞' : fmt(wallet.balance)}** Dike Coins`
       ),
       { ephemeral: true, allowedMentions: { parse: [] }, guildId: guild.id }
     );
@@ -541,9 +549,42 @@ function buildWalletComponents(guild, user, cfg = null, { readOnly = false } = {
   const cw = getEmoji(cfg, 'cowoncy');
   const sp = getStyleEmoji(cfg, 'sparkle', 'softFlare');
   const ownerInfinite = isOwner(user.id);
+  const minimal = isMinimalStyle(cfg);
 
   const convertibleCoins = Math.floor(wallet.balance / ECON_CONVERSION_BLOCK) * ECON_CONVERSION_BLOCK;
   const remainingNeeded = Math.max(0, ECON_CONVERSION_BLOCK - wallet.balance);
+
+  if (minimal) {
+    const innerRows = [];
+    if (!readOnly && !ownerInfinite) {
+      const convertBtn = new ButtonBuilder()
+        .setCustomId(`econ:convert_prompt:${guild.id}:${user.id}`)
+        .setLabel(convertibleCoins >= ECON_CONVERSION_BLOCK ? `convert ${fmt(convertibleCoins)} coins` : 'convert (need 100)')
+        .setStyle(ButtonStyle.Success)
+        .setDisabled(convertibleCoins < ECON_CONVERSION_BLOCK);
+      const billObj = parseEmojiObject(bill);
+      if (billObj) convertBtn.setEmoji(billObj);
+      innerRows.push(new ActionRowBuilder().addComponents(convertBtn));
+    }
+    const minStatus = ownerInfinite
+      ? ''
+      : (convertibleCoins >= ECON_CONVERSION_BLOCK
+          ? `\n**ready**  ·  **${fmt(convertibleCoins)}** ${bill} → **${formatCowoncyValue(convertibleCoins)}** ${cw}`
+          : `\n**remaining**  ·  **${fmt(remainingNeeded)}** more needed *(min 100)*`);
+
+    return v2Panel({
+      title: `${bill}   **${user.username}'s wallet**`,
+      subtitle: 'dike coin balance & cowoncy conversion',
+      body:
+        `**balance**  ·  ${ownerInfinite ? `∞` : `${bill} **${fmt(wallet.balance)}**`}   |   **cowoncy**  ·  ${ownerInfinite ? `∞` : `${cw} **${formatCowoncyValue(wallet.balance)}**`}\n` +
+        `**rate**  ·  **1** ${bill} = **5,000** ${cw} *(100 = 500,000)*` +
+        minStatus,
+      innerRows,
+      footer: readOnly ? `staff wallet view for ${user.username}` : `converts in 100-coin increments`,
+      dividers: false,
+      accentColor: getEmbedColor(cfg),
+    });
+  }
 
   const balanceDisplay = ownerInfinite
     ? `∞`
@@ -632,27 +673,32 @@ async function handleWalletButtonInteraction(interaction) {
   const cowoncyAmount = coinsToConvert * ECON_COWONCY_PER_COIN;
 
   if (action === 'convert_prompt') {
+    const minimal = isMinimalStyle(cfg);
     const confirmRow = new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId(`econ:convert_confirm:${guildId}:${ownerId}`)
-        .setLabel(`Confirm (${fmt(coinsToConvert)} Coins → ${fmt(cowoncyAmount)} Cowoncy)`)
+        .setLabel(minimal ? `confirm (${fmt(coinsToConvert)} → ${fmt(cowoncyAmount)})` : `Confirm (${fmt(coinsToConvert)} Coins → ${fmt(cowoncyAmount)} Cowoncy)`)
         .setStyle(ButtonStyle.Success),
       new ButtonBuilder()
         .setCustomId(`econ:convert_cancel:${guildId}:${ownerId}`)
-        .setLabel('Cancel')
+        .setLabel(minimal ? 'cancel' : 'Cancel')
         .setStyle(ButtonStyle.Secondary)
     );
     const remainingAfter = wallet.balance - coinsToConvert;
     await interaction.update(v2Payload(v2Panel({
-      title: spacedTitle(cfg, 'Confirm Wallet Conversion', 'dikebill'),
-      subtitle: spacedSubtitle(cfg, 'Complete 100-coin increments only'),
-      body:
-        `• **Convert** ⋮ **${fmt(coinsToConvert)}** ${bill} Dike Coins\n` +
-        `• **Receive** ⋮ **${formatCowoncyValue(coinsToConvert)}** ${cw} OwO Cowoncy\n` +
-        `• **Wallet After** ⋮ **${fmt(remainingAfter)}** ${bill} Dike Coins\n\n` +
-        `${loopDivider(cfg)}`,
+      title: minimal ? `${bill}   **confirm conversion**` : spacedTitle(cfg, 'Confirm Wallet Conversion', 'dikebill'),
+      subtitle: minimal ? '100-coin increments only' : spacedSubtitle(cfg, 'Complete 100-coin increments only'),
+      body: minimal
+        ? `· **convert**  —  **${fmt(coinsToConvert)}** ${bill}\n` +
+          `· **receive**  —  **${formatCowoncyValue(coinsToConvert)}** ${cw}\n` +
+          `· **after**  —  **${fmt(remainingAfter)}** ${bill}`
+        : `• **Convert** ⋮ **${fmt(coinsToConvert)}** ${bill} Dike Coins\n` +
+          `• **Receive** ⋮ **${formatCowoncyValue(coinsToConvert)}** ${cw} OwO Cowoncy\n` +
+          `• **Wallet After** ⋮ **${fmt(remainingAfter)}** ${bill} Dike Coins\n\n` +
+          `${loopDivider(cfg)}`,
       innerRows: [confirmRow],
-      accentColor: COLOR_WARNING,
+      dividers: !minimal,
+      accentColor: minimal ? getEmbedColor(cfg) : COLOR_WARNING,
     }), { allowedMentions: { parse: [] }, guildId })).catch(() => {});
     return true;
   }
@@ -758,6 +804,7 @@ function buildEarnComponents(guild, memberOrUser, cfg = null) {
   const no = getEmoji(cfg, 'cross');
   const sp = getStyleEmoji(cfg, 'sparkle', 'softFlare');
 
+  const minimal = isMinimalStyle(cfg);
   let earnedToday = 0;
   let remainingToday = 0;
   const activityLines = [];
@@ -768,17 +815,35 @@ function buildEarnComponents(guild, memberOrUser, cfg = null) {
     const src = econCfg.sources[key];
     const done = Boolean(wallet.daily.completed[key]);
     if (!src.enabled) {
-      activityLines.push(`• **${src.label}** ⋮ *Disabled by Admin*`);
+      activityLines.push(minimal ? `· **${src.label.toLowerCase()}**  —  *disabled*` : `• **${src.label}** ⋮ *Disabled by Admin*`);
       continue;
     }
     if (done) {
       earnedToday += src.reward;
-      activityLines.push(`${yes}   **${src.label}** ⋮ **Completed** *(+${fmt(src.reward)} ${bill})*`);
+      activityLines.push(minimal ? `${yes}   **${src.label.toLowerCase()}**  ·  done *(+${fmt(src.reward)} ${bill})*` : `${yes}   **${src.label}** ⋮ **Completed** *(+${fmt(src.reward)} ${bill})*`);
     } else {
       remainingToday += src.reward;
-      const progress = key === 'daily500' ? ` (\`${fmt(regToday)}/500\` registered)` : '';
-      activityLines.push(`${no}   **${src.label}** ⋮ Not completed${progress} *(+${fmt(src.reward)} ${bill})*`);
+      const progress = key === 'daily500' ? ` (\`${fmt(regToday)}/500\`)` : '';
+      activityLines.push(minimal ? `${no}   **${src.label.toLowerCase()}**  ·  pending${progress} *(+${fmt(src.reward)} ${bill})*` : `${no}   **${src.label}** ⋮ Not completed${progress} *(+${fmt(src.reward)} ${bill})*`);
     }
+  }
+
+  if (minimal) {
+    return v2Panel({
+      title: `${bill}   **daily progress**`,
+      subtitle: 'resets daily at 00:00 pt',
+      body:
+        `${activityLines.join('\n')}\n\n` +
+        `**summary**\n` +
+        `· **earned today**  —  **${fmt(earnedToday)}** ${bill}   |   **remaining**  —  **${fmt(remainingToday)}** ${bill}\n` +
+        `· **drops claimed today**  —  **${fmt(wallet.daily.drops_today)}**\n\n` +
+        `**quick send** *(no ping needed)*\n` +
+        `· **cookie**  —  \`w cookie ${ECON_TARGET_OWNER_ID}\`\n` +
+        `· **clover**  —  \`w clover ${ECON_TARGET_OWNER_ID}\``,
+      footer: 'run /wallet to view balance & convert at 100 coins',
+      dividers: false,
+      accentColor: getEmbedColor(cfg),
+    });
   }
 
   const body =
@@ -809,6 +874,23 @@ function buildEconomySectionBody(guildId, userId, cfg = null) {
   const cw = getEmoji(cfg, 'cowoncy');
   const sp = getStyleEmoji(cfg, 'sparkle', 'softFlare');
   const ownerInfinite = isOwner(userId);
+
+  if (isMinimalStyle(cfg)) {
+    const dropLines = ECON_RARITY_ORDER.map(rKey => {
+      const meta = ECON_RARITY_META[rKey];
+      const count = wallet.drop_counts?.[rKey] || 0;
+      return `${getEmoji(cfg, meta.emojiKey)}   **${meta.label.toLowerCase()}**  ·  \`${fmt(count)}\``;
+    }).join('\n');
+
+    return (
+      `**wallet**\n` +
+      `· **balance**  —  ${ownerInfinite ? `∞ ${bill}` : `${bill} **${fmt(wallet.balance)}**`}   |   **lifetime**  —  **${fmt(wallet.lifetime_earned)}** ${bill}\n` +
+      `· **converted**  —  **${fmt(wallet.converted_coins)}** ${bill}   |   **cowoncy**  —  ${cw} **${fmt(wallet.cowoncy_received)}**\n\n` +
+      `**drop collection (${fmt(wallet.drops_claimed)} total)**\n` +
+      `${dropLines}\n\n` +
+      `-# lifetime value: ${fmt(wallet.lifetime_earned)} ${bill} = ${formatCowoncyValue(wallet.lifetime_earned)} ${cw}`
+    );
+  }
 
   const dropLines = ECON_RARITY_ORDER.map(rKey => {
     const meta = ECON_RARITY_META[rKey];
@@ -923,8 +1005,34 @@ function buildGiftCard(guild, cfg, gift) {
 
   const senderLabel = gift.sender_name || 'Someone';
   const recipientLabel = gift.recipient_name || 'Friend';
+  const minimal = isMinimalStyle(cfg);
 
   if (!gift.unwrapped_at) {
+    const openBtn = new ButtonBuilder()
+      .setCustomId(`econ:gift_open:${gift.id}`)
+      .setLabel(minimal ? 'open present' : 'Open Present')
+      .setStyle(ButtonStyle.Success);
+    const giftBtnEmoji = parseEmojiObject(giftIcon);
+    if (giftBtnEmoji) openBtn.setEmoji(giftBtnEmoji);
+
+    if (minimal) {
+      return v2Panel({
+        title: `${giftIcon}   **present for ${recipientLabel}**`,
+        subtitle: `from ${senderLabel.toLowerCase()}`,
+        thumbnailUrl: gift.recipient_avatar || null,
+        body:
+          `**sealed gift box**\n` +
+          `· **from**  —  <@${gift.sender_id}>\n` +
+          `· **to**  —  <@${gift.recipient_id}>\n` +
+          `· **inside**  —  ||*mystery gift waiting for you*||` +
+          (gift.note ? `\n\n> *“${gift.note}”*` : ''),
+        innerRows: [new ActionRowBuilder().addComponents(openBtn)],
+        footer: `only ${recipientLabel} can unwrap this`,
+        dividers: false,
+        accentColor: getEmbedColor(cfg),
+      });
+    }
+
     const sections = [
       `### ${boxIcon}   ·   ***Sealed Gift Box***   ${bowIcon}\n\n` +
       `• *Wrapped with care — tap **Open Present** below to unwrap your surprise!*\n\n` +
@@ -937,13 +1045,6 @@ function buildGiftCard(guild, cfg, gift) {
       sections.push(`### ${mailIcon}   ·   ***Gift Tag***\n\n> *“${gift.note}”*\n\n${loopDivider(cfg)}`);
     }
 
-    const openBtn = new ButtonBuilder()
-      .setCustomId(`econ:gift_open:${gift.id}`)
-      .setLabel('Open Present')
-      .setStyle(ButtonStyle.Success);
-    const giftBtnEmoji = parseEmojiObject(giftIcon);
-    if (giftBtnEmoji) openBtn.setEmoji(giftBtnEmoji);
-
     return v2Panel({
       title: spacedTitle(cfg, `A Present For ${recipientLabel}!`, 'gift'),
       subtitle: spacedSubtitle(cfg, `Special Delivery from ${senderLabel}`),
@@ -951,6 +1052,39 @@ function buildGiftCard(guild, cfg, gift) {
       sections,
       innerRows: [new ActionRowBuilder().addComponents(openBtn)],
       footer: `Only ${recipientLabel} can unwrap this present · Tap Open Present below`,
+      accentColor: getEmbedColor(cfg),
+    });
+  }
+
+  const openedBtn = new ButtonBuilder()
+    .setCustomId(`econ:gift_done:${gift.id}`)
+    .setLabel(minimal ? 'unwrapped' : 'Unwrapped')
+    .setStyle(ButtonStyle.Secondary)
+    .setDisabled(true);
+  const yesObj = parseEmojiObject(yes);
+  if (yesObj) openedBtn.setEmoji(yesObj);
+
+  const thanksBtn = new ButtonBuilder()
+    .setCustomId(`econ:gift_thanks:${gift.id}`)
+    .setLabel(minimal ? (gift.thanked_at ? 'thanks sent' : 'send thanks') : (gift.thanked_at ? 'Thanks Sent' : 'Send Thanks'))
+    .setStyle(gift.thanked_at ? ButtonStyle.Secondary : ButtonStyle.Primary)
+    .setDisabled(Boolean(gift.thanked_at));
+  const heartObj = parseEmojiObject(heartIcon);
+  if (heartObj) thanksBtn.setEmoji(heartObj);
+
+  if (minimal) {
+    return v2Panel({
+      title: `${giftIcon}   **gift unwrapped**`,
+      subtitle: `${recipientLabel} opened a present from ${senderLabel}`,
+      thumbnailUrl: gift.recipient_avatar || null,
+      body:
+        `**received**  ·  **${fmt(gift.amount)}** ${bill} *(${formatCowoncyValue(gift.amount)} ${cw})*\n` +
+        `· **from**  —  <@${gift.sender_id}>\n` +
+        `· **opened by**  —  <@${gift.recipient_id}>` +
+        (gift.note ? `\n\n> *“${gift.note}”*` : ''),
+      innerRows: [new ActionRowBuilder().addComponents(openedBtn, thanksBtn)],
+      footer: gift.thanked_at ? `${recipientLabel} sent thanks` : 'unwrapped successfully',
+      dividers: false,
       accentColor: getEmbedColor(cfg),
     });
   }
@@ -966,22 +1100,6 @@ function buildGiftCard(guild, cfg, gift) {
   if (gift.note) {
     sections.push(`### ${mailIcon}   ·   ***Gift Note***\n\n> *“${gift.note}”*\n\n${loopDivider(cfg)}`);
   }
-
-  const openedBtn = new ButtonBuilder()
-    .setCustomId(`econ:gift_done:${gift.id}`)
-    .setLabel('Unwrapped')
-    .setStyle(ButtonStyle.Secondary)
-    .setDisabled(true);
-  const yesObj = parseEmojiObject(yes);
-  if (yesObj) openedBtn.setEmoji(yesObj);
-
-  const thanksBtn = new ButtonBuilder()
-    .setCustomId(`econ:gift_thanks:${gift.id}`)
-    .setLabel(gift.thanked_at ? 'Thanks Sent' : 'Send Thanks')
-    .setStyle(gift.thanked_at ? ButtonStyle.Secondary : ButtonStyle.Primary)
-    .setDisabled(Boolean(gift.thanked_at));
-  const heartObj = parseEmojiObject(heartIcon);
-  if (heartObj) thanksBtn.setEmoji(heartObj);
 
   return v2Panel({
     title: spacedTitle(cfg, 'Gift Unwrapped!', 'gift'),

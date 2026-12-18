@@ -4,7 +4,7 @@ const DB = require('../../db');
 const { DROP_PING_ROLE_ID, COLOR_DANGER } = require('../constants');
 const {
   fmt, getEmoji, getStyleEmoji, getEmbedColor, parseEmojiObject, spacedTitle, spacedSubtitle,
-  loopDivider, getPTDateParts, listDayKeys, todayKey, isOwner,
+  loopDivider, getPTDateParts, listDayKeys, todayKey, isOwner, isMinimalStyle,
 } = require('../utils');
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle,
@@ -81,31 +81,38 @@ function resolveBoostStatusText(guild, member, cfg, userId) {
 }
 
 function buildProfileTabRow(guildId, userId, activeTab, hasPerkAccess, disabled = false, cfg = null) {
+  const minimal = isMinimalStyle(cfg);
   const billEmoji = cfg ? parseEmojiObject(getEmoji(cfg, 'dikebill')) : null;
+  const lockEmoji = minimal && !hasPerkAccess ? parseEmojiObject(getEmoji(cfg, 'lock')) : null;
   const econBtn = new ButtonBuilder()
     .setCustomId(`prof:tab:economy:${guildId}:${userId}`)
-    .setLabel('Economy')
+    .setLabel(minimal ? 'economy' : 'Economy')
     .setStyle(activeTab === 'economy' ? ButtonStyle.Primary : ButtonStyle.Secondary)
     .setDisabled(disabled || activeTab === 'economy');
   if (billEmoji) econBtn.setEmoji(billEmoji);
 
+  const perkBtn = new ButtonBuilder()
+    .setCustomId(`prof:tab:perk:${guildId}:${userId}`)
+    .setLabel(minimal ? 'perk' : (hasPerkAccess ? 'Perk' : '🔒 Perk'))
+    .setStyle(activeTab === 'perk' ? ButtonStyle.Primary : ButtonStyle.Secondary)
+    .setDisabled(disabled || activeTab === 'perk');
+  if (lockEmoji) {
+    try { perkBtn.setEmoji(lockEmoji); } catch (_) {}
+  }
+
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(`prof:tab:overview:${guildId}:${userId}`)
-      .setLabel('Profile')
+      .setLabel(minimal ? 'profile' : 'Profile')
       .setStyle(activeTab === 'overview' ? ButtonStyle.Primary : ButtonStyle.Secondary)
       .setDisabled(disabled || activeTab === 'overview'),
     econBtn,
     new ButtonBuilder()
       .setCustomId(`prof:tab:settings:${guildId}:${userId}`)
-      .setLabel('Settings')
+      .setLabel(minimal ? 'settings' : 'Settings')
       .setStyle(activeTab === 'settings' ? ButtonStyle.Primary : ButtonStyle.Secondary)
       .setDisabled(disabled || activeTab === 'settings'),
-    new ButtonBuilder()
-      .setCustomId(`prof:tab:perk:${guildId}:${userId}`)
-      .setLabel(hasPerkAccess ? 'Perk' : '🔒 Perk')
-      .setStyle(activeTab === 'perk' ? ButtonStyle.Primary : ButtonStyle.Secondary)
-      .setDisabled(disabled || activeTab === 'perk'),
+    perkBtn,
   );
   return row.toJSON();
 }
@@ -130,28 +137,35 @@ function buildProfileComponents(guild, user, member, activeTab = 'overview', dis
   const displayName = member?.displayName || user.username;
   const avatarUrl = (member || user).displayAvatarURL({ extension: 'png', size: 256 });
   const accent = getEmbedColor(cfg);
+  const minimal = isMinimalStyle(cfg);
 
   if (safeTab === 'settings') {
     const bill = getEmoji(cfg, 'dikebill');
     const otherPings = (sr.pings || []).filter(p => p.roleId !== dropRoleId).slice(0, 15);
-    const header = `## ${spacedTitle(cfg, `${displayName} · Ping Settings`, 'bell')}\n> ${spacedSubtitle(cfg, 'Toggle your coin drop & server notification pings')}`;
+    const header = minimal
+      ? `${getEmoji(cfg, 'bell')}   **${displayName}  ·  pings**\n-# toggle coin drop & server notification alerts`
+      : `## ${spacedTitle(cfg, `${displayName} · Ping Settings`, 'bell')}\n> ${spacedSubtitle(cfg, 'Toggle your coin drop & server notification pings')}`;
     const inner = [
       v2Text(header),
-      v2Separator(true, 1),
+      v2Separator(!minimal, 1),
     ];
 
     // Featured Dike Coin Drop Ping toggle section
     const dropEquipped = Boolean(member?.roles?.cache?.has(dropRoleId));
     const dropBtn = new ButtonBuilder()
       .setCustomId(`prof:ping:${gid}:${user.id}:${dropRoleId}`)
-      .setLabel(dropEquipped ? 'On' : 'Get')
+      .setLabel(minimal ? (dropEquipped ? 'on' : 'get') : (dropEquipped ? 'On' : 'Get'))
       .setStyle(dropEquipped ? ButtonStyle.Success : ButtonStyle.Secondary)
       .setDisabled(disabled);
     const dropEmoji = parseEmojiObject(bill);
     if (dropEmoji) {
       try { dropBtn.setEmoji(dropEmoji); } catch (_) {}
     }
-    inner.push(v2Section([`${bill}   <@&${dropRoleId}> — *Dike Coin free drop alerts*`], dropBtn.toJSON()));
+    inner.push(v2Section([
+      minimal
+        ? `${bill}   <@&${dropRoleId}>  —  *coin drop alerts*`
+        : `${bill}   <@&${dropRoleId}> — *Dike Coin free drop alerts*`,
+    ], dropBtn.toJSON()));
 
     if (otherPings.length) {
       inner.push(v2Separator(true, 1));
@@ -159,8 +173,8 @@ function buildProfileComponents(guild, user, member, activeTab = 'overview', dis
       const pingLines = otherPings.map((p, i) => {
         const equipped = Boolean(member?.roles?.cache?.has(p.roleId));
         const icon = resolveRoleEmojiString(p, cfg);
-        const desc = p.desc ? ` — *${p.desc}*` : '';
-        return `\`${pad(i)}.\`  ${icon}   <@&${p.roleId}>${desc}${equipped ? '  *(On)*' : ''}`;
+        const desc = p.desc ? (minimal ? `  —  *${p.desc}*` : ` — *${p.desc}*`) : '';
+        return `\`${pad(i)}.\`  ${icon}   <@&${p.roleId}>${desc}${equipped ? (minimal ? '  *(on)*' : '  *(On)*') : ''}`;
       }).join('\n');
       inner.push(v2Text(pingLines));
 
@@ -190,6 +204,18 @@ function buildProfileComponents(guild, user, member, activeTab = 'overview', dis
   }
 
   if (safeTab === 'economy') {
+    if (minimal) {
+      const inner = [
+        v2Text(`${getEmoji(cfg, 'dikebill')}   **${displayName}  ·  economy**\n-# wallet, drop collection & lifetime value`),
+        v2Separator(false, 1),
+        v2Text(buildEconomySectionBody(gid, user.id, cfg)),
+        v2Separator(false, 1),
+        v2Text('-# use `/wallet` to convert 100 dike coins → 500,000 cowoncy  ·  `/earn` for daily tasks'),
+        v2Separator(true, 1),
+        buildProfileTabRow(gid, user.id, 'economy', hasPerkAccess, disabled, cfg),
+      ];
+      return [v2Container(inner, accent)];
+    }
     const header = `## ${spacedTitle(cfg, `${displayName} · Dike Economy`, 'dikebill')}\n> ${spacedSubtitle(cfg, 'Wallet, Drop Collection & Lifetime Value')}`;
     const inner = [
       v2Text(header),
@@ -206,26 +232,34 @@ function buildProfileComponents(guild, user, member, activeTab = 'overview', dis
   if (safeTab === 'perk') {
     const exclusives = (sr.exclusives || []).slice(0, 10);
     const { donoCh, boostPerksCh } = resolvePerkChannelsText(cfg);
-    const header = `## ${spacedTitle(cfg, `${displayName} · Gradient Perks`, 'ribbonW')}\n> ${spacedSubtitle(cfg, 'U Donator & Booster gradient color roles')}`;
+    const header = minimal
+      ? `${getEmoji(cfg, 'ribbonW')}   **${displayName}  ·  perks**\n-# donor & booster gradient color roles`
+      : `## ${spacedTitle(cfg, `${displayName} · Gradient Perks`, 'ribbonW')}\n> ${spacedSubtitle(cfg, 'U Donator & Booster gradient color roles')}`;
     const inner = [
       v2Text(header),
-      v2Separator(true, 1),
+      v2Separator(!minimal, 1),
     ];
 
     if (!exclusives.length) {
-      inner.push(v2Text('*No gradient roles configured yet.*'));
+      inner.push(v2Text(minimal ? '*no gradient roles configured yet*' : '*No gradient roles configured yet.*'));
     } else {
       inner.push(v2Text(
         hasPerkAccess
-          ? `-# Click **Equip** to apply a gradient role, or click **Equipped** again to remove it.`
-          : `${lock}   **Donor & Booster Exclusive** — Donate **250K+** in ${donoCh} or **Boost the server** (see ${boostPerksCh}) to unlock equipping these gradient color roles!`
+          ? (minimal
+              ? `-# tap **equip** to apply a gradient role, or **equipped** to remove it`
+              : `-# Click **Equip** to apply a gradient role, or click **Equipped** again to remove it.`)
+          : (minimal
+              ? `${lock}   donate **250K+** in ${donoCh} or **boost** (${boostPerksCh}) to unlock gradient roles`
+              : `${lock}   **Donor & Booster Exclusive** — Donate **250K+** in ${donoCh} or **Boost the server** (see ${boostPerksCh}) to unlock equipping these gradient color roles!`)
       ));
       for (const e of exclusives) {
         const equipped = Boolean(member?.roles?.cache?.has(e.roleId));
-        const line = `${equipped ? yes : st}   <@&${e.roleId}>${equipped ? ' *(Equipped)*' : ''}`;
+        const line = minimal
+          ? `${equipped ? yes : st}   <@&${e.roleId}>${equipped ? '  *(equipped)*' : ''}`
+          : `${equipped ? yes : st}   <@&${e.roleId}>${equipped ? ' *(Equipped)*' : ''}`;
         const btn = new ButtonBuilder()
           .setCustomId(`prof:perk:${gid}:${user.id}:${e.roleId}`)
-          .setLabel(equipped ? 'Equipped' : 'Equip')
+          .setLabel(minimal ? (equipped ? 'equipped' : 'equip') : (equipped ? 'Equipped' : 'Equip'))
           .setStyle(equipped ? ButtonStyle.Success : ButtonStyle.Secondary)
           .setDisabled(disabled);
 
@@ -250,7 +284,7 @@ function buildProfileComponents(guild, user, member, activeTab = 'overview', dis
   const estIcon = getEmoji(cfg, 'estimate');
   const lifetimeLine = lifetimeOwOs !== null
     ? `**${fmt(lifetimeOwOs)}** ${estIcon}`
-    : '*Run `w my owo l` once*';
+    : (minimal ? '*run `w my owo l` once*' : '*Run `w my owo l` once*');
   const msgStats = DB.getUserMessageStats(gid, user.id, todayKey());
   const allTimeMsgs = Math.max(msgStats.total, levelSnap.count);
 
@@ -258,12 +292,40 @@ function buildProfileComponents(guild, user, member, activeTab = 'overview', dis
   const donorTier = resolveDonorTierLabel(guild, member, cfg, totalDonated);
   const boostStatus = resolveBoostStatusText(guild, member, cfg, user.id);
   const tagEquipped = hasServerTag(user, gid);
-  const tagText = tagEquipped
-    ? `${yes} Equipped${user.primaryGuild?.tag ? ` (\`${user.primaryGuild.tag}\`)` : ''}`
-    : `${no} Not Equipped`;
+  const tagText = minimal
+    ? (tagEquipped ? `${yes}${user.primaryGuild?.tag ? ` \`${user.primaryGuild.tag}\`` : ' yes'}` : `${no} none`)
+    : (tagEquipped
+        ? `${yes} Equipped${user.primaryGuild?.tag ? ` (\`${user.primaryGuild.tag}\`)` : ''}`
+        : `${no} Not Equipped`);
   const earnings = DB.getUserEarnings(gid, user.id);
   const econWallet = getSyncedWallet(gid, user.id);
   const bill = getEmoji(cfg, 'dikebill');
+
+  if (minimal) {
+    const levelHint = levelSnap.level < 5 && cfg?.level5_role_id
+      ? `\n-# lv.5 unlocks <@&${cfg.level5_role_id}>`
+      : '';
+    const donorLabel = donorTier === '*None*' ? '*none*' : donorTier;
+    const body =
+      `**level**  ·  **${levelSnap.level}**/${MAX_LEVEL}${levelSnap.rank ? ` *(#${levelSnap.rank})*` : ''}   |   **60d owo**  ·  **${fmt(owo60d)}**\n` +
+      `${progressBar}${!levelSnap.isMax ? ` *(${fmt(levelSnap.remaining)} to lv.${levelSnap.level + 1})*` : ''}${levelHint}\n\n` +
+      `**activity**\n` +
+      `· **lifetime owo**  —  ${lifetimeLine}\n` +
+      `· **messages**  —  \`${fmt(msgStats.today)}\` today  ·  \`${fmt(allTimeMsgs)}\` total\n\n` +
+      `**account & perks**\n` +
+      `· **donor tier**  —  ${donorLabel}   |   **donated**  —  ${cw} **${fmt(totalDonated)}**\n` +
+      `· **earnings**  —  **${fmt(earnings.totalEarned)}**${earnings.count ? ` *(${fmt(earnings.count)})*` : ''}   |   **wallet**  —  ${bill} **${isOwner(user.id) ? '∞' : fmt(econWallet.balance)}**\n` +
+      `· **boost**  —  ${boostStatus.toLowerCase()}   |   **tag**  —  ${tagText}`;
+
+    const inner = [
+      v2Section([`**${displayName}**`, `-# ${guild.name.toLowerCase()}  ·  profile`], v2Thumbnail(avatarUrl)),
+      v2Separator(false, 1),
+      v2Text(body),
+      v2Separator(true, 1),
+      buildProfileTabRow(gid, user.id, 'overview', hasPerkAccess, disabled, cfg),
+    ];
+    return [v2Container(inner, accent)];
+  }
 
   const levelHint = levelSnap.level < 5 && cfg?.level5_role_id
     ? `\n-# Reach Level 5 to unlock <@&${cfg.level5_role_id}>`
@@ -379,15 +441,21 @@ async function handleProfileButtonInteraction(interaction) {
       const cw = getEmoji(cfg, 'cowoncy');
       const ub = getEmoji(cfg, 'utilityBoosting');
       const lock = getEmoji(cfg, 'lock');
+      const minimal = isMinimalStyle(cfg);
       await replyV2(
         interaction,
         v2Panel({
-          title: spacedTitle(cfg, 'Unlock Gradient Color Perks', 'ribbonW'),
-          body:
-            `${lock}   Exclusive gradient roles like <@&${targetRoleId}> are for **Donors** and **Server Boosters**!\n\n` +
-            `${cw}   **Donate 250K+** in ${donoCh} to unlock **Donor Perks** & gradient color roles.\n` +
-            `${ub}   **Boost the Server** — check ${boostPerksCh} for all booster perks & gradient access!`,
-          footer: 'Once you donate or boost, tap Equip here anytime!',
+          title: minimal ? `${lock}   **gradient perks**` : spacedTitle(cfg, 'Unlock Gradient Color Perks', 'ribbonW'),
+          subtitle: minimal ? 'donor & booster exclusive' : undefined,
+          body: minimal
+            ? `gradient roles like <@&${targetRoleId}> are reserved for **donors** and **boosters**\n\n` +
+              `${cw}   **donate 250K+** in ${donoCh} to unlock donor gradient roles\n` +
+              `${ub}   **boost the server** — see ${boostPerksCh} for booster perks`
+            : `${lock}   Exclusive gradient roles like <@&${targetRoleId}> are for **Donors** and **Server Boosters**!\n\n` +
+              `${cw}   **Donate 250K+** in ${donoCh} to unlock **Donor Perks** & gradient color roles.\n` +
+              `${ub}   **Boost the Server** — check ${boostPerksCh} for all booster perks & gradient access!`,
+          footer: minimal ? 'tap equip anytime after donating or boosting' : 'Once you donate or boost, tap Equip here anytime!',
+          dividers: !minimal,
           accentColor: getEmbedColor(cfg),
         }),
         { ephemeral: true, allowedMentions: { parse: [] }, guildId }

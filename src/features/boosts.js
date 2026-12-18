@@ -3,7 +3,7 @@
 const DB = require('../../db');
 const { COLOR_SUCCESS, COLOR_WEEKLY } = require('../constants');
 const {
-  getEmoji, getStyleEmoji, getEmbedColor, spacedTitle, spacedSubtitle, loopDivider,
+  getEmoji, getStyleEmoji, getEmbedColor, isMinimalStyle, spacedTitle, spacedSubtitle, loopDivider,
 } = require('../utils');
 const {
   v2Container, v2Text, v2Separator, v2Panel, v2Payload, sendV2,
@@ -41,6 +41,31 @@ function buildBoosterPerksComponents(guild, cfg = null) {
   const boosterRole = resolveBoosterRoleMention(guild, cfg);
   const sr = getSelfRolesConfig(guild.id);
   const selfRolesRef = sr?.channelId ? `<#${sr.channelId}>` : '#self-roles';
+
+  if (isMinimalStyle(cfg)) {
+    const sectionOne =
+      `**1 boost perks**\n` +
+      `· exclusive ${boosterRole} role · hoisted member list\n` +
+      `· change server nickname · access booster category\n` +
+      `· send gifs & images in chat\n` +
+      `· gradient color roles in ${selfRolesRef} or \`/profile\` (\`-p\`)\n` +
+      `· booster-exclusive giveaways`;
+
+    const sectionTwo =
+      `**2 boost perks**\n` +
+      `· all **1 boost** perks above\n` +
+      `· custom channel *(private or public)* via \`-mail\`\n` +
+      `· custom role via \`-mail\`\n\n` +
+      `-# active while boosting · 2-boost perks include a **1-week grace period**`;
+
+    return v2Panel({
+      title: `${ub}   **boost benefits**`,
+      subtitle: `${guild.name.toLowerCase()}  ·  server booster perks`,
+      sections: [sectionOne, sectionTwo],
+      footer: `thank you for supporting ${guild.name.toLowerCase()}`,
+      accentColor: getEmbedColor(cfg),
+    });
+  }
 
   const sectionOne =
     `### ${ub}   ·   ***1 Boost Perks***\n\n` +
@@ -113,6 +138,38 @@ function buildBoosterCongratsComponents(guild, userId, {
   const tierText = `Tier ${guild.premiumTier || 0} (${guild.premiumSubscriptionCount || 0} boosts)`;
 
   const isDoublePlus = boostCount >= 2;
+  if (isMinimalStyle(cfg)) {
+    const lines = [
+      `<@${userId}> received ${boosterRole}`,
+      '',
+    ];
+    if (isDoublePlus) {
+      lines.push(`· **2 boost perks**  —  custom channel & role *(while boosting)*`);
+      if (unlockedKinds.length) {
+        const labels = unlockedKinds.map(k => (k === 'channel' ? '**custom channel**' : '**custom role**')).join(' & ');
+        if (dmFailed) lines.push(`· unlocked ${labels} — dms closed, run \`-mail\` to claim`);
+        else if (dmSent) lines.push(`· unlocked ${labels} — check dms or run \`-mail\` to claim`);
+        else lines.push(`· unlocked ${labels} — run \`-mail\` to claim`);
+      }
+      if (extendedItems.length) {
+        const labels = extendedItems.map(r => (r.kind === 'channel' ? 'private channel' : 'custom role')).join(' & ');
+        lines.push(`· **donor time extended**  —  +${durText} on ${labels}`);
+      }
+    } else {
+      lines.push(`· **2 boost** unlocks a custom role & channel`);
+    }
+    lines.push(`· see ${perksRef} for booster perks & gradient roles`);
+
+    return v2Panel({
+      title: `${wb}   **${isDoublePlus ? `thank you for ${boostCount}x boosting` : `thank you for boosting`}**`,
+      subtitle: `${tierText.toLowerCase()}${isTest ? ' · preview' : ''}`,
+      body: lines.join('\n'),
+      footer: `thank you for supporting ${guild.name.toLowerCase()}`,
+      dividers: false,
+      accentColor: getEmbedColor(cfg),
+    });
+  }
+
   const titleText = isDoublePlus
     ? spacedTitle(cfg, `Thank You for ${boostCount}x Boosting!`, 'whiteBoost')
     : spacedTitle(cfg, `Thank You for Boosting ${guild.name}!`, 'utilityBoosting');

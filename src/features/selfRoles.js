@@ -140,7 +140,7 @@ function buildSelfRolesComponents(guildId) {
     ));
 
     const pingLines = sr.pings.map((p, i) =>
-      `\`${padNum(i)}.\`   ${resolveRoleEmojiString(p, cfg)}   ${minimal ? '·' : '⋮'}   ${p.desc}`
+      `\`${padNum(i)}.\`   ${resolveRoleEmojiString(p, cfg)}   ${minimal ? '—' : '⋮'}   ${minimal ? p.desc.toLowerCase() : p.desc}`
     ).join('\n');
 
     const pingButtons = sr.pings.slice(0, 25).map((p, i) => {
@@ -156,10 +156,10 @@ function buildSelfRolesComponents(guildId) {
     top.push(v2Container([
       v2Text(
         minimal
-          ? `${pingLines}\n\n-# toggle anytime in \`/profile\` (\`-p\`) → **Settings**`
+          ? `${pingLines}\n\n-# toggle anytime in \`/profile\` (\`-p\`) → **settings**`
           : `${pingLines}\n\n*Toggleable anytime inside \`/profile\` (\`-p\`) → **Settings**.*\n\n${loopDivider(cfg)}`
       ),
-      v2Separator(!minimal, 1),
+      v2Separator(true, 1),
       ...chunkButtons(pingButtons, 5),
     ], color));
   }
@@ -187,7 +187,9 @@ function buildSelfRolesComponents(guildId) {
           : `${wingL}  *Pick one role*  ${wingR}\n*Clicking again removes it, choosing another swaps it.*`);
 
     const exclLines = sr.exclusives.map((e, i) =>
-      `\`${padNum(i)}.\`   ${starOut}   ${minimal ? '·' : '⋮'}   <@&${e.roleId}>`
+      minimal
+        ? `\`${padNum(i)}.\`   —   <@&${e.roleId}>`
+        : `\`${padNum(i)}.\`   ${starOut}   ⋮   <@&${e.roleId}>`
     ).join('\n');
 
     const exclButtons = sr.exclusives.slice(0, 25).map((e, i) =>
@@ -199,7 +201,7 @@ function buildSelfRolesComponents(guildId) {
 
     top.push(v2Container([
       v2Text(`${reqLine}\n\n${exclLines}`),
-      v2Separator(!minimal, 1),
+      v2Separator(true, 1),
       ...chunkButtons(exclButtons, 5),
     ], color));
   }

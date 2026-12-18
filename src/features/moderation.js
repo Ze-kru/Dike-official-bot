@@ -10,7 +10,7 @@ const {
   COLOR_SUCCESS, COLOR_WARNING, COLOR_DANGER, COLOR_INFO, PREFIX,
 } = require('../constants');
 const {
-  parseDuration, fmtDuration, getEmoji, getStyleEmoji, getEmbedColor, parseEmojiObject,
+  parseDuration, fmtDuration, getEmoji, getStyleEmoji, getEmbedColor, parseEmojiObject, isMinimalStyle,
   spacedTitle, spacedSubtitle, loopDivider, isOwner, isOwnerOrAdmin,
 } = require('../utils');
 const {
@@ -99,42 +99,46 @@ function isModAuthorized(member, cfg, requiredPerm = null, actionKey = null) {
 
 function buildStaffActionsPanel(guild, cfg = null, ownerId = null) {
   cfg = cfg || DB.getConfig(guild.id);
+  const minimal = isMinimalStyle(cfg);
   const actions = getStaffModActions(cfg);
   const sp = getStyleEmoji(cfg, 'sparkle', 'softFlare');
   const adminRoles = getSetupAdminRoleIds(cfg);
 
   const inner = [
     v2Text(
-      `## ${spacedTitle(cfg, 'Staff Action Permissions', 'modHammer')}\n` +
-      `> ${spacedSubtitle(cfg, 'Toggle which moderation actions Staffs can use')}`
+      minimal
+        ? `${getEmoji(cfg, 'modHammer')}   **staff action permissions**\n-# toggle which moderation actions staffs can use`
+        : `## ${spacedTitle(cfg, 'Staff Action Permissions', 'modHammer')}\n> ${spacedSubtitle(cfg, 'Toggle which moderation actions Staffs can use')}`
     ),
-    v2Separator(true, 1),
+    v2Separator(!minimal, 1),
   ];
 
   for (const key of STAFF_ACTION_ORDER) {
     const meta = STAFF_ACTION_META[key];
     const allowed = Boolean(actions[key]);
     const icon = getEmoji(cfg, meta.emojiKey);
-    const line = `${icon}   **${meta.label}**\n-# ${meta.desc}`;
+    const line = `${icon}   **${minimal ? meta.label.toLowerCase() : meta.label}**\n-# ${minimal ? meta.desc.toLowerCase() : meta.desc}`;
 
     const btn = new ButtonBuilder()
       .setCustomId(`modact:toggle:${guild.id}:${ownerId || '0'}:${key}`)
-      .setLabel(allowed ? 'On' : 'Off')
+      .setLabel(minimal ? (allowed ? 'on' : 'off') : (allowed ? 'On' : 'Off'))
       .setStyle(allowed ? ButtonStyle.Success : ButtonStyle.Secondary);
-    const emojiObj = parseEmojiObject(icon);
+    const emojiObj = parseEmojiObject(minimal ? getEmoji(cfg, allowed ? 'checkBlk' : 'cross') : icon);
     if (emojiObj) {
       try { btn.setEmoji(emojiObj); } catch (_) {}
     }
     inner.push(v2Section([line], btn.toJSON()));
   }
 
-  const adminText = adminRoles.length ? adminRoles.map(id => `<@&${id}>`).join(' ') : '*Discord Administrators only*';
+  const adminText = adminRoles.length ? adminRoles.map(id => `<@&${id}>`).join(' ') : (minimal ? '*administrators only*' : '*Discord Administrators only*');
   inner.push(
     v2Separator(true, 1),
     v2Text(
-      `${sp}   **Dike Admins (full actions + can edit Staff actions)** ⋮ ${adminText}\n` +
-      `${loopDivider(cfg)}\n` +
-      `-# Staff roles (${cfg?.mod_role_id ? `<@&${cfg.mod_role_id}>` : cfg?.staff_role_id ? `<@&${cfg.staff_role_id}>` : 'not set'}) obey these toggles immediately`
+      minimal
+        ? `**dike admins**  ·  ${adminText}\n-# staff roles (${cfg?.mod_role_id ? `<@&${cfg.mod_role_id}>` : cfg?.staff_role_id ? `<@&${cfg.staff_role_id}>` : 'not set'}) obey toggles live`
+        : `${sp}   **Dike Admins (full actions + can edit Staff actions)** ⋮ ${adminText}\n` +
+          `${loopDivider(cfg)}\n` +
+          `-# Staff roles (${cfg?.mod_role_id ? `<@&${cfg.mod_role_id}>` : cfg?.staff_role_id ? `<@&${cfg.staff_role_id}>` : 'not set'}) obey these toggles immediately`
     )
   );
 
@@ -942,10 +946,11 @@ async function sendModLogsCard(target, targetUser) {
   const totalPages = Math.max(1, Math.ceil(cases.length / 6));
   let page = 1;
 
+  const minimal = isMinimalStyle(cfg);
   const makeRow = (disabled = false) => totalPages > 1 ? [new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId('ml_prev').setLabel('◀').setStyle(ButtonStyle.Secondary).setDisabled(disabled || page <= 1),
+    new ButtonBuilder().setCustomId('ml_prev').setLabel(minimal ? '‹ prev' : '◀').setStyle(ButtonStyle.Secondary).setDisabled(disabled || page <= 1),
     new ButtonBuilder().setCustomId('ml_page').setLabel(`${page}/${totalPages}`).setStyle(ButtonStyle.Secondary).setDisabled(true),
-    new ButtonBuilder().setCustomId('ml_next').setLabel('▶').setStyle(ButtonStyle.Secondary).setDisabled(disabled || page >= totalPages),
+    new ButtonBuilder().setCustomId('ml_next').setLabel(minimal ? 'next ›' : '▶').setStyle(ButtonStyle.Secondary).setDisabled(disabled || page >= totalPages),
   )] : [];
 
   const render = (disabled = false) => {

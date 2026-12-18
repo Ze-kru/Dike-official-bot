@@ -5,7 +5,7 @@ const {
   PREFIX, HUNT_TIER_ALIASES, COLOR_SUCCESS, COLOR_WARNING,
 } = require('../constants');
 const {
-  fmt, fmtDuration, parseAmount, tryDelete,
+  fmt, fmtDuration, parseAmount, tryDelete, getStyle,
   isOwner, isOwnerOrAdmin, isAuthorized, isBossLockAuthorized, hasCommandAccess,
   getPTDateParts, dayKey, listDayKeys,
 } = require('../utils');
@@ -519,6 +519,40 @@ async function handlePrefixCommand(client, message, cfg) {
   }
   if (command === 'panel') {
     return sendV2(message.channel, v2Notice(`❌ Usage: \`${PREFIX}panel refresh\` or \`${PREFIX}refreshpanels\` to refresh all panels.`));
+  }
+
+  if (command === 'style' || (command === 'setup' && (args[0] || '').toLowerCase() === 'style')) {
+    if (!isOwnerOrAdmin(message.member)) {
+      return sendV2(message.channel, v2Notice('❌ Only admins or the server owner can change the embed style.'));
+    }
+    const raw = ((command === 'setup' ? args[1] : args[0]) || '').trim().toLowerCase();
+    const aliasMap = {
+      gothic: 'gothic', noir: 'gothic', dark: 'gothic', default: 'gothic',
+      softwhite: 'softwhite', soft: 'softwhite', white: 'softwhite', light: 'softwhite',
+      minimal: 'minimal', min: 'minimal', plain: 'minimal', zuko: 'minimal',
+    };
+    const currentStyle = getStyle(DB.getConfig(gid));
+    if (!raw) {
+      return sendV2(message.channel, v2Notice(
+        `Current embed style: **${currentStyle}**.\n` +
+        `Usage: \`${PREFIX}style <gothic|softwhite|minimal>\` (or \`${PREFIX}setup style <mode>\`)`
+      ), { guildId: gid });
+    }
+    const mode = aliasMap[raw];
+    if (!mode) {
+      return sendV2(message.channel, v2Notice(`❌ Unknown style \`${raw}\`. Use \`gothic\`, \`softwhite\`, or \`minimal\`.`));
+    }
+    DB.setConfigField(gid, 'embed_style', mode);
+    const label = mode === 'softwhite' ? 'Soft White' : mode === 'minimal' ? 'Minimal Plain' : 'Gothic Noir';
+    const statusMsg = await sendV2(message.channel, v2Notice(`⏳ Switched style to **${label}** (\`${mode}\`). Refreshing live panels...`));
+    const res = await refreshAllPanelsDetailed(client, message.guild);
+    const note = res.updated.length
+      ? `\n✅ Refreshed **${res.updated.length}** live panel(s) in-place with zero pings: ${res.updated.join(', ')}.`
+      : '\nℹ️ No posted panels needed refresh; all commands and new embeds now use this style.';
+    const panel = v2Notice(`✅ Embed style set to **${label}** (\`${mode}\`).${note}`, COLOR_SUCCESS);
+    return statusMsg
+      ? statusMsg.edit(v2Payload(panel, { allowedMentions: { parse: [] }, guildId: gid })).catch(() => {})
+      : sendV2(message.channel, panel, { allowedMentions: { parse: [] }, guildId: gid });
   }
 
   if (command === 'setup') {

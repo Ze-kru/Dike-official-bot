@@ -3,7 +3,7 @@
 const DB = require('../../db');
 const { PREFIX, COLOR_SUCCESS, COLOR_WEEKLY } = require('../constants');
 const {
-  fmt, getEmoji, getStyleEmoji, getEmbedColor, isSoftStyle, isOwner, spacedTitle, spacedSubtitle, loopDivider,
+  fmt, getEmoji, getStyleEmoji, getEmbedColor, isSoftStyle, isMinimalStyle, isOwner, spacedTitle, spacedSubtitle, loopDivider,
 } = require('../utils');
 const { v2Panel, v2Notice, v2Container, v2Text, replyV2, sendV2 } = require('../v2');
 
@@ -358,6 +358,28 @@ async function processLevelMessage(client, message, cfg = null) {
     || await message.guild.channels.fetch(announceChannelId).catch(() => null);
   if (!ch?.isTextBased?.()) return;
 
+  if (isMinimalStyle(cfg)) {
+    const cr = getEmoji(cfg, 'seal');
+    const sp = getEmoji(cfg, 'sparkle');
+    const bar = formatLevelProgressBar(cfg, nextCalc);
+
+    await sendV2(ch, v2Panel({
+      title: `${cr}   **level ${nextCalc.level} reached**`,
+      subtitle: message.guild.name.toLowerCase(),
+      thumbnailUrl: message.author.displayAvatarURL({ extension: 'png', size: 256 }),
+      body:
+        `<@${message.author.id}> leveled up from **lv.${oldLevel}** to **lv.${nextCalc.level}**\n\n` +
+        `${sp}   **eligible messages**  ·  **${fmt(nextCalc.count)}**\n` +
+        (nextCalc.isMax
+          ? `**max level reached**  ·  **500,000+** milestone unlocked`
+          : `**to lv.${nextCalc.level + 1}**  ·  ${bar} *(${fmt(nextCalc.remaining)} more)*`),
+      footer: `level ${nextCalc.level}/${MAX_LEVEL}`,
+      dividers: false,
+      accentColor: getEmbedColor(cfg),
+    }), { allowedMentions: { users: [message.author.id] }, guildId: gid });
+    return;
+  }
+
   const sp = getStyleEmoji(cfg, 'sparkle', 'softFlare');
   const cr = getStyleEmoji(cfg, 'crown', 'softBunnyHeart');
   const bar = formatLevelProgressBar(cfg, nextCalc);
@@ -386,11 +408,42 @@ function buildLevelCardComponents(guild, targetUser, member, cfg = null) {
   }
 
   const snap = getMemberLevelSnapshot(gid, targetUser.id);
+  const displayName = member?.displayName || targetUser.username;
+  const barLine = formatLevelProgressBar(cfg, snap);
+
+  if (isMinimalStyle(cfg)) {
+    const cr = getEmoji(cfg, 'seal');
+    const sp = getEmoji(cfg, 'sparkle');
+    const st = getEmoji(cfg, 'starOut');
+
+    const lines = [
+      `${cr}   **level**  ·  **${snap.level}** / ${MAX_LEVEL}${snap.rank ? `   ·   **rank**  ·  **#${snap.rank}** / ${fmt(snap.totalRanked)}` : ''}`,
+      `${sp}   **eligible messages**  ·  **${fmt(snap.count)}**`,
+      '',
+      snap.isMax
+        ? `${st}   **progress**  ·  ${barLine}`
+        : `${st}   **to lv.${snap.level + 1}**  ·  ${barLine}`,
+    ];
+    if (snap.ignored) {
+      lines.push('*level progression is currently ignored for this member*');
+    } else if (!snap.isMax) {
+      lines.push(`**needed**  ·  **${fmt(snap.remaining)}** more *(milestone: ${fmt(snap.nextMilestone)} total)*`);
+    }
+
+    return v2Panel({
+      title: `${cr}   **${displayName}'s level**`,
+      subtitle: guild.name.toLowerCase(),
+      thumbnailUrl: (member || targetUser).displayAvatarURL({ extension: 'png', size: 256 }),
+      body: lines.join('\n'),
+      footer: `formula  ·  960 + 80×L per level  ·  max 100 (500,000 msgs)`,
+      dividers: false,
+      accentColor: getEmbedColor(cfg),
+    });
+  }
+
   const sp = getStyleEmoji(cfg, 'sparkle', 'softFlare');
   const st = getStyleEmoji(cfg, 'starOut', 'softStarGlow');
   const cr = getStyleEmoji(cfg, 'crown', 'softBunnyHeart');
-  const displayName = member?.displayName || targetUser.username;
-  const barLine = formatLevelProgressBar(cfg, snap);
 
   const lines = [
     `${cr}   **Level** ⋮ **${snap.level}** / ${MAX_LEVEL}${snap.rank ? `   ·   **Rank** ⋮ **#${snap.rank}**/${fmt(snap.totalRanked)}` : ''}`,
@@ -421,6 +474,23 @@ function buildLevelLeaderboardComponents(guild, cfg = null) {
   const gid = guild.id;
   cfg = cfg || DB.getConfig(gid);
   const rows = getLevelLeaderboard(gid, 10);
+
+  if (isMinimalStyle(cfg)) {
+    const cr = getEmoji(cfg, 'seal');
+    const body = rows.length
+      ? rows.map((r, i) => `\`${String(i + 1).padStart(2, '0')}.\`   <@${r.userId}>  —  **lv.${r.level}** · ${fmt(r.count)}`).join('\n')
+      : 'no eligible messages tracked yet';
+
+    return v2Panel({
+      title: `${cr}   **level leaderboard**`,
+      subtitle: guild.name.toLowerCase(),
+      body,
+      footer: `top ${rows.length} members  ·  max lv.100 = 500,000 msgs`,
+      dividers: false,
+      accentColor: getEmbedColor(cfg),
+    });
+  }
+
   const lbIcons = [getEmoji(cfg, 'lb1'), getEmoji(cfg, 'lb2'), getEmoji(cfg, 'lb3')];
   const sp = getStyleEmoji(cfg, 'sparkle', 'softFlare');
 
