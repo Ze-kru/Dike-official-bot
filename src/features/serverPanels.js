@@ -22,10 +22,10 @@ function makePanelButton({ style, label, customId = null, url = null, emojiStr =
   }
   return btn;
 }
-const { getSelfRolesConfig } = require('./selfRoles');
+const { getSelfRolesConfig, resolveSelfRolesChannelMention } = require('./selfRoles');
 const { getEconConfig, saveEconConfig } = require('./economy');
 const {
-  DEFAULT_DONATION_TIERS, formatCompactCowoncy, getDonationTiers, getDonationRecipientId,
+  DEFAULT_DONATION_TIERS, formatCompactCowoncy, getDonationTiers, getDonationRecipientIds, migrateLegacyDonationConfig,
 } = require('./donations');
 const {
   hasPrivateTime, isPermanentMs, formatPrivateDuration,
@@ -66,7 +66,7 @@ function buildRoadmapComponents(guild, cfg = null) {
   const noted    = getEmoji(cfg, 'noted');
   const sp       = getStyleEmoji(cfg, 'sparkle', 'softFlare');
   const sr       = getSelfRolesConfig(guild.id);
-  const selfRolesCh = sr?.channelId ? `<#${sr.channelId}>` : '<#1518993593925107712>';
+  const selfRolesCh = resolveSelfRolesChannelMention(guild, sr);
   const perksCh = cfg?.boost_perks_channel_id ? `<#${cfg.boost_perks_channel_id}>` : '<#1570934687264809110>';
 
   if (isMinimalStyle(cfg)) {
@@ -144,7 +144,7 @@ function buildRoleInfoComponents(guild, cfg = null) {
   const sp    = getStyleEmoji(cfg, 'sparkle', 'softFlare');
   const coin  = getEmoji(cfg, 'cowoncy');
   const sr    = getSelfRolesConfig(guild.id);
-  const selfRolesCh = sr?.channelId ? `<#${sr.channelId}>` : '<#1518993593925107712>';
+  const selfRolesCh = resolveSelfRolesChannelMention(guild, sr);
   const panelTiers = resolvePanelTiers(guild, cfg);
 
   if (isMinimalStyle(cfg)) {
@@ -226,16 +226,20 @@ function buildRoleInfoComponents(guild, cfg = null) {
 }
 
 function buildDonationPerksComponents(guild, cfg = null) {
-  cfg = cfg || DB.getConfig(guild.id);
+  migrateLegacyDonationConfig(guild.id);
+  cfg = DB.getConfig(guild.id) || cfg;
   const coin  = getEmoji(cfg, 'cowoncy');
   const noted = getEmoji(cfg, 'noted');
   const gift  = getEmoji(cfg, 'gift');
   const warn  = getEmoji(cfg, 'modWarn');
   const sp    = getStyleEmoji(cfg, 'sparkle', 'softFlare');
   const sr    = getSelfRolesConfig(guild.id);
-  const selfRolesCh = sr?.channelId ? `<#${sr.channelId}>` : '<#1518993593925107712>';
+  const selfRolesCh = resolveSelfRolesChannelMention(guild, sr);
   const donateCh    = cfg?.donation_channel_id ? `<#${cfg.donation_channel_id}>` : '<#1522486472287060059>';
-  const recipientId = getDonationRecipientId(guild, cfg) || '749652933959876718';
+  const recipientIds = getDonationRecipientIds(guild, cfg);
+  const recipientsMention = (recipientIds.length ? recipientIds : ['749652933959876718'])
+    .map(id => `<@${id}>`)
+    .join(', ');
 
   const panelTiers = resolvePanelTiers(guild, cfg);
   const minThreshold = panelTiers.length ? panelTiers[0].threshold : 100_000;
@@ -258,7 +262,7 @@ function buildDonationPerksComponents(guild, cfg = null) {
       `**notes & rules**\n` +
       `· **stacking perks**  —  each tier includes all previous perks\n` +
       `· **bonus perk**  —  after ${bonusRef}, every **300k** ${coin} grants **+3 weeks** private channel & custom role\n` +
-      `· **where to donate**  —  send cowoncy **only** to <@${recipientId}> in ${donateCh}\n` +
+      `· **where to donate**  —  send cowoncy **only** to ${recipientsMention} in ${donateCh}\n` +
       `· **warning**  —  minimum **${formatCompactCowoncy(minThreshold)}**, no refunds; leaving removes roles & perks`;
 
     return v2Panel({
@@ -285,7 +289,7 @@ function buildDonationPerksComponents(guild, cfg = null) {
     `${sp}   **Stacking Perks** ⋮ Each role includes **all previous perks**!\n` +
     `${gift}   **Bonus Perk** ⋮ After ${bonusRef}, every **300K** ${coin} donated grants **+3 weeks** of Personal Channel & Custom Role.\n` +
     `${warn}   **Warning** ⋮ Minimum donation is **${formatCompactCowoncy(minThreshold)}**. No refund once donated. Upon rejoining the server, all roles and perks will be removed and won't be refunded.\n\n` +
-    `${coin}   **Where to Donate** ⋮ Donations must be sent **only** to <@${recipientId}> in ${donateCh}.\n\n` +
+    `${coin}   **Where to Donate** ⋮ Donations must be sent **only** to ${recipientsMention} in ${donateCh}.\n\n` +
     `${loopDivider(cfg)}`;
 
   return v2Panel({

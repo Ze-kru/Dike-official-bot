@@ -27,7 +27,7 @@ const DEFAULT_SELF_ROLES = {
     { roleId: '1555155923037716530', desc: 'Mini-game notifications', emojiKey: 'minigame' },
   ],
   exclusiveTitle: 'U donator and booster',
-  requiredRoleIds: ['1523985188638425158', '1523966885333438464'],
+  requiredRoleIds: ['1523985916950089738', '1523966885333438464'],
   exclusives: [
     { roleId: '1562003458557743134' },
     { roleId: '1562002961603760160' },
@@ -49,6 +49,27 @@ function getSelfRolesConfig(guildId) {
     };
   }
   return JSON.parse(JSON.stringify(DEFAULT_SELF_ROLES));
+}
+
+function resolveSelfRolesChannelMention(guild, sr = null) {
+  const DEFAULT_SR_CH_ID = '1518993593925107712';
+  const resolvedSr = sr || (guild ? getSelfRolesConfig(guild.id) : null);
+  const staffChannelRe = /\b(?:staff|admin|mod|cmd|cmds|test|log|logs)\b/i;
+
+  if (resolvedSr?.channelId) {
+    const ch = guild?.channels?.cache?.get(resolvedSr.channelId);
+    if (ch && !staffChannelRe.test(ch.name || '')) {
+      return `<#${ch.id}>`;
+    }
+  }
+  if (guild?.channels?.cache) {
+    if (guild.channels.cache.has(DEFAULT_SR_CH_ID)) {
+      return `<#${DEFAULT_SR_CH_ID}>`;
+    }
+    const byName = guild.channels.cache.find(c => /self[-_\s]?roles?/i.test(c.name || ''));
+    if (byName) return `<#${byName.id}>`;
+  }
+  return `<#${DEFAULT_SR_CH_ID}>`;
 }
 
 function saveSelfRolesConfig(guildId, sr) {
@@ -293,8 +314,11 @@ async function handleSelfRoleButton(interaction) {
     }
 
     if (sr.requiredRoleIds.length > 0) {
+      const donorTiers = Array.isArray(cfg?.donation_tiers) ? cfg.donation_tiers : [];
+      const has1mDonorRole = donorTiers.some(t => Number(t?.threshold) >= 1_000_000 && t?.roleId && member.roles.cache.has(t.roleId));
       const qualifies = Boolean(member.premiumSinceTimestamp)
         || (cfg?.boost_role_id && member.roles.cache.has(cfg.boost_role_id))
+        || has1mDonorRole
         || sr.requiredRoleIds.some(reqId => member.roles.cache.has(reqId));
       if (!qualifies) {
         const reqMentions = sr.requiredRoleIds.map(reqId => `<@&${reqId}>`).join(' or ');
@@ -372,6 +396,7 @@ function buildSelfRolesSummaryComponents(guildId) {
 module.exports = {
   getSelfRolesConfig,
   saveSelfRolesConfig,
+  resolveSelfRolesChannelMention,
   parseEmojiInput,
   resolveRoleEmojiString,
   resolveButtonEmoji,

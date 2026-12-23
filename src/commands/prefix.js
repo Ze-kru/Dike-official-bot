@@ -2,7 +2,7 @@
 
 const DB = require('../../db');
 const {
-  PREFIX, HUNT_TIER_ALIASES, COLOR_SUCCESS, COLOR_WARNING,
+  OWNER_ID, PREFIX, HUNT_TIER_ALIASES, COLOR_SUCCESS, COLOR_WARNING,
 } = require('../constants');
 const {
   fmt, fmtDuration, parseAmount, tryDelete, getStyle,
@@ -26,10 +26,13 @@ const {
 } = require('../features/messages');
 const { sendPcStatus, openPcPayoutMenu } = require('../features/prayCurse');
 const { sendMailBox } = require('../features/mail');
-const { sendDonationMeCard, sendDonationLeaderboardCard } = require('../features/donations');
+const {
+  sendDonationMeCard, sendDonationLeaderboardCard,
+  getDonationRecipientIds, setDonationRecipients, scanDonationChannelHistory, refreshDonationPanelsNow,
+} = require('../features/donations');
 const { sendEarningsCard, sendServerSpendingCard, scanPayoutChannelsHistory } = require('../features/earnings');
 const { buildWalletComponents, buildEarnComponents, handleGiveCoins, handleGiftCoins } = require('../features/economy');
-const { handlePrivatePrefixCommand } = require('../features/privateRewards');
+const { syncPrivateMember, handlePrivatePrefixCommand } = require('../features/privateRewards');
 const { handleModPrefixCommand } = require('../features/moderation');
 const { handleGiveawayPrefixCommand } = require('../features/giveaways');
 const {
@@ -245,8 +248,98 @@ async function handlePrefixCommand(client, message, cfg) {
     if (sub === 'lb' || sub === 'leaderboard') {
       return sendDonationLeaderboardCard(message);
     }
+    if (sub === 'recipient' || sub === 'recipients') {
+      if (!isOwner(message.author.id)) {
+        return sendV2(message.channel, v2Notice('❌ Only the Bot Owner can manage donation recipients.'));
+      }
+      const actionRaw = (args[1] || '').toLowerCase();
+      const mentioned = message.mentions?.users?.first()?.id || null;
+      const explicitArg = args.find(a => /^(?:<@!?)?\d{17,20}>?$/.test(a));
+      const targetId = mentioned || (explicitArg ? explicitArg.replace(/\D/g, '') : null);
+      const current = getDonationRecipientIds(message.guild, cfg);
+      const action = ['add', 'remove', 'set', 'list', 'clear'].includes(actionRaw)
+        ? actionRaw
+        : (targetId ? 'add' : 'list');
+
+      if (action === 'list') {
+        return sendV2(message.channel, v2Notice(
+          current.length
+            ? `**Donation Recipients (${current.length})** ⋮ ${current.map(id => `<@${id}>`).join(', ')}`
+            : '*No donation recipients configured yet.*'
+        ), { allowedMentions: { parse: [] }, guildId: gid });
+      }
+      if ((action === 'add' || action === 'remove' || action === 'set') && !targetId) {
+        return sendV2(message.channel, v2Notice(`❌ Usage: \`${PREFIX}donate recipient <add|remove|set|list|clear> [@user]\``));
+      }
+
+      let nextIds;
+      let summary;
+      if (action === 'add') {
+        nextIds = setDonationRecipients(gid, [...current, targetId]);
+        summary = `✅ Added <@${targetId}> to donation recipients.`;
+      } else if (action === 'remove') {
+        const remaining = current.filter(id => id !== targetId);
+        if (!remaining.length) {
+          return sendV2(message.channel, v2Notice('❌ Cannot remove the last recipient. Use `clear` to reset to Owner default.'));
+        }
+        nextIds = setDonationRecipients(gid, remaining);
+        summary = `✅ Removed <@${targetId}> from donation recipients.`;
+      } else if (action === 'set') {
+        nextIds = setDonationRecipients(gid, [targetId]);
+        summary = `✅ Set donation recipients exclusively to <@${targetId}>.`;
+      } else {
+        const fallback = OWNER_ID || message.guild.ownerId;
+        nextIds = setDonationRecipients(gid, [fallback].filter(Boolean));
+        summary = `✅ Reset donation recipients to default.`;
+      }
+
+      const freshCfg = DB.getConfig(gid);
+      if (freshCfg?.donation_channel_id) {
+        const ch = message.guild.channels.cache.get(freshCfg.donation_channel_id)
+          || await message.guild.channels.fetch(freshCfg.donation_channel_id).catch(() => null);
+        if (ch) {
+          const res = await scanDonationChannelHistory(client, message.guild, ch, {
+            clearPrevious: action === 'remove' || action === 'set' || action === 'clear',
+            syncPrivateMember,
+          });
+          await refreshDonationPanelsNow(message.guild);
+          return sendV2(message.channel, v2Notice(
+            `${summary}\n• **Active (${nextIds.length})**: ${nextIds.map(id => `<@${id}>`).join(', ')}\n` +
+            `• Rescanned <#${ch.id}>: **${res.recordedCount}** transfers (**${fmt(res.totalAdded)}** cowoncy from **${res.donorCount}** donors) · **${res.rolesSynced}** donor(s) synced.`
+          ), { allowedMentions: { parse: [] }, guildId: gid });
+        }
+      }
+      await refreshDonationPanelsNow(message.guild);
+      return sendV2(message.channel, v2Notice(
+        `${summary}\n• **Active (${nextIds.length})**: ${nextIds.map(id => `<@${id}>`).join(', ')}`
+      ), { allowedMentions: { parse: [] }, guildId: gid });
+    }
+    if (sub === 'rescan') {
+      if (!isOwnerOrAdmin(message.member)) {
+        return sendV2(message.channel, v2Notice('❌ Only admins or the owner can rescan donation history.'));
+      }
+      if (!cfg?.donation_channel_id) {
+        return sendV2(message.channel, v2Notice('❌ Set a donation channel first via `/donate channel`.'));
+      }
+      const ch = message.guild.channels.cache.get(cfg.donation_channel_id)
+        || await message.guild.channels.fetch(cfg.donation_channel_id).catch(() => null);
+      if (!ch) return sendV2(message.channel, v2Notice('❌ Configured donation channel could not be found.'));
+      const wipe = args.some(a => a.toLowerCase() === 'wipe' || a.toLowerCase() === '--wipe');
+      const statusMsg = await sendV2(message.channel, v2Notice('⏳ Rescanning donation history & syncing tiers...'));
+      const res = await scanDonationChannelHistory(client, message.guild, ch, { clearPrevious: wipe, syncPrivateMember });
+      await refreshDonationPanelsNow(message.guild);
+      const donePanel = v2Notice(
+        `✅ Rescanned <#${ch.id}> (**${res.scannedMessages}** messages · recipients: ${res.recipientIds?.map(id => `<@${id}>`).join(', ') || '*None*'}).\n` +
+        `• Recorded: **${res.recordedCount}** transfers (**${fmt(res.totalAdded)}** cowoncy from **${res.donorCount}** donor(s))\n` +
+        `• Synced roles for **${res.rolesSynced}** donor(s) & updated leaderboard/panels.`,
+        COLOR_SUCCESS
+      );
+      return statusMsg
+        ? statusMsg.edit(v2Payload(donePanel, { allowedMentions: { parse: [] }, guildId: gid })).catch(() => {})
+        : sendV2(message.channel, donePanel, { allowedMentions: { parse: [] }, guildId: gid });
+    }
     return sendV2(message.channel, v2Notice(
-      `❌ Usage: \`${PREFIX}donate me\` · \`${PREFIX}donate lb\` · \`${PREFIX}donatelb\`\nStaff donation settings moved to \`/donate ...\`.`
+      `❌ Usage: \`${PREFIX}donate me\` · \`${PREFIX}donate lb\` · \`${PREFIX}donatelb\` · \`${PREFIX}donate rescan [wipe]\``
     ));
   }
 

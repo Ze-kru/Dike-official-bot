@@ -24,7 +24,7 @@ const { catchUpHuntPayoutAnnouncements } = require('./src/features/huntAnnounce'
 const { handlePcBotConfirmation, handlePcPayoutOwOConfirmation } = require('./src/features/prayCurse');
 const { HUNT_ALIASES, recordHunter, handleHuntEventConfirmation } = require('./src/features/huntEvent');
 const { handleLotteryEntry } = require('./src/features/lottery');
-const { handleLiveDonationMessage } = require('./src/features/donations');
+const { handleLiveDonationMessage, migrateLegacyDonationConfig, refreshDonationPanelsNow } = require('./src/features/donations');
 const { syncPrivateMember, reconcileAllPrivateRewards, startPrivateSweeper } = require('./src/features/privateRewards');
 const { reconcileAllModTimers, enforceActiveMuteOnJoin, startModSweeper } = require('./src/features/moderation');
 const { restoreBossLockTimers, handleOwOBossMessage } = require('./src/features/bossLock');
@@ -121,6 +121,11 @@ client.once('ready', async () => {
   for (const guild of client.guilds.cache.values()) {
     guild.members.fetch().catch(() => {});
     try { syncGuildLevelsFromMessageStats(guild.id); } catch (_) {}
+    try {
+      if (migrateLegacyDonationConfig(guild.id)) {
+        refreshDonationPanelsNow(guild).catch(() => {});
+      }
+    } catch (_) {}
   }
 });
 

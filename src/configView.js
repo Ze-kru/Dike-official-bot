@@ -13,7 +13,7 @@ const {
 } = require('./utils');
 const { getPayoutChannels } = require('./features/vouch');
 const { grindEnabled, grindAlertEnabled, getGrindLogChannel } = require('./features/grinding');
-const { getDonationTiers } = require('./features/donations');
+const { getDonationTiers, getDonationRecipientIds } = require('./features/donations');
 const { formatPrivateDuration } = require('./features/privateRewards');
 const { getSelfRolesConfig } = require('./features/selfRoles');
 const {
@@ -159,12 +159,13 @@ function buildConfigSectionBody(guildId, tab, cfg) {
       ? tiers.map(t => `• ${roleLabel(t.roleId)} — **${fmt(t.threshold)}**${t.description ? ` *(${t.description.slice(0, 40)}${t.description.length > 40 ? '...' : ''})*` : ''}`).join('\n')
       : '*None configured*';
     const donorCount = DB.getAllGuildDonorIds(guildId).length;
+    const recipientIds = getDonationRecipientIds(null, cfg);
     return {
       subtitle: 'Donation Tracking & Tiers',
       body:
         `${sp}   **Tracking** ⋮ ${cfg?.donation_enabled === false ? `${offIcon} Paused` : `${onIcon} Active`}\n` +
         `${sp}   **Donation Channel** ⋮ ${chLabel(cfg?.donation_channel_id)}\n` +
-        `${sp}   **Recipient** ⋮ ${userLabel(cfg?.donation_recipient_id)}\n` +
+        `${sp}   **Recipients (${recipientIds.length})** ⋮ ${recipientIds.length ? recipientIds.map(id => `<@${id}>`).join(', ') : '*Not set*'}\n` +
         `${sp}   **Donation Log Channel** ⋮ ${chLabel(cfg?.donation_log_channel_id)}\n` +
         `${sp}   **Leaderboard Channel** ⋮ ${chLabel(cfg?.donation_lb_channel_id)}\n` +
         `${sp}   **Leaderboard Msg** ⋮ ${cfg?.donation_lb_message_id ? `Posted (\`${cfg.donation_lb_message_id}\`)` : '*Not posted*'}\n` +

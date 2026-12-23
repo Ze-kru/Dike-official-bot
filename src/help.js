@@ -183,7 +183,7 @@ const ADMIN_CATEGORIES = [
     summary: 'Donation channel, donor tiers, LB & manual edits',
     commands: [
       { name: '/donate channel <ch> [recipient] [lb_ch]', desc: 'Set the donation channel, auto-scan history & create the Donation LB.' },
-      { name: '/donate recipient <user> [rescan]', desc: 'Set or change the cowoncy donation recipient.' },
+      { name: '/donate recipient [action] [user] [rescan]', desc: 'Add, remove, set, or list allowed founder recipients (Bot Owner only).' },
       { name: '/donate setup <threshold> <role> [desc] [ch_time] [role_time]', desc: 'Add or customize any donor tier amount, perk description & private reward times.' },
       { name: '/donate remove  ·  /donate add <donor> <amount>', desc: 'Remove a donor tier or manually add/subtract cowoncy from a donor total.' },
       { name: '/donate log <ch>  ·  /donate lb [ch]  ·  /donate status', desc: 'Configure donation log, move/refresh leaderboard, or inspect settings.' },

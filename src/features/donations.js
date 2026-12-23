@@ -19,9 +19,9 @@ const {
 
 const DEFAULT_DONATION_TIERS = Object.freeze([
   { threshold: 100_000,    roleId: '1523985179272548433', emojiKey: 'tierCommon',    description: 'Name on donator table and server nickname permission', channelMs: 0, roleMs: 0 },
-  { threshold: 250_000,    roleId: '1523985188638425158', emojiKey: 'tierUncommon',  description: 'Option to choose gradient colour roles from #self-roles (/profile)', channelMs: 0, roleMs: 0 },
-  { threshold: 500_000,    roleId: '1523985189670490132', emojiKey: 'tierRare',      description: 'Send GIFs in chat', channelMs: 0, roleMs: 0 },
-  { threshold: 1_000_000,  roleId: '1523985916950089738', emojiKey: 'tierMytic',     description: 'Send images in chat and permission to use external emojis/stickers', channelMs: 0, roleMs: 0 },
+  { threshold: 250_000,    roleId: '1523985188638425158', emojiKey: 'tierUncommon',  description: 'Send GIFs in chat', channelMs: 0, roleMs: 0 },
+  { threshold: 500_000,    roleId: '1523985189670490132', emojiKey: 'tierRare',      description: 'Send images in chat and permission to use external emojis/stickers', channelMs: 0, roleMs: 0 },
+  { threshold: 1_000_000,  roleId: '1523985916950089738', emojiKey: 'tierMytic',     description: 'Option to choose gradient colour roles from #self-roles (/profile)', channelMs: 0, roleMs: 0 },
   { threshold: 2_500_000,  roleId: '1523986048537989240', emojiKey: 'tierLegend',    description: '3 extra entries in giveaways', channelMs: 21 * DAY, roleMs: 21 * DAY },
   { threshold: 5_000_000,  roleId: '1523986049481703494', emojiKey: 'tierGem',       description: '5 extra entries in giveaways', channelMs: MONTH, roleMs: MONTH },
   { threshold: 10_000_000, roleId: '1523987614213079091', emojiKey: 'tierFabled',    description: '', channelMs: 2 * MONTH, roleMs: 2 * MONTH },
@@ -30,6 +30,56 @@ const DEFAULT_DONATION_TIERS = Object.freeze([
   { threshold: 50_000_000, roleId: '1541001000712806471', emojiKey: 'tierDistorted', description: '+5 Emoji/Sticker Slots', channelMs: PERMANENT_MS, roleMs: PERMANENT_MS },
 ]);
 const DEFAULT_TIER_BY_ROLE = new Map(DEFAULT_DONATION_TIERS.map(t => [t.roleId, t]));
+
+const LEGACY_TIER_DESCRIPTIONS = new Map([
+  ['1523985188638425158', new Set(['option to choose gradient colour roles from #self-roles (/profile)'])],
+  ['1523985189670490132', new Set(['send gifs in chat'])],
+  ['1523985916950089738', new Set(['send images in chat and permission to use external emojis/stickers'])],
+]);
+
+function migrateLegacyDonationConfig(guildId) {
+  const cfg = DB.getConfig(guildId);
+  if (!cfg) return false;
+  let changed = false;
+
+  if (!cfg.donation_tiers_v2_migrated && Array.isArray(cfg.donation_tiers)) {
+    let tierUpdated = false;
+    const nextTiers = cfg.donation_tiers.map(t => {
+      const rid = String(t?.roleId || '');
+      const legacySet = LEGACY_TIER_DESCRIPTIONS.get(rid);
+      const curDesc = String(t?.description || '').trim().toLowerCase();
+      if (legacySet && legacySet.has(curDesc)) {
+        const def = DEFAULT_TIER_BY_ROLE.get(rid);
+        if (def && t.description !== def.description) {
+          tierUpdated = true;
+          return { ...t, description: def.description };
+        }
+      }
+      return t;
+    });
+    if (tierUpdated) {
+      DB.setConfigField(guildId, 'donation_tiers', nextTiers);
+      changed = true;
+    }
+    DB.setConfigField(guildId, 'donation_tiers_v2_migrated', true);
+  }
+
+  if (!cfg.gradient_req_migrated_1m && cfg.self_roles && Array.isArray(cfg.self_roles.requiredRoleIds)) {
+    const reqs = cfg.self_roles.requiredRoleIds;
+    if (reqs.includes('1523985188638425158')) {
+      const nextReqs = [...new Set(reqs.map(id => (id === '1523985188638425158' ? '1523985916950089738' : id)))];
+      DB.setConfigField(guildId, 'self_roles', { ...cfg.self_roles, requiredRoleIds: nextReqs });
+      changed = true;
+    }
+    DB.setConfigField(guildId, 'gradient_req_migrated_1m', true);
+  }
+
+  if (!Array.isArray(cfg.donation_recipient_ids) && cfg.donation_recipient_id) {
+    DB.setConfigField(guildId, 'donation_recipient_ids', [String(cfg.donation_recipient_id)]);
+  }
+
+  return changed;
+}
 
 function formatCompactCowoncy(amount) {
   const n = Number(amount || 0);
@@ -104,8 +154,25 @@ function ensureDefaultDonationTiers(guild, { force = false } = {}) {
   return getDonationTiers(DB.getConfig(guild.id));
 }
 
+function getDonationRecipientIds(guild, cfg) {
+  const list = Array.isArray(cfg?.donation_recipient_ids)
+    ? [...new Set(cfg.donation_recipient_ids.filter(Boolean).map(String))]
+    : [];
+  if (list.length) return list;
+  if (cfg?.donation_recipient_id) return [String(cfg.donation_recipient_id)];
+  const fallback = OWNER_ID || guild?.ownerId || null;
+  return fallback ? [String(fallback)] : [];
+}
+
 function getDonationRecipientId(guild, cfg) {
-  return cfg?.donation_recipient_id || OWNER_ID || guild?.ownerId || null;
+  return getDonationRecipientIds(guild, cfg)[0] || null;
+}
+
+function setDonationRecipients(guildId, rawIds = []) {
+  const unique = [...new Set((rawIds || []).filter(Boolean).map(String))];
+  DB.setConfigField(guildId, 'donation_recipient_ids', unique.length ? unique : undefined);
+  DB.setConfigField(guildId, 'donation_recipient_id', unique[0] || undefined);
+  return unique;
 }
 
 function formatDonationProgress(cfg, total, threshold) {
@@ -505,8 +572,8 @@ async function handleLiveDonationMessage(client, message, cfg, { syncPrivateMemb
   const owo = parseOwOConfirmation(message);
   if (!owo) return false;
 
-  const targetRecipientId = getDonationRecipientId(message.guild, cfg);
-  if (targetRecipientId && owo.playerId !== targetRecipientId) return false;
+  const recipientIds = getDonationRecipientIds(message.guild, cfg);
+  if (recipientIds.length && !recipientIds.includes(owo.playerId)) return false;
   if (!owo.staffId || owo.staffId === owo.playerId) return false;
 
   const res = await applyDonationRecord(client, message.guild, {
@@ -529,8 +596,9 @@ async function handleLiveDonationMessage(client, message, cfg, { syncPrivateMemb
  * the configured recipient, syncs tier roles, and creates/updates the LB.
  */
 async function scanDonationChannelHistory(client, guild, channel, { clearPrevious = false, syncPrivateMember = null } = {}) {
+  migrateLegacyDonationConfig(guild.id);
   const cfg = DB.getConfig(guild.id) || {};
-  const targetRecipientId = getDonationRecipientId(guild, cfg);
+  const recipientIds = getDonationRecipientIds(guild, cfg);
   if (clearPrevious) DB.clearGuildDonations(guild.id, { keepManual: true });
 
   const matchedMessages = [];
@@ -548,7 +616,7 @@ async function scanDonationChannelHistory(client, guild, channel, { clearPreviou
       if (msg.author?.id !== OWO_BOT_ID) continue;
       const owo = parseOwOConfirmation(msg);
       if (!owo || !owo.staffId || owo.staffId === owo.playerId) continue;
-      if (targetRecipientId && owo.playerId !== targetRecipientId) continue;
+      if (recipientIds.length && !recipientIds.includes(owo.playerId)) continue;
       matchedMessages.push({ msg, owo });
     }
 
@@ -587,9 +655,9 @@ async function scanDonationChannelHistory(client, guild, channel, { clearPreviou
     const donorIds = new Set([...touchedDonors, ...DB.getAllGuildDonorIds(guild.id)]);
     for (const userId of donorIds) {
       const r = await withDonorLock(guild.id, userId, () =>
-        syncDonorTierRoles(guild, latestCfg, userId, { isAdjustment: false, syncPrivateMember })
+        syncDonorTierRoles(guild, latestCfg, userId, { isAdjustment: clearPrevious, syncPrivateMember })
       );
-      if (r.awardedRoleIds.length) rolesSynced++;
+      if (r.awardedRoleIds.length || r.removedRoleIds.length) rolesSynced++;
     }
   }
 
@@ -606,7 +674,8 @@ async function scanDonationChannelHistory(client, guild, channel, { clearPreviou
     totalAdded,
     donorCount: touchedDonors.size,
     rolesSynced,
-    recipientId: targetRecipientId,
+    recipientId: recipientIds[0] || null,
+    recipientIds,
     lbCreated: Boolean(lbMsg),
   };
 }
@@ -809,7 +878,7 @@ function buildDonationStatusPanel(guild, cfg) {
   const settings = DB.getPrivateSettings(guild.id);
   const sp = getStyleEmoji(cfg, 'sparkle', 'softBowTwin');
   const coin = getStyleEmoji(cfg, 'coin', 'softStarGlow');
-  const recipientId = getDonationRecipientId(guild, cfg);
+  const recipientIds = getDonationRecipientIds(guild, cfg);
 
   const tierList = tiers.length
     ? tiers.map(t => {
@@ -825,7 +894,7 @@ function buildDonationStatusPanel(guild, cfg) {
   const body =
     `**Status** ⋮ ${cfg?.donation_enabled === false ? 'Paused' : 'Active'}\n` +
     `**Donation Channel** ⋮ ${cfg?.donation_channel_id ? `<#${cfg.donation_channel_id}>` : 'Not set'}\n` +
-    `**Recipient** ⋮ ${recipientId ? `<@${recipientId}>` : 'Not set'}\n` +
+    `**Recipients (${recipientIds.length})** ⋮ ${recipientIds.length ? recipientIds.map(id => `<@${id}>`).join(', ') : 'Not set'}\n` +
     `**Log Channel** ⋮ ${cfg?.donation_log_channel_id ? `<#${cfg.donation_log_channel_id}>` : 'Disabled'}\n` +
     `**Leaderboard Channel** ⋮ ${cfg?.donation_lb_channel_id ? `<#${cfg.donation_lb_channel_id}>` : (cfg?.donation_channel_id ? `<#${cfg.donation_channel_id}>` : 'Not set')}\n\n` +
     `**Stacking Tiers (${tiers.length})**\n${tierList}\n\n${loopDivider(cfg)}`;
@@ -950,7 +1019,10 @@ module.exports = {
   formatCompactCowoncy,
   getDonationTiers,
   ensureDefaultDonationTiers,
+  migrateLegacyDonationConfig,
+  getDonationRecipientIds,
   getDonationRecipientId,
+  setDonationRecipients,
   syncDonorTierRoles,
   syncAllDonorsToCurrentTiers,
   upsertDonationTier,

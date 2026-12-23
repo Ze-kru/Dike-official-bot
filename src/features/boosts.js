@@ -11,7 +11,7 @@ const {
 const {
   MONTH, formatPrivateDuration, grantTwoBoostPerks, revokeBoostPerks,
 } = require('./privateRewards');
-const { getSelfRolesConfig } = require('./selfRoles');
+const { getSelfRolesConfig, resolveSelfRolesChannelMention } = require('./selfRoles');
 
 // Discord Gateway MessageType values for Server Boost system messages:
 // 8 = USER_PREMIUM_GUILD_SUBSCRIPTION, 9/10/11 = Tier 1/2/3 achievements.
@@ -40,7 +40,7 @@ function buildBoosterPerksComponents(guild, cfg = null) {
   const sp = getStyleEmoji(cfg, 'sparkle', 'softFlare');
   const boosterRole = resolveBoosterRoleMention(guild, cfg);
   const sr = getSelfRolesConfig(guild.id);
-  const selfRolesRef = sr?.channelId ? `<#${sr.channelId}>` : '#self-roles';
+  const selfRolesRef = resolveSelfRolesChannelMention(guild, sr);
 
   if (isMinimalStyle(cfg)) {
     const sectionOne =

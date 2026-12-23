@@ -49,7 +49,8 @@ const { postBumpLeaderboard } = require('../features/bump');
 const { refreshLotteryBoard } = require('../features/lottery');
 const { sendMailBox, handleMailInteraction } = require('../features/mail');
 const {
-  formatCompactCowoncy, getDonationTiers, ensureDefaultDonationTiers, getDonationRecipientId,
+  formatCompactCowoncy, getDonationTiers, ensureDefaultDonationTiers, migrateLegacyDonationConfig,
+  getDonationRecipientIds, getDonationRecipientId, setDonationRecipients,
   syncDonorTierRoles, syncAllDonorsToCurrentTiers, upsertDonationTier, refreshDonationPanelsNow,
   applyDonationRecord, scanDonationChannelHistory, updateDonationLeaderboard, scheduleDonationLeaderboard,
   sendDonationMeCard, handleDonationMeInteraction, buildDonationStatusPanel, sendDonationLeaderboardCard,
@@ -712,9 +713,20 @@ function buildSlashCommands() {
     )
     .addSubcommand(s => s
       .setName('recipient')
-      .setDescription('Set the user who must receive the cowoncy donations')
-      .addUserOption(o => o.setName('user').setDescription('Recipient user').setRequired(true))
-      .addBooleanOption(o => o.setName('rescan').setDescription('Rebuild totals from channel history for this recipient (default true)'))
+      .setDescription('Manage allowed founder/recipient users who receive cowoncy donations (Owner only)')
+      .addStringOption(o => o
+        .setName('action')
+        .setDescription('Add, remove, set, list, or clear recipients (defaults to add with user, else list)')
+        .addChoices(
+          { name: 'Add Recipient', value: 'add' },
+          { name: 'Remove Recipient', value: 'remove' },
+          { name: 'Set Single Recipient', value: 'set' },
+          { name: 'List Recipients', value: 'list' },
+          { name: 'Clear / Reset to Owner', value: 'clear' },
+        )
+      )
+      .addUserOption(o => o.setName('user').setDescription('Founder / recipient user'))
+      .addBooleanOption(o => o.setName('rescan').setDescription('Rebuild totals from channel history after change (default true)'))
     )
     .addSubcommand(s => s
       .setName('setup')
@@ -2253,14 +2265,19 @@ async function handleDonateSlash(interaction) {
     const recipient = interaction.options.getUser('recipient', false);
     const lbCh = interaction.options.getChannel('lb_channel', false);
 
+    if (recipient && !isOwner(interaction.user.id)) {
+      return replyV2(interaction, v2Notice('❌ Only the Bot Owner can set or change donation recipients.'), { ephemeral: true });
+    }
+
     await interaction.deferReply({ ephemeral: true });
 
     const prevCh = cfg?.donation_channel_id;
     DB.setConfigField(gid, 'donation_channel_id', ch.id);
     if (recipient) {
-      DB.setConfigField(gid, 'donation_recipient_id', recipient.id);
-    } else if (!cfg?.donation_recipient_id) {
-      DB.setConfigField(gid, 'donation_recipient_id', OWNER_ID || interaction.guild.ownerId);
+      const curIds = Array.isArray(cfg?.donation_recipient_ids) ? cfg.donation_recipient_ids : [];
+      setDonationRecipients(gid, [...curIds, recipient.id]);
+    } else if (!getDonationRecipientIds(interaction.guild, cfg).length) {
+      setDonationRecipients(gid, [OWNER_ID || interaction.guild.ownerId].filter(Boolean));
     }
     if (lbCh) {
       DB.setConfigField(gid, 'donation_lb_channel_id', lbCh.id);
@@ -2271,19 +2288,63 @@ async function handleDonateSlash(interaction) {
       clearPrevious: Boolean(prevCh && prevCh !== ch.id),
       syncPrivateMember,
     });
+    const recipsText = res.recipientIds?.length ? res.recipientIds.map(id => `<@${id}>`).join(', ') : '*None*';
 
     await refreshDonationPanelsNow(interaction.guild);
     return replyV2(interaction, v2Notice(
-      `✅ Donation channel set to <#${ch.id}> (recipient: <@${res.recipientId}>).\n` +
+      `✅ Donation channel set to <#${ch.id}> (recipients: ${recipsText}).\n` +
       `• Scanned **${res.scannedMessages}** messages · Recorded **${res.recordedCount}** transfers (**${fmt(res.totalAdded)}** cowoncy from **${res.donorCount}** donors)\n` +
       `• Synced donor tier roles for **${res.rolesSynced}** member(s) · Leaderboard ${res.lbCreated ? 'created/updated!' : 'could not be posted (check bot permissions).'}`
     ), { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid });
   }
 
   if (sub === 'recipient') {
-    const user = interaction.options.getUser('user', true);
+    if (!isOwner(interaction.user.id)) {
+      return replyV2(interaction, v2Notice('❌ Only the Bot Owner can manage donation recipients.'), { ephemeral: true });
+    }
+    const user = interaction.options.getUser('user', false);
+    const action = interaction.options.getString('action', false) || (user ? 'add' : 'list');
     const rescan = interaction.options.getBoolean('rescan') ?? true;
-    DB.setConfigField(gid, 'donation_recipient_id', user.id);
+    const current = getDonationRecipientIds(interaction.guild, cfg);
+
+    if (action === 'list') {
+      return replyV2(interaction, v2Notice(
+        current.length
+          ? `**Donation Recipients (${current.length})** ⋮ ${current.map(id => `<@${id}>`).join(', ')}`
+          : '*No donation recipients configured yet.*'
+      ), { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid });
+    }
+
+    if ((action === 'add' || action === 'remove' || action === 'set') && !user) {
+      return replyV2(interaction, v2Notice(`❌ Select a \`user\` for \`${action}\`.`), { ephemeral: true });
+    }
+
+    let nextIds;
+    let summaryLine;
+    if (action === 'add') {
+      nextIds = setDonationRecipients(gid, [...current, user.id]);
+      summaryLine = current.includes(user.id)
+        ? `ℹ️ <@${user.id}> is already a donation recipient.`
+        : `✅ Added <@${user.id}> to the allowed donation recipients.`;
+    } else if (action === 'remove') {
+      const remaining = current.filter(id => id !== user.id);
+      if (!remaining.length) {
+        return replyV2(interaction, v2Notice('❌ Cannot remove the last recipient. Use `clear` to reset to Owner default, or `add` another founder first.'), { ephemeral: true });
+      }
+      nextIds = setDonationRecipients(gid, remaining);
+      summaryLine = current.includes(user.id)
+        ? `✅ Removed <@${user.id}> from donation recipients.`
+        : `ℹ️ <@${user.id}> was not in the donation recipients list.`;
+    } else if (action === 'set') {
+      nextIds = setDonationRecipients(gid, [user.id]);
+      summaryLine = `✅ Set donation recipients exclusively to <@${user.id}>.`;
+    } else {
+      const fallback = OWNER_ID || interaction.guild.ownerId;
+      nextIds = setDonationRecipients(gid, fallback ? [fallback] : []);
+      summaryLine = `✅ Reset donation recipients to default (${nextIds.map(id => `<@${id}>`).join(', ') || '*None*'}).`;
+    }
+
+    const recipsLine = `• **Active Recipients (${nextIds.length})**: ${nextIds.length ? nextIds.map(id => `<@${id}>`).join(', ') : '*None*'}`;
 
     if (rescan && cfg?.donation_channel_id) {
       const ch = interaction.guild.channels.cache.get(cfg.donation_channel_id)
@@ -2291,19 +2352,23 @@ async function handleDonateSlash(interaction) {
       if (ch) {
         await interaction.deferReply({ ephemeral: true });
         const res = await scanDonationChannelHistory(interaction.client, interaction.guild, ch, {
-          clearPrevious: true,
+          clearPrevious: action === 'remove' || action === 'set' || action === 'clear',
           syncPrivateMember,
         });
         await refreshDonationPanelsNow(interaction.guild);
         return replyV2(interaction, v2Notice(
-          `✅ Recipient updated to <@${user.id}> and rescanned <#${ch.id}>.\n` +
-          `• Recorded **${res.recordedCount}** transfers (**${fmt(res.totalAdded)}** cowoncy from **${res.donorCount}** donors) and updated the leaderboard.`
+          `${summaryLine}\n${recipsLine}\n` +
+          `• Rescanned <#${ch.id}>: **${res.recordedCount}** transfers (**${fmt(res.totalAdded)}** cowoncy from **${res.donorCount}** donors) · **${res.rolesSynced}** donor(s) synced & panels/LB updated.`
         ), { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid });
       }
     }
 
     await refreshDonationPanelsNow(interaction.guild);
-    return replyV2(interaction, v2Notice(`✅ Donation recipient set to <@${user.id}>.`), { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid });
+    return replyV2(interaction, v2Notice(`${summaryLine}\n${recipsLine}`), {
+      ephemeral: true,
+      allowedMentions: { parse: [] },
+      guildId: gid,
+    });
   }
 
   if (sub === 'setup') {
@@ -2419,11 +2484,12 @@ async function handleDonateSlash(interaction) {
       clearPrevious: wipe,
       syncPrivateMember,
     });
+    await refreshDonationPanelsNow(interaction.guild);
     return replyV2(interaction, v2Notice(
-      `✅ Rescanned <#${ch.id}> (**${res.scannedMessages}** messages).\n` +
-      `• Newly recorded: **${res.recordedCount}** transfers (**${fmt(res.totalAdded)}** cowoncy)\n` +
-      `• Synced roles for **${res.rolesSynced}** donor(s) & updated leaderboard.`
-    ), { ephemeral: true, guildId: gid });
+      `✅ Rescanned <#${ch.id}> (**${res.scannedMessages}** messages · recipients: ${res.recipientIds?.length ? res.recipientIds.map(id => `<@${id}>`).join(', ') : '*None*'}).\n` +
+      `• Recorded: **${res.recordedCount}** transfers (**${fmt(res.totalAdded)}** cowoncy from **${res.donorCount}** donor(s))\n` +
+      `• Synced roles for **${res.rolesSynced}** donor(s) & updated leaderboard/panels.`
+    ), { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid });
   }
 
   if (sub === 'retry') {

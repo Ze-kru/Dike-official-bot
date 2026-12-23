@@ -35,7 +35,7 @@ function hasProfilePerkAccess(guild, member, cfg, sr) {
   const reqs = sr?.requiredRoleIds || [];
   if (reqs.some(rid => member.roles?.cache?.has(rid))) return true;
   const donorTiers = getDonationTiers(cfg);
-  return donorTiers.some(t => t.threshold >= 250_000 && member.roles?.cache?.has(t.roleId));
+  return donorTiers.some(t => t.threshold >= 1_000_000 && member.roles?.cache?.has(t.roleId));
 }
 
 function resolvePerkChannelsText(cfg) {
@@ -234,7 +234,7 @@ function buildProfileComponents(guild, user, member, activeTab = 'overview', dis
     const { donoCh, boostPerksCh } = resolvePerkChannelsText(cfg);
     const header = minimal
       ? `${getEmoji(cfg, 'ribbonW')}   **${displayName}  ·  perks**\n-# donor & booster gradient color roles`
-      : `## ${spacedTitle(cfg, `${displayName} · Gradient Perks`, 'ribbonW')}\n> ${spacedSubtitle(cfg, 'U Donator & Booster gradient color roles')}`;
+      : `## ${spacedTitle(cfg, `${displayName} · Gradient Perks`, 'ribbonW')}\n> ${spacedSubtitle(cfg, 'M Donator & Booster gradient color roles')}`;
     const inner = [
       v2Text(header),
       v2Separator(!minimal, 1),
@@ -249,8 +249,8 @@ function buildProfileComponents(guild, user, member, activeTab = 'overview', dis
               ? `-# tap **equip** to apply a gradient role, or **equipped** to remove it`
               : `-# Click **Equip** to apply a gradient role, or click **Equipped** again to remove it.`)
           : (minimal
-              ? `${lock}   donate **250K+** in ${donoCh} or **boost** (${boostPerksCh}) to unlock gradient roles`
-              : `${lock}   **Donor & Booster Exclusive** — Donate **250K+** in ${donoCh} or **Boost the server** (see ${boostPerksCh}) to unlock equipping these gradient color roles!`)
+              ? `${lock}   donate **1M+** in ${donoCh} or **boost** (${boostPerksCh}) to unlock gradient roles`
+              : `${lock}   **Donor & Booster Exclusive** — Donate **1M+** in ${donoCh} or **Boost the server** (see ${boostPerksCh}) to unlock equipping these gradient color roles!`)
       ));
       for (const e of exclusives) {
         const equipped = Boolean(member?.roles?.cache?.has(e.roleId));
@@ -449,10 +449,10 @@ async function handleProfileButtonInteraction(interaction) {
           subtitle: minimal ? 'donor & booster exclusive' : undefined,
           body: minimal
             ? `gradient roles like <@&${targetRoleId}> are reserved for **donors** and **boosters**\n\n` +
-              `${cw}   **donate 250K+** in ${donoCh} to unlock donor gradient roles\n` +
+              `${cw}   **donate 1M+** in ${donoCh} to unlock donor gradient roles\n` +
               `${ub}   **boost the server** — see ${boostPerksCh} for booster perks`
             : `${lock}   Exclusive gradient roles like <@&${targetRoleId}> are for **Donors** and **Server Boosters**!\n\n` +
-              `${cw}   **Donate 250K+** in ${donoCh} to unlock **Donor Perks** & gradient color roles.\n` +
+              `${cw}   **Donate 1M+** in ${donoCh} to unlock **Donor Perks** & gradient color roles.\n` +
               `${ub}   **Boost the Server** — check ${boostPerksCh} for all booster perks & gradient access!`,
           footer: minimal ? 'tap equip anytime after donating or boosting' : 'Once you donate or boost, tap Equip here anytime!',
           dividers: !minimal,
