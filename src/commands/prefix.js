@@ -18,7 +18,7 @@ const {
 } = require('../features/vouch');
 const { sendInteractiveBumpLeaderboard } = require('../features/bump');
 const {
-  sendStatsCard, sendOwoLeaderboard, buildOwoHelpComponents,
+  sendStatsCard, sendOwoLeaderboard, buildOwoHelpComponents, buildRegisteredOwoHelpComponents,
   runDailyOwoCheck, buildDailyCheckPanel, runWeeklyOwoCheck, buildWeeklyCheckPanel, markWeeklyRewardPaid,
 } = require('../features/owo');
 const {
@@ -168,6 +168,10 @@ async function handlePrefixCommand(client, message, cfg) {
 
   if (command === 'owo') {
     return sendV2(message.channel, buildOwoHelpComponents(message.guild.id));
+  }
+
+  if (command === 'rowo') {
+    return sendV2(message.channel, buildRegisteredOwoHelpComponents(message.guild.id));
   }
 
   if (command === 's') {

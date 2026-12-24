@@ -764,6 +764,56 @@ function buildOwoHelpComponents(guildId = null) {
   });
 }
 
+function buildRegisteredOwoHelpComponents(guildId = null) {
+  const cfg = guildId ? DB.getConfig(guildId) : null;
+  const est = getEmoji(cfg, 'estimate') || getStyleEmoji(cfg, 'milestone') || '📊';
+  const sp  = getStyleEmoji(cfg, 'sparkle', 'softFlare');
+
+  if (isMinimalStyle(cfg)) {
+    return v2Panel({
+      title: `${est}   **how registered owo works**`,
+      subtitle: 'used for server payouts & daily 500 rewards',
+      sections: [
+        `**where the count comes from**\n` +
+        `· dike does **not** calculate or control your registered owo count.\n` +
+        `· dike straight up reads what **owo bot** counted on its own leaderboard.\n` +
+        `· if you doubt the count, check \`-s\` — dike's normal **owo** count will keep increasing, proving the issue isn't on dike's side.`,
+        `**how to use \`w my owo l\`**\n` +
+        `· type \`w my owo l\` **before** grinding to lock in your starting baseline.\n` +
+        `· wait for dike's ${est} reaction or reply, then grind normally.\n` +
+        `· type \`w my owo l\` **again** afterward to save the registered owos you gained.`,
+        `**not counting? here's why & how to fix it**\n` +
+        `· **switch channels** — move to another spam channel and test again.\n` +
+        `· **still not counting? take a short break** — pause for a few minutes, then retry.\n` +
+        `· **silent ban from owo** — owo bot gives a temporary silent ban when you spam (just like its level/xp ban); it wears off after a few minutes' break.`,
+      ],
+      footer: 'run -s to compare normal owo vs registered owo · run -owo for basic tracking',
+      accentColor: getEmbedColor(cfg),
+    });
+  }
+
+  return v2Panel({
+    title: spacedTitle(cfg, 'How Registered OwO Works', 'milestone'),
+    subtitle: spacedSubtitle(cfg, 'Verified Payouts & w my owo l Guide'),
+    sections: [
+      `${sp}   **Where the Count Comes From**\n` +
+      `› Dike does **not** calculate your Registered OwO — it straight up reads the exact count recorded by **OwO bot**.\n` +
+      `› All server payouts and Daily 500 rewards depend on this verified total.\n` +
+      `› **Doubt the count?** Check \`-s\` — you'll see Dike's normal **OwO** count still increasing normally, proving it's not Dike's fault.`,
+      `${sp}   **How to Use \`w my owo l\`**\n` +
+      `› Run \`w my owo l\` **before** you start grinding to set your baseline.\n` +
+      `› Wait for Dike's ${est} reaction or reply, then grind as usual.\n` +
+      `› Run \`w my owo l\` **again** when done to save your Registered OwO progress.`,
+      `${sp}   **Not Counting? (Silent OwO Ban Fix)**\n` +
+      `› **Switch channels** first and try grinding there.\n` +
+      `› **Still not increasing?** Take a **small break** for a few minutes and try again.\n` +
+      `› **Why it happens:** Just like OwO's level/XP silent ban when you spam, OwO bot gives a temporary **silent ban** that stops counting your OwOs — it wears off after a few minutes' break.\n\n${loopDivider(cfg)}`,
+    ],
+    footer: 'Run -s to compare normal OwO vs Registered OwO · Run -owo for general tracking',
+    accentColor: getEmbedColor(cfg),
+  });
+}
+
 // ── On-Demand Daily & Weekly OwO Check Commands ─────────────────
 async function runDailyOwoCheck(guild) {
   const cfg = DB.getConfig(guild.id);
@@ -1126,6 +1176,7 @@ module.exports = {
   sendOwoLeaderboard,
   clearOwoLbCache,
   buildOwoHelpComponents,
+  buildRegisteredOwoHelpComponents,
   runDailyOwoCheck,
   buildDailyCheckPanel,
   runWeeklyOwoCheck,

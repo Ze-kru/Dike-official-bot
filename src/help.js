@@ -26,6 +26,7 @@ const PLAYER_CATEGORIES = [
       { name: `/level view · /level leaderboard  (or ${PREFIX}lvl · ${PREFIX}lvl lb)`, desc: 'Check 100-level message progress, progress bar, or server level rankings.' },
       { name: `/earnings [user]  (or ${PREFIX}earnings)`, desc: 'Check how much cowoncy you earned from server payout channels.' },
       { name: `${PREFIX}owo`, desc: 'Learn how `owo` / `uwu` tracking counts toward daily and weekly rewards.' },
+      { name: `${PREFIX}rowo`, desc: 'Learn how Registered OwO (`w my owo l`), payouts & silent OwO bans work.' },
       { name: `${PREFIX}prizepool  (or ${PREFIX}pzl)`, desc: 'View the active lottery prize pool.' },
     ],
   },
@@ -62,6 +63,7 @@ const PLAYER_CATEGORIES = [
       { name: `${PREFIX}lb  ·  ${PREFIX}lb y · w · m`, desc: 'Today\'s, yesterday\'s, weekly, or monthly server leaderboard with a My Rank button.' },
       { name: `${PREFIX}lb -oct 8  (or range -oct 8 -oct 15)`, desc: 'View a single date or custom date range leaderboard.' },
       { name: 'w my owo l', desc: 'Start or finish a Verified OwO Grind section using your OwO registered total.' },
+      { name: `${PREFIX}rowo`, desc: 'Troubleshooting guide for Registered OwO payouts & silent OwO bans.' },
     ],
   },
   {
