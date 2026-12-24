@@ -4,7 +4,7 @@ const { ComponentType } = require('discord.js');
 const DB = require('../db');
 const { BOT_NAME, PREFIX } = require('./constants');
 const {
-  getEmoji, getStyleEmoji, isMinimalStyle, getBanner, getEmbedColor, parseEmojiObject, loopDivider, spacedTitle, spacedSubtitle,
+  getEmoji, getStyleEmoji, isMinimalStyle, isModSystemEnabled, getBanner, getEmbedColor, parseEmojiObject, loopDivider, spacedTitle, spacedSubtitle,
 } = require('./utils');
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle,
@@ -422,6 +422,7 @@ const ADMIN_CATEGORIES = [
       { name: '/access list [cmd]  ·  /access clear [cmd]', desc: 'Inspect or clear role-based command permission overrides.' },
       { name: '/ignore set <category> <channel> <ignored>  ·  /ignore list', desc: 'Enable or disable any tracking module (`owotracking`, `economy`, etc.) per channel.' },
       { name: '/rem  ·  /reminder status|set-json|config|test', desc: 'Experimental OwO/Hunt-Battle/Pray toggles, cooldowns & custom JSON reminders (Owner only).' },
+      { name: '/setup moderation <enabled>', desc: 'Master toggle to enable or disable all moderation commands & audit/server logging.' },
       { name: `/ahelp [category]  (or ${PREFIX}ahelp)`, desc: 'Open this full Staff & Admin command menu (or jump to any category).' },
     ],
   },
@@ -582,10 +583,13 @@ function buildHelpComponents({ categories, activeId, page, isAdmin, botAvatarUrl
 }
 
 async function sendHelpMenu(target, invokerId, client, isAdmin = false, initialCat = 'home') {
-  const categories   = isAdmin ? ADMIN_CATEGORIES : PLAYER_CATEGORIES;
-  const botAvatarUrl = client.user?.displayAvatarURL({ extension: 'png', size: 256 }) || null;
   const guildId      = target.guild?.id;
   const cfg          = guildId ? DB.getConfig(guildId) : null;
+  const modEnabled   = isModSystemEnabled(cfg);
+  const categories   = isAdmin
+    ? (modEnabled ? ADMIN_CATEGORIES : ADMIN_CATEGORIES.filter(c => c.id !== 'moderation' && c.id !== 'logs'))
+    : PLAYER_CATEGORIES;
+  const botAvatarUrl = client.user?.displayAvatarURL({ extension: 'png', size: 256 }) || null;
   const bannerUrl    = getBanner(cfg, 'help');
   let activeId       = resolveHelpCategory(categories, initialCat);
   let page           = 0;

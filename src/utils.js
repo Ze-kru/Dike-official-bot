@@ -43,6 +43,10 @@ function isMinimalStyle(cfg) {
   return getStyle(cfg) === 'minimal';
 }
 
+function isModSystemEnabled(cfg) {
+  return cfg?.mod_system_enabled !== false;
+}
+
 // Style-aware emoji lookup:
 // - softwhite: white bunnies/bows/ribbons
 // - minimal: clean monochrome static icons matching Zuko minimal aesthetic
@@ -550,7 +554,7 @@ async function reactWithCustomEmoji(message, cfg, emojiKey, fallbackEmoji = null
 }
 
 module.exports = {
-  fmt, nf, getEmoji, getStyle, isSoftStyle, isMinimalStyle, getStyleEmoji, isCustomEmojiBound, parseEmojiObject, swordDivider, loopDivider, spacedTitle, spacedSubtitle, getBanner,
+  fmt, nf, getEmoji, getStyle, isSoftStyle, isMinimalStyle, isModSystemEnabled, getStyleEmoji, isCustomEmojiBound, parseEmojiObject, swordDivider, loopDivider, spacedTitle, spacedSubtitle, getBanner,
   plainHeader, plainLine, plainSub, plainDivider,
   parseHexColor, formatHexColor, getEmbedColor, getWelcomeColor,
   isOwner, isOwnerOrAdmin, isAuthorized, isBossLockAuthorized, GRANTABLE_COMMANDS, hasCommandAccess, tryDelete, reactWithCustomEmoji,

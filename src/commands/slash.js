@@ -8,7 +8,7 @@ const {
 } = require('../constants');
 const {
   fmt, parseAmount, parseDuration, fmtDuration,
-  parseHexColor, formatHexColor, getStyle, getEmbedColor,
+  parseHexColor, formatHexColor, getStyle, getEmbedColor, isModSystemEnabled,
   isOwner, isOwnerOrAdmin, isAuthorized, isBossLockAuthorized, GRANTABLE_COMMANDS, hasCommandAccess,
   dayKey, weekKey, getCurrentPTMonday, buildNclDates, getNextMondayResetAt, getPTDateParts,
 } = require('../utils');
@@ -218,6 +218,11 @@ function buildSlashCommands() {
         { name: 'Soft White', value: 'softwhite' },
         { name: 'Minimal Plain', value: 'minimal' },
       ))
+    )
+    .addSubcommand(s => s
+      .setName('moderation')
+      .setDescription('Turn all moderation commands & audit/server logging ON or OFF')
+      .addBooleanOption(o => o.setName('enabled').setDescription('Enable or disable all moderation & logging').setRequired(true))
     )
     .addSubcommandGroup(g => g
       .setName('vouch')
@@ -526,7 +531,10 @@ function buildSlashCommands() {
         .addBooleanOption(o => o.setName('clear').setDescription('Clear role'))
       )
     );
-  attachModAndLogSetupGroups(setup);
+  const modEnabled = isModSystemEnabled(cfg);
+  if (modEnabled) {
+    attachModAndLogSetupGroups(setup);
+  }
 
   const ignore = new SlashCommandBuilder()
     .setName('ignore')
@@ -1540,20 +1548,28 @@ function buildSlashCommands() {
   return [
     help, ahelp, mail, walletCmd, earnCmd, giveCmd, giftCmd, giveawayCmd, economyCmd, remCmd, reminderCmd, profileCmd, levelCmd, accessCmd, minigameCmd, spendingCmd, reactionRoleCmd, panelCmd, donatelb, earnings, earningsScan, messageScan, dailyCheck, weeklyCheck, boostCmd, serverStats, say, whois, bossLock, template, setup, ignore, roles, donate, prv, pcEvent, pcAdd, pcWipe, pcPayout,
     vouchClear, weeklyPaid, announceTest, ghost, vc,
-    ...buildModSlashCommands(),
+    ...(modEnabled ? buildModSlashCommands() : []),
   ].map(c => c.toJSON());
+}
+
+async function registerSlashCommandsForGuild(client, guild) {
+  const token = process.env.BOT_TOKEN;
+  if (!token || !client.user?.id || !guild?.id) return null;
+  const rest = new REST({ version: '10' }).setToken(token);
+  const cfg = DB.getConfig(guild.id);
+  const body = buildSlashCommands(cfg);
+  await rest.put(Routes.applicationGuildCommands(client.user.id, guild.id), { body });
+  return body.length;
 }
 
 async function registerSlashCommands(client) {
   const token = process.env.BOT_TOKEN;
   if (!token || !client.user?.id) return;
-  const rest = new REST({ version: '10' }).setToken(token);
-  const body = buildSlashCommands();
 
   for (const guild of client.guilds.cache.values()) {
     try {
-      await rest.put(Routes.applicationGuildCommands(client.user.id, guild.id), { body });
-      console.log(`[Slash] Registered ${body.length} commands in guild ${guild.name} (${guild.id})`);
+      const count = await registerSlashCommandsForGuild(client, guild);
+      console.log(`[Slash] Registered ${count} commands in guild ${guild.name} (${guild.id})`);
     } catch (err) {
       console.error(`[Slash] Failed registering in ${guild.id}:`, err.message);
       if (err?.rawError) {
@@ -1590,6 +1606,24 @@ async function handleSetupSlash(interaction) {
 
   if (group === 'mod' || group === 'logs' || group === 'admin') {
     return handleSetupModAndLogsSlash(interaction, group, sub);
+  }
+
+  if (!group && sub === 'moderation') {
+    const enabled = interaction.options.getBoolean('enabled', true);
+    await interaction.deferReply({ ephemeral: true });
+    DB.setConfigField(gid, 'mod_system_enabled', enabled);
+    let cmdNote = '';
+    try {
+      const count = await registerSlashCommandsForGuild(interaction.client, interaction.guild);
+      cmdNote = `\n• Updated server slash commands (**${count}** active).`;
+    } catch (err) {
+      cmdNote = `\n• ⚠️ Could not sync slash commands immediately: ${err.message}`;
+    }
+    return replyV2(interaction, v2Notice(
+      enabled
+        ? `✅ **Moderation & Audit Logging enabled** — all moderation commands, appeal handlers, and event logs are active again.${cmdNote}`
+        : `✅ **Moderation & Audit Logging disabled** — all moderation slash/prefix commands, buttons, and audit/event logs are now off.${cmdNote}\n-# Your saved moderation & log channel settings are preserved; run \`/setup moderation enabled:True\` (or \`-modsystem on\`) to re-enable.`
+    ), { ephemeral: true });
   }
 
   if (!group && sub === 'style') {
@@ -4700,5 +4734,6 @@ async function handleSlashInteraction(client, interaction) {
 
 module.exports = {
   registerSlashCommands,
+  registerSlashCommandsForGuild,
   handleSlashInteraction,
 };

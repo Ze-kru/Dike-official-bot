@@ -10,7 +10,7 @@ const {
   COLOR_SUCCESS, COLOR_WARNING, COLOR_DANGER, COLOR_INFO, PREFIX,
 } = require('../constants');
 const {
-  parseDuration, fmtDuration, getEmoji, getStyleEmoji, getEmbedColor, parseEmojiObject, isMinimalStyle,
+  parseDuration, fmtDuration, getEmoji, getStyleEmoji, getEmbedColor, parseEmojiObject, isMinimalStyle, isModSystemEnabled,
   spacedTitle, spacedSubtitle, loopDivider, isOwner, isOwnerOrAdmin,
 } = require('../utils');
 const {
@@ -162,6 +162,10 @@ async function handleStaffActionToggleButton(interaction) {
   }
 
   const cfg = DB.getConfig(guildId);
+  if (!isModSystemEnabled(cfg)) {
+    await replyV2(interaction, v2Notice('ℹ️ Server moderation & logging is currently disabled (`/setup moderation enabled:True`).'), { ephemeral: true });
+    return true;
+  }
   if (!isModAdmin(interaction.member, cfg)) {
     await replyV2(interaction, v2Notice('❌ Only Dike Admins or the Server Owner can edit staff moderation actions.', COLOR_DANGER), { ephemeral: true });
     return true;
@@ -810,6 +814,10 @@ async function handleModAppealInteraction(client, interaction) {
     return true;
   }
   const cfg = DB.getConfig(guild.id);
+  if (!isModSystemEnabled(cfg)) {
+    await interaction.reply({ content: 'Server moderation is currently turned off.', ephemeral: true }).catch(() => {});
+    return true;
+  }
 
   if (interaction.isButton() && action === 'open') {
     const caseNum = Number(idStr);
@@ -983,6 +991,10 @@ async function reconcileAllModTimers(client) {
     if (timer.expires_at > now) continue;
     const guild = client.guilds.cache.get(timer.guild_id);
     if (!guild) continue;
+    const cfg = DB.getConfig(guild.id);
+    const modOn = isModSystemEnabled(cfg);
+    const isGiveawayRoleTimer = timer.kind === 'temprole' && /^Giveaway #\d+ Winner Role/i.test(timer.reason || '');
+    if (!modOn && !isGiveawayRoleTimer) continue;
 
     if (timer.kind === 'ban') {
       markModHandled(guild.id, 'unban', timer.user_id);
@@ -1029,7 +1041,7 @@ async function reconcileAllModTimers(client) {
         reason: `Auto removed temp role — duration elapsed${timer.case_num ? ` (Case #${timer.case_num})` : ''}`,
         active: false,
       });
-      await logActionCase(guild, entry);
+      if (modOn) await logActionCase(guild, entry);
       DB.deleteModTimer(guild.id, timer.user_id, 'temprole', timer.role_id);
     }
   }
@@ -1037,6 +1049,7 @@ async function reconcileAllModTimers(client) {
 
 async function enforceActiveMuteOnJoin(member) {
   if (!member?.guild) return;
+  if (!isModSystemEnabled(DB.getConfig(member.guild.id))) return;
   const now = Date.now();
   const active = DB.getAllModTimers().filter(t =>
     t.guild_id === member.guild.id && t.user_id === member.id && (t.kind === 'mute' || t.kind === 'temprole') && t.expires_at > now && t.role_id
@@ -1305,6 +1318,7 @@ const MOD_PREFIX_COMMANDS = new Set([
 
 async function handleModPrefixCommand(client, message, command, args, cfg) {
   if (!MOD_PREFIX_COMMANDS.has(command)) return false;
+  if (!isModSystemEnabled(cfg)) return false;
 
   const permMap = {
     ban: P.BanMembers, unban: P.BanMembers, softban: P.BanMembers,

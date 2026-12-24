@@ -8,7 +8,7 @@ const {
 } = require('./constants');
 const {
   fmt, fmtDuration, getBanner, getEmoji, getStyleEmoji, getStyle,
-  getEmbedColor, formatHexColor, parseEmojiObject, isMinimalStyle,
+  getEmbedColor, formatHexColor, parseEmojiObject, isMinimalStyle, isModSystemEnabled,
   spacedTitle, spacedSubtitle, loopDivider,
 } = require('./utils');
 const { getPayoutChannels } = require('./features/vouch');
@@ -361,6 +361,7 @@ function buildConfigSectionBody(guildId, tab, cfg) {
     return {
       subtitle: 'Moderation, Staff Permissions & Appeals',
       body:
+        `${sp}   **System Status** ⋮ ${isModSystemEnabled(cfg) ? `${onIcon} Enabled` : `${offIcon} Disabled (\`/setup moderation\`)`}\n` +
         `${sp}   **Mod / Staff Role** ⋮ ${roleLabel(cfg?.mod_role_id)}\n` +
         `${sp}   **Dike Admin Roles (${adminRoles.length})** ⋮ ${adminRoles.length ? adminRoles.map(id => `<@&${id}>`).join(' ') : '*Administrators only*'}\n` +
         `${sp}   **Staff Allowed Actions** ⋮ ${allowedLabels.length ? allowedLabels.join(' · ') : '*None*'}\n` +
@@ -378,6 +379,7 @@ function buildConfigSectionBody(guildId, tab, cfg) {
     return {
       subtitle: 'Server Event & Audit Logs',
       body:
+        `${sp}   **System Status** ⋮ ${isModSystemEnabled(cfg) ? `${onIcon} Enabled` : `${offIcon} Disabled (\`/setup moderation\`)`}\n` +
         `${sp}   **Actions Log** ⋮ ${chLabel(cfg?.logs_actions_channel_id)}\n` +
         `${sp}   **Messages Log** ⋮ ${chLabel(cfg?.logs_messages_channel_id)}\n` +
         `${sp}   **Roles Log** ⋮ ${chLabel(cfg?.logs_roles_channel_id)}\n` +

@@ -5,7 +5,7 @@ const DB = require('../../db');
 const {
   COLOR_SUCCESS, COLOR_WARNING, COLOR_DANGER, COLOR_INFO, COMPONENTS_V2_FLAG,
 } = require('../constants');
-const { fmtDuration, getEmoji } = require('../utils');
+const { fmtDuration, getEmoji, isModSystemEnabled } = require('../utils');
 const { v2ModPanel, v2Container, v2Text, v2Separator, v2Payload, themeV2, sendV2 } = require('../v2');
 
 // Dedup map so Dike's own mod actions don't trigger duplicate audit-log entries
@@ -25,6 +25,7 @@ function consumeModHandled(guildId, action, targetId) {
 }
 
 async function resolveLogChannel(guild, cfg, field) {
+  if (!isModSystemEnabled(cfg)) return null;
   const chId = cfg?.[field];
   if (!chId) return null;
   const ch = guild.channels.cache.get(chId) || await guild.channels.fetch(chId).catch(() => null);
@@ -183,6 +184,7 @@ function buildActionCasePanel(cfg, c) {
 
 async function logActionCase(guild, caseEntry) {
   const cfg = DB.getConfig(guild.id);
+  if (!isModSystemEnabled(cfg)) return null;
   if (await isActorOrTargetLogIgnored(guild, cfg, [caseEntry.mod_id, caseEntry.target_id])) return null;
   const sent = await sendLogCard(guild, 'logs_actions_channel_id', buildActionCasePanel(cfg, caseEntry));
   if (sent) {
@@ -196,6 +198,7 @@ async function logActionCase(guild, caseEntry) {
 
 async function editActionLogCase(guild, caseEntry) {
   const cfg = DB.getConfig(guild.id);
+  if (!isModSystemEnabled(cfg)) return false;
   if (await isActorOrTargetLogIgnored(guild, cfg, [caseEntry.mod_id, caseEntry.target_id])) return false;
   const chId = caseEntry.log_channel_id || cfg?.logs_actions_channel_id;
   if (!chId || !caseEntry.log_message_id) return false;
@@ -232,7 +235,7 @@ async function logMessageDelete(message) {
   }
 
   const cfg = DB.getConfig(message.guild.id);
-  if (!cfg?.logs_messages_channel_id) return;
+  if (!isModSystemEnabled(cfg) || !cfg?.logs_messages_channel_id) return;
   if (await isActorOrTargetLogIgnored(message.guild, cfg, [message.member || message.author])) return;
 
   const executor = await fetchAuditExecutor(
@@ -281,7 +284,7 @@ async function logMessageUpdate(oldMessage, newMessage) {
   if (oldMessage?.author?.bot) return;
 
   const cfg = DB.getConfig(fullNew.guild.id);
-  if (!cfg?.logs_messages_channel_id) return;
+  if (!isModSystemEnabled(cfg) || !cfg?.logs_messages_channel_id) return;
   if (await isActorOrTargetLogIgnored(fullNew.guild, cfg, [fullNew.member || fullNew.author])) return;
 
   const beforeRaw = oldMessage?.content;
@@ -368,7 +371,7 @@ async function logMessageDeleteBulk(messages, channel) {
 async function logMemberRoleUpdate(oldMember, newMember) {
   if (!newMember?.guild) return;
   const cfg = DB.getConfig(newMember.guild.id);
-  if (!cfg?.logs_roles_channel_id) return;
+  if (!isModSystemEnabled(cfg) || !cfg?.logs_roles_channel_id) return;
 
   let logs = await newMember.guild.fetchAuditLogs({ type: AuditLogEvent.MemberRoleUpdate, limit: 5 }).catch(() => null);
   let hit = logs?.entries?.find(e => e.target?.id === newMember.id && (Date.now() - e.createdTimestamp) < 10_000);
@@ -426,7 +429,7 @@ async function logMemberRoleUpdate(oldMember, newMember) {
 async function logMemberJoin(member) {
   if (!member?.guild) return;
   const cfg = DB.getConfig(member.guild.id);
-  if (!cfg?.logs_joins_channel_id) return;
+  if (!isModSystemEnabled(cfg) || !cfg?.logs_joins_channel_id) return;
   if (await isActorOrTargetLogIgnored(member.guild, cfg, [member])) return;
 
   const lines = [
@@ -448,7 +451,7 @@ async function logMemberJoin(member) {
 async function logMemberLeave(member) {
   if (!member?.guild) return;
   const cfg = DB.getConfig(member.guild.id);
-  if (!cfg?.logs_joins_channel_id) return;
+  if (!isModSystemEnabled(cfg) || !cfg?.logs_joins_channel_id) return;
   if (await isActorOrTargetLogIgnored(member.guild, cfg, [member])) return;
 
   const roles = [...(member.roles?.cache?.values() || [])]
@@ -477,7 +480,7 @@ async function logVoiceStateUpdate(oldState, newState) {
   const guild = newState?.guild || oldState?.guild;
   if (!guild) return;
   const cfg = DB.getConfig(guild.id);
-  if (!cfg?.logs_voice_channel_id) return;
+  if (!isModSystemEnabled(cfg) || !cfg?.logs_voice_channel_id) return;
 
   const member = newState.member || oldState.member;
   if (!member || member.user?.bot) return;
@@ -533,7 +536,7 @@ async function logVoiceStateUpdate(oldState, newState) {
 async function logChannelCreate(channel) {
   if (!channel?.guild) return;
   const cfg = DB.getConfig(channel.guild.id);
-  if (!cfg?.logs_server_channel_id) return;
+  if (!isModSystemEnabled(cfg) || !cfg?.logs_server_channel_id) return;
 
   const executor = await fetchAuditExecutor(channel.guild, AuditLogEvent.ChannelCreate, channel.id, 8000);
   if (await isActorOrTargetLogIgnored(channel.guild, cfg, [executor])) return;
@@ -556,7 +559,7 @@ async function logChannelCreate(channel) {
 async function logChannelDelete(channel) {
   if (!channel?.guild) return;
   const cfg = DB.getConfig(channel.guild.id);
-  if (!cfg?.logs_server_channel_id) return;
+  if (!isModSystemEnabled(cfg) || !cfg?.logs_server_channel_id) return;
 
   const executor = await fetchAuditExecutor(channel.guild, AuditLogEvent.ChannelDelete, channel.id, 8000);
   if (await isActorOrTargetLogIgnored(channel.guild, cfg, [executor])) return;
@@ -661,7 +664,7 @@ async function fetchChannelAuditInfo(guild, channelId, maxAgeMs = 8000) {
 async function logChannelUpdate(oldCh, newCh) {
   if (!newCh?.guild) return;
   const cfg = DB.getConfig(newCh.guild.id);
-  if (!cfg?.logs_server_channel_id) return;
+  if (!isModSystemEnabled(cfg) || !cfg?.logs_server_channel_id) return;
 
   const changes = [];
   if (oldCh.name !== newCh.name) changes.push(`**Name** ⋮ \`${oldCh.name}\` → \`${newCh.name}\``);
@@ -693,7 +696,7 @@ async function logChannelUpdate(oldCh, newCh) {
 
 async function logRoleChange(guild, kind, role, oldRole = null) {
   const cfg = DB.getConfig(guild.id);
-  if (!cfg?.logs_server_channel_id) return;
+  if (!isModSystemEnabled(cfg) || !cfg?.logs_server_channel_id) return;
   if (await isActorOrTargetLogIgnored(guild, cfg, [], [role.id])) return;
 
   let extra = null;
@@ -750,7 +753,7 @@ async function logRoleChange(guild, kind, role, oldRole = null) {
 async function logInviteEvent(invite, created = true) {
   if (!invite?.guild) return;
   const cfg = DB.getConfig(invite.guild.id);
-  if (!cfg?.logs_server_channel_id) return;
+  if (!isModSystemEnabled(cfg) || !cfg?.logs_server_channel_id) return;
 
   const auditType = created ? AuditLogEvent.InviteCreate : AuditLogEvent.InviteDelete;
   const executor = await fetchAuditExecutor(invite.guild, auditType, null, 8000, (e) => e.target?.code === invite.code)
@@ -777,7 +780,7 @@ async function handleGuildBanAdd(ban) {
   if (!ban?.guild || !ban.user) return;
   if (consumeModHandled(ban.guild.id, 'ban', ban.user.id)) return;
   const cfg = DB.getConfig(ban.guild.id);
-  if (!cfg?.logs_actions_channel_id) return;
+  if (!isModSystemEnabled(cfg) || !cfg?.logs_actions_channel_id) return;
 
   const logs = await ban.guild.fetchAuditLogs({ type: AuditLogEvent.MemberBanAdd, limit: 3 }).catch(() => null);
   const hit = logs?.entries?.find(e => e.target?.id === ban.user.id && (Date.now() - e.createdTimestamp) < 10_000);
@@ -801,7 +804,7 @@ async function handleGuildBanRemove(ban) {
   if (!ban?.guild || !ban.user) return;
   if (consumeModHandled(ban.guild.id, 'unban', ban.user.id)) return;
   const cfg = DB.getConfig(ban.guild.id);
-  if (!cfg?.logs_actions_channel_id) return;
+  if (!isModSystemEnabled(cfg) || !cfg?.logs_actions_channel_id) return;
 
   const logs = await ban.guild.fetchAuditLogs({ type: AuditLogEvent.MemberBanRemove, limit: 3 }).catch(() => null);
   const hit = logs?.entries?.find(e => e.target?.id === ban.user.id && (Date.now() - e.createdTimestamp) < 10_000);

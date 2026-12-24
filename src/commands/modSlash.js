@@ -5,7 +5,7 @@ const {
 } = require('discord.js');
 const DB = require('../../db');
 const { COLOR_SUCCESS, COLOR_DANGER, COLOR_WARNING } = require('../constants');
-const { parseDuration, getEmoji, isOwnerOrAdmin } = require('../utils');
+const { parseDuration, getEmoji, isOwnerOrAdmin, isModSystemEnabled } = require('../utils');
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, v2ModPanel, v2Notice, replyV2 } = require('../v2');
 const { sendConfigView } = require('../configView');
 const {
@@ -172,6 +172,9 @@ function attachModAndLogSetupGroups(setupBuilder) {
 async function handleSetupModAndLogsSlash(interaction, group, sub) {
   const gid = interaction.guild.id;
   const cfg = DB.getConfig(gid);
+  if (!isModSystemEnabled(cfg)) {
+    return replyV2(interaction, v2Notice('ℹ️ Server moderation & logging is currently disabled (`/setup moderation enabled:True`).'), { ephemeral: true });
+  }
 
   if (!group && sub === 'action') {
     if (!isModAdmin(interaction.member, cfg)) {
@@ -576,6 +579,10 @@ async function handleModSlash(client, interaction) {
 
   const gid = interaction.guild.id;
   const cfg = DB.getConfig(gid);
+  if (!isModSystemEnabled(cfg)) {
+    await replyV2(interaction, v2Notice('ℹ️ Server moderation & logging is currently disabled (`/setup moderation enabled:True`).'), { ephemeral: true });
+    return true;
+  }
   const permMap = {
     ban: P.BanMembers, unban: P.BanMembers, softban: P.BanMembers,
     kick: P.KickMembers, mute: P.ModerateMembers, unmute: P.ModerateMembers,

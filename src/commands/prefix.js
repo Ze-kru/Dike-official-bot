@@ -5,7 +5,7 @@ const {
   OWNER_ID, PREFIX, HUNT_TIER_ALIASES, COLOR_SUCCESS, COLOR_WARNING,
 } = require('../constants');
 const {
-  fmt, fmtDuration, parseAmount, tryDelete, getStyle,
+  fmt, fmtDuration, parseAmount, tryDelete, getStyle, isModSystemEnabled,
   isOwner, isOwnerOrAdmin, isAuthorized, isBossLockAuthorized, hasCommandAccess,
   getPTDateParts, dayKey, listDayKeys,
 } = require('../utils');
@@ -26,6 +26,7 @@ const {
 } = require('../features/messages');
 const { sendPcStatus, openPcPayoutMenu } = require('../features/prayCurse');
 const { sendMailBox } = require('../features/mail');
+const { registerSlashCommandsForGuild } = require('./slash');
 const {
   sendDonationMeCard, sendDonationLeaderboardCard,
   getDonationRecipientIds, setDonationRecipients, scanDonationChannelHistory, refreshDonationPanelsNow,
@@ -654,6 +655,45 @@ async function handlePrefixCommand(client, message, cfg) {
     return statusMsg
       ? statusMsg.edit(v2Payload(panel, { allowedMentions: { parse: [] }, guildId: gid })).catch(() => {})
       : sendV2(message.channel, panel, { allowedMentions: { parse: [] }, guildId: gid });
+  }
+
+  if (command === 'modsystem' || (command === 'setup' && ['modsystem', 'moderation'].includes((args[0] || '').toLowerCase()) && args[1])) {
+    if (!isOwnerOrAdmin(message.member)) {
+      return sendV2(message.channel, v2Notice('❌ Only admins or the server owner can toggle the moderation system.'));
+    }
+    const raw = ((command === 'setup' ? args[1] : args[0]) || '').trim().toLowerCase();
+    const curEnabled = isModSystemEnabled(DB.getConfig(gid));
+    if (!raw) {
+      return sendV2(message.channel, v2Notice(
+        `Moderation & Audit Logging is currently **${curEnabled ? 'Enabled' : 'Disabled'}**.\n` +
+        `Usage: \`${PREFIX}modsystem <on|off>\` or \`/setup moderation enabled:<True|False>\``
+      ), { guildId: gid });
+    }
+    let next;
+    if (['on', 'enable', 'enabled', 'true', '1'].includes(raw)) next = true;
+    else if (['off', 'disable', 'disabled', 'false', '0'].includes(raw)) next = false;
+    else {
+      return sendV2(message.channel, v2Notice(`❌ Usage: \`${PREFIX}modsystem <on|off>\` (or \`${PREFIX}setup moderation <on|off>\`)`));
+    }
+
+    DB.setConfigField(gid, 'mod_system_enabled', next);
+    const statusMsg = await sendV2(message.channel, v2Notice(`⏳ ${next ? 'Enabling' : 'Disabling'} moderation & logging and syncing server slash commands...`));
+    let cmdNote = '';
+    try {
+      const count = await registerSlashCommandsForGuild(client, message.guild);
+      cmdNote = `\n• Updated server slash commands (**${count}** active).`;
+    } catch (err) {
+      cmdNote = `\n• ⚠️ Could not sync slash commands immediately: ${err.message}`;
+    }
+    const done = v2Notice(
+      next
+        ? `✅ **Moderation & Audit Logging enabled** — all mod commands, appeal buttons, and event logs are active.${cmdNote}`
+        : `✅ **Moderation & Audit Logging disabled** — all mod slash/prefix commands, buttons, and audit/event logs are now off.${cmdNote}`,
+      COLOR_SUCCESS
+    );
+    return statusMsg
+      ? statusMsg.edit(v2Payload(done, { allowedMentions: { parse: [] }, guildId: gid })).catch(() => {})
+      : sendV2(message.channel, done, { allowedMentions: { parse: [] }, guildId: gid });
   }
 
   if (command === 'setup') {
