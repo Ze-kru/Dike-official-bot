@@ -4,7 +4,7 @@ const { ComponentType } = require('discord.js');
 const DB = require('../../db');
 const { OWO_BOT_ID, OWNER_ID, COLOR_SUCCESS, COLOR_WARNING } = require('../constants');
 const {
-  fmt, parseOwOConfirmation, getEmoji, getStyleEmoji, isSoftStyle, isMinimalStyle,
+  fmt, parseOwOConfirmation, getEmoji, getStyleEmoji, isSoftStyle, isMinimalStyle, isOwner,
   getBanner, getEmbedColor, spacedTitle, spacedSubtitle, loopDivider,
 } = require('../utils');
 const {
@@ -16,6 +16,7 @@ const {
   parsePrivateDuration, formatPrivateDuration,
   syncPrivateMember: defaultSyncPrivateMember, syncRoleRewardDelta, reverseIssuedRoleRewards,
 } = require('./privateRewards');
+const { getSelfRolesConfig, memberQualifiesForGradientPerks } = require('./selfRoles');
 
 const DEFAULT_DONATION_TIERS = Object.freeze([
   { threshold: 100_000,    roleId: '1523985179272548433', emojiKey: 'tierCommon',    description: 'Name on donator table and server nickname permission', channelMs: 0, roleMs: 0 },
@@ -651,13 +652,65 @@ async function scanDonationChannelHistory(client, guild, channel, { clearPreviou
   const latestCfg = DB.getConfig(guild.id);
   const tiers = getDonationTiers(latestCfg);
   let rolesSynced = 0;
+  let rolesRemovedCount = 0;
+  const tierRemovedList = [];
+
   if (latestCfg?.donation_enabled !== false && tiers.length) {
     const donorIds = new Set([...touchedDonors, ...DB.getAllGuildDonorIds(guild.id)]);
     for (const userId of donorIds) {
       const r = await withDonorLock(guild.id, userId, () =>
-        syncDonorTierRoles(guild, latestCfg, userId, { isAdjustment: clearPrevious, syncPrivateMember })
+        syncDonorTierRoles(guild, latestCfg, userId, {
+          isAdjustment: true,
+          syncPrivateMember,
+          onRolesRemoved: (m, removedIds) => reverseIssuedRoleRewards(guild, m.id, removedIds),
+        })
       );
       if (r.awardedRoleIds.length || r.removedRoleIds.length) rolesSynced++;
+      if (r.removedRoleIds.length) {
+        rolesRemovedCount += r.removedRoleIds.length;
+        tierRemovedList.push({ userId, removedRoleIds: r.removedRoleIds, totalAmount: r.totalAmount });
+      }
+    }
+  }
+
+  const gradRes = await syncGradientExclusiveRoles(guild, latestCfg);
+
+  if (tierRemovedList.length || gradRes.removedList.length) {
+    console.log(
+      `[Donations] Rescan role removals in ${guild.name}: tierRemoved=${tierRemovedList.length} members (${rolesRemovedCount} roles), gradientRemoved=${gradRes.removedList.length} members`
+    );
+    if (latestCfg?.donation_log_channel_id) {
+      const logCh = guild.channels.cache.get(latestCfg.donation_log_channel_id)
+        || await guild.channels.fetch(latestCfg.donation_log_channel_id).catch(() => null);
+      if (logCh?.isTextBased?.()) {
+        const sp = getStyleEmoji(latestCfg, 'sparkle', 'softBowTwin');
+        const logParts = [];
+        if (tierRemovedList.length) {
+          logParts.push(
+            `**Donor Tier Roles Removed (${tierRemovedList.length})**\n` +
+            tierRemovedList.slice(0, 15).map(x =>
+              `${sp}   <@${x.userId}> (**${fmt(x.totalAmount)}**)  —  ${x.removedRoleIds.map(id => `<@&${id}>`).join(' ')}`
+            ).join('\n') +
+            (tierRemovedList.length > 15 ? `\n*+${tierRemovedList.length - 15} more*` : '')
+          );
+        }
+        if (gradRes.removedList.length) {
+          logParts.push(
+            `**Gradient Color Roles Removed — Below 1M / No Boost (${gradRes.removedList.length})**\n` +
+            gradRes.removedList.slice(0, 20).map(x =>
+              `${sp}   <@${x.userId}> (**${fmt(x.totalAmount)}**)  —  ${x.removedRoleIds.map(id => `<@&${id}>`).join(' ')}`
+            ).join('\n') +
+            (gradRes.removedList.length > 20 ? `\n*+${gradRes.removedList.length - 20} more*` : '')
+          );
+        }
+        await sendV2(logCh, v2Panel({
+          title: spacedTitle(latestCfg, 'Donation Rescan — Role Removals', 'coin'),
+          subtitle: spacedSubtitle(latestCfg, 'Synced to current tier thresholds & 1M+ gradient perks'),
+          body: logParts.join('\n\n'),
+          footer: `Rescan sync complete · ${rolesRemovedCount} tier + ${gradRes.removedRoleCount} gradient role(s) removed`,
+          accentColor: COLOR_WARNING,
+        }), { allowedMentions: { parse: [] }, guildId: guild.id }).catch(() => {});
+      }
     }
   }
 
@@ -674,10 +727,60 @@ async function scanDonationChannelHistory(client, guild, channel, { clearPreviou
     totalAdded,
     donorCount: touchedDonors.size,
     rolesSynced,
+    rolesRemovedCount,
+    tierRemovedList,
+    gradientRemovedMembers: gradRes.removedList.length,
+    gradientRemovedCount: gradRes.removedRoleCount,
+    gradientRemovedList: gradRes.removedList,
     recipientId: recipientIds[0] || null,
     recipientIds,
     lbCreated: Boolean(lbMsg),
   };
+}
+
+async function syncGradientExclusiveRoles(guild, cfg = null) {
+  cfg = cfg || DB.getConfig(guild.id);
+  const sr = getSelfRolesConfig(guild.id);
+  const exclIds = Array.isArray(sr?.exclusives) ? sr.exclusives.map(e => String(e.roleId)).filter(Boolean) : [];
+  if (!exclIds.length || !Array.isArray(sr?.requiredRoleIds) || !sr.requiredRoleIds.length) {
+    return { removedList: [], removedRoleCount: 0 };
+  }
+
+  const members = await guild.members.fetch().catch(() => null);
+  if (!members) return { removedList: [], removedRoleCount: 0 };
+
+  const removedList = [];
+  let removedRoleCount = 0;
+
+  for (const member of members.values()) {
+    if (member.user?.bot || isOwner(member.id)) continue;
+    const heldExclIds = exclIds.filter(rid => member.roles.cache.has(rid));
+    if (!heldExclIds.length) continue;
+    if (memberQualifiesForGradientPerks(guild, member, cfg, sr)) continue;
+
+    const editableIds = heldExclIds.filter(rid => {
+      const r = guild.roles.cache.get(rid);
+      return r && !r.managed && r.editable;
+    });
+    if (!editableIds.length) continue;
+
+    const removedOk = await member.roles.remove(editableIds, 'Donation rescan: gradient roles require 1M+ tier or Server Boost')
+      .then(() => true)
+      .catch(err => {
+        console.error(`[Donations] Failed removing gradient role from ${member.id}:`, err.message);
+        return false;
+      });
+    if (removedOk) {
+      removedRoleCount += editableIds.length;
+      removedList.push({
+        userId: member.id,
+        removedRoleIds: editableIds,
+        totalAmount: DB.getDonorTotal(guild.id, member.id),
+      });
+    }
+  }
+
+  return { removedList, removedRoleCount };
 }
 
 function buildDonationMeComponents(guildId, userId, view = 'summary', page = 1) {
@@ -1024,6 +1127,7 @@ module.exports = {
   getDonationRecipientId,
   setDonationRecipients,
   syncDonorTierRoles,
+  syncGradientExclusiveRoles,
   syncAllDonorsToCurrentTiers,
   upsertDonationTier,
   refreshDonationPanelsNow,

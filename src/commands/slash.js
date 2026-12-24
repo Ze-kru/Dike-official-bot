@@ -51,7 +51,7 @@ const { sendMailBox, handleMailInteraction } = require('../features/mail');
 const {
   formatCompactCowoncy, getDonationTiers, ensureDefaultDonationTiers, migrateLegacyDonationConfig,
   getDonationRecipientIds, getDonationRecipientId, setDonationRecipients,
-  syncDonorTierRoles, syncAllDonorsToCurrentTiers, upsertDonationTier, refreshDonationPanelsNow,
+  syncDonorTierRoles, syncGradientExclusiveRoles, syncAllDonorsToCurrentTiers, upsertDonationTier, refreshDonationPanelsNow,
   applyDonationRecord, scanDonationChannelHistory, updateDonationLeaderboard, scheduleDonationLeaderboard,
   sendDonationMeCard, handleDonationMeInteraction, buildDonationStatusPanel, sendDonationLeaderboardCard,
 } = require('../features/donations');
@@ -2356,9 +2356,17 @@ async function handleDonateSlash(interaction) {
           syncPrivateMember,
         });
         await refreshDonationPanelsNow(interaction.guild);
+        const remBits = [];
+        if (res.tierRemovedList?.length) {
+          remBits.push(`• Tier roles removed: **${res.tierRemovedList.length}** member(s) (${res.tierRemovedList.slice(0, 8).map(x => `<@${x.userId}>`).join(', ')})`);
+        }
+        if (res.gradientRemovedList?.length) {
+          remBits.push(`• Gradient roles removed (<1M / no boost): **${res.gradientRemovedList.length}** member(s) (${res.gradientRemovedList.slice(0, 8).map(x => `<@${x.userId}>`).join(', ')})`);
+        }
         return replyV2(interaction, v2Notice(
           `${summaryLine}\n${recipsLine}\n` +
-          `• Rescanned <#${ch.id}>: **${res.recordedCount}** transfers (**${fmt(res.totalAdded)}** cowoncy from **${res.donorCount}** donors) · **${res.rolesSynced}** donor(s) synced & panels/LB updated.`
+          `• Rescanned <#${ch.id}>: **${res.recordedCount}** transfers (**${fmt(res.totalAdded)}** cowoncy from **${res.donorCount}** donors) · **${res.rolesSynced}** donor(s) synced & panels/LB updated.` +
+          (remBits.length ? `\n${remBits.join('\n')}` : '')
         ), { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid });
       }
     }
@@ -2485,26 +2493,38 @@ async function handleDonateSlash(interaction) {
       syncPrivateMember,
     });
     await refreshDonationPanelsNow(interaction.guild);
+    const remBits = [];
+    if (res.tierRemovedList?.length) {
+      remBits.push(`• Tier roles removed: **${res.tierRemovedList.length}** member(s) (${res.tierRemovedList.slice(0, 8).map(x => `<@${x.userId}>`).join(', ')})`);
+    }
+    if (res.gradientRemovedList?.length) {
+      remBits.push(`• Gradient roles removed (<1M / no boost): **${res.gradientRemovedList.length}** member(s) (${res.gradientRemovedList.slice(0, 8).map(x => `<@${x.userId}>`).join(', ')})`);
+    }
     return replyV2(interaction, v2Notice(
       `✅ Rescanned <#${ch.id}> (**${res.scannedMessages}** messages · recipients: ${res.recipientIds?.length ? res.recipientIds.map(id => `<@${id}>`).join(', ') : '*None*'}).\n` +
       `• Recorded: **${res.recordedCount}** transfers (**${fmt(res.totalAdded)}** cowoncy from **${res.donorCount}** donor(s))\n` +
-      `• Synced roles for **${res.rolesSynced}** donor(s) & updated leaderboard/panels.`
+      `• Synced roles for **${res.rolesSynced}** donor(s) & updated leaderboard/panels.` +
+      (remBits.length ? `\n${remBits.join('\n')}` : '')
     ), { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid });
   }
 
   if (sub === 'retry') {
+    migrateLegacyDonationConfig(gid);
+    const latestCfg = DB.getConfig(gid);
     const targetDonor = interaction.options.getUser('donor', false);
     const donorIds = targetDonor ? [targetDonor.id] : DB.getAllGuildDonorIds(gid);
-    if (!donorIds.length) {
-      return replyV2(interaction, v2Notice('❌ No tracked donors to sync yet.'), { ephemeral: true });
-    }
     await interaction.deferReply({ ephemeral: true });
     let granted = 0;
+    let tierRemoved = 0;
     for (const userId of donorIds) {
-      const r = await syncDonorTierRoles(interaction.guild, cfg, userId, { isAdjustment: false, syncPrivateMember });
+      const r = await syncDonorTierRoles(interaction.guild, latestCfg, userId, { isAdjustment: true, syncPrivateMember });
       if (r.awardedRoleIds.length) granted++;
+      if (r.removedRoleIds.length) tierRemoved++;
     }
-    return replyV2(interaction, v2Notice(`✅ Synced tier roles across **${donorIds.length}** donor(s) (${granted} received missing tier roles).`), { ephemeral: true });
+    const gradRes = targetDonor ? { removedList: [] } : await syncGradientExclusiveRoles(interaction.guild, latestCfg);
+    return replyV2(interaction, v2Notice(
+      `✅ Synced roles across **${donorIds.length}** donor(s): **${granted}** granted, **${tierRemoved}** tier removed, **${gradRes.removedList.length}** gradient role(s) removed (<1M / no boost).`
+    ), { ephemeral: true });
   }
 }
 

@@ -328,10 +328,18 @@ async function handlePrefixCommand(client, message, cfg) {
       const statusMsg = await sendV2(message.channel, v2Notice('⏳ Rescanning donation history & syncing tiers...'));
       const res = await scanDonationChannelHistory(client, message.guild, ch, { clearPrevious: wipe, syncPrivateMember });
       await refreshDonationPanelsNow(message.guild);
+      const remBits = [];
+      if (res.tierRemovedList?.length) {
+        remBits.push(`• Tier roles removed: **${res.tierRemovedList.length}** member(s) (${res.tierRemovedList.slice(0, 8).map(x => `<@${x.userId}>`).join(', ')})`);
+      }
+      if (res.gradientRemovedList?.length) {
+        remBits.push(`• Gradient roles removed (<1M / no boost): **${res.gradientRemovedList.length}** member(s) (${res.gradientRemovedList.slice(0, 8).map(x => `<@${x.userId}>`).join(', ')})`);
+      }
       const donePanel = v2Notice(
         `✅ Rescanned <#${ch.id}> (**${res.scannedMessages}** messages · recipients: ${res.recipientIds?.map(id => `<@${id}>`).join(', ') || '*None*'}).\n` +
         `• Recorded: **${res.recordedCount}** transfers (**${fmt(res.totalAdded)}** cowoncy from **${res.donorCount}** donor(s))\n` +
-        `• Synced roles for **${res.rolesSynced}** donor(s) & updated leaderboard/panels.`,
+        `• Synced roles for **${res.rolesSynced}** donor(s) & updated leaderboard/panels.` +
+        (remBits.length ? `\n${remBits.join('\n')}` : ''),
         COLOR_SUCCESS
       );
       return statusMsg

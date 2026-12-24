@@ -72,6 +72,24 @@ function resolveSelfRolesChannelMention(guild, sr = null) {
   return `<#${DEFAULT_SR_CH_ID}>`;
 }
 
+function memberQualifiesForGradientPerks(guild, member, cfg = null, sr = null) {
+  if (!guild || !member) return false;
+  cfg = cfg || DB.getConfig(guild.id);
+  sr = sr || getSelfRolesConfig(guild.id);
+
+  if (member.premiumSinceTimestamp) return true;
+  if (guild.roles.premiumSubscriberRole && member.roles?.cache?.has(guild.roles.premiumSubscriberRole.id)) return true;
+  if (cfg?.boost_role_id && member.roles?.cache?.has(cfg.boost_role_id)) return true;
+  if (DB.getBoostMemberState(guild.id, member.id)?.manual_grant) return true;
+
+  const reqs = Array.isArray(sr?.requiredRoleIds) ? sr.requiredRoleIds : [];
+  if (!reqs.length) return true;
+  if (reqs.some(rid => member.roles?.cache?.has(rid))) return true;
+
+  const donorTiers = Array.isArray(cfg?.donation_tiers) ? cfg.donation_tiers : [];
+  return donorTiers.some(t => Number(t?.threshold) >= 1_000_000 && t?.roleId && member.roles?.cache?.has(t.roleId));
+}
+
 function saveSelfRolesConfig(guildId, sr) {
   DB.setConfigField(guildId, 'self_roles', sr);
 }
@@ -313,20 +331,12 @@ async function handleSelfRoleButton(interaction) {
       return interaction.reply(v2Payload(v2Notice(`${warn}   This exclusive role is no longer configured.`), { ephemeral: true })).catch(() => {});
     }
 
-    if (sr.requiredRoleIds.length > 0) {
-      const donorTiers = Array.isArray(cfg?.donation_tiers) ? cfg.donation_tiers : [];
-      const has1mDonorRole = donorTiers.some(t => Number(t?.threshold) >= 1_000_000 && t?.roleId && member.roles.cache.has(t.roleId));
-      const qualifies = Boolean(member.premiumSinceTimestamp)
-        || (cfg?.boost_role_id && member.roles.cache.has(cfg.boost_role_id))
-        || has1mDonorRole
-        || sr.requiredRoleIds.some(reqId => member.roles.cache.has(reqId));
-      if (!qualifies) {
-        const reqMentions = sr.requiredRoleIds.map(reqId => `<@&${reqId}>`).join(' or ');
-        return interaction.reply(v2Payload(
-          v2Notice(`${lock}   Only members with ${reqMentions} can pick from these roles.`),
-          { ephemeral: true, allowedMentions: { parse: [] } }
-        )).catch(() => {});
-      }
+    if (sr.requiredRoleIds.length > 0 && !memberQualifiesForGradientPerks(interaction.guild, member, cfg, sr)) {
+      const reqMentions = sr.requiredRoleIds.map(reqId => `<@&${reqId}>`).join(' or ');
+      return interaction.reply(v2Payload(
+        v2Notice(`${lock}   Only members with ${reqMentions} can pick from these roles.`),
+        { ephemeral: true, allowedMentions: { parse: [] } }
+      )).catch(() => {});
     }
 
     const targetRole = interaction.guild.roles.cache.get(roleId)
@@ -397,6 +407,7 @@ module.exports = {
   getSelfRolesConfig,
   saveSelfRolesConfig,
   resolveSelfRolesChannelMention,
+  memberQualifiesForGradientPerks,
   parseEmojiInput,
   resolveRoleEmojiString,
   resolveButtonEmoji,

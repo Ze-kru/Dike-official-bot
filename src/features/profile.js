@@ -13,7 +13,7 @@ const {
 const { getDonationTiers } = require('./donations');
 const { getMemberLevelSnapshot, formatLevelProgressBar, grantLevel5RoleIfEligible, MAX_LEVEL } = require('./leveling');
 const { hasServerTag } = require('./vanityTag');
-const { getSelfRolesConfig, resolveButtonEmoji, resolveRoleEmojiString } = require('./selfRoles');
+const { getSelfRolesConfig, resolveButtonEmoji, resolveRoleEmojiString, memberQualifiesForGradientPerks } = require('./selfRoles');
 const { getSyncedWallet, buildEconomySectionBody, getEconConfig } = require('./economy');
 
 function getLastNDaysKeys(days = 60, atMs = Date.now()) {
@@ -27,15 +27,7 @@ function getLastNDaysKeys(days = 60, atMs = Date.now()) {
 }
 
 function hasProfilePerkAccess(guild, member, cfg, sr) {
-  if (!member) return false;
-  if (member.premiumSinceTimestamp) return true;
-  if (guild.roles.premiumSubscriberRole && member.roles?.cache?.has(guild.roles.premiumSubscriberRole.id)) return true;
-  if (cfg?.boost_role_id && member.roles?.cache?.has(cfg.boost_role_id)) return true;
-  if (DB.getBoostMemberState(guild.id, member.id)?.manual_grant) return true;
-  const reqs = sr?.requiredRoleIds || [];
-  if (reqs.some(rid => member.roles?.cache?.has(rid))) return true;
-  const donorTiers = getDonationTiers(cfg);
-  return donorTiers.some(t => t.threshold >= 1_000_000 && member.roles?.cache?.has(t.roleId));
+  return memberQualifiesForGradientPerks(guild, member, cfg, sr);
 }
 
 function resolvePerkChannelsText(cfg) {
