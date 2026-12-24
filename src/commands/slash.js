@@ -196,7 +196,7 @@ const IGNORE_CHOICES = Object.entries(IGNORE_CATEGORIES).map(([value, meta]) => 
   value,
 }));
 
-function buildSlashCommands() {
+function buildSlashCommands(cfg = null) {
   const setup = new SlashCommandBuilder()
     .setName('setup')
     .setDescription('Configure Dike server settings')
