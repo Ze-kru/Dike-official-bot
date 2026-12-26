@@ -785,32 +785,33 @@ function buildGrinderRulesComponents(guild, cfg = null) {
   if (isMinimalStyle(cfg)) {
     return v2Panel({
       title: `${getEmoji(cfg, 'scroll')}   **grinder rules**`,
-      subtitle: 'fair play & verification',
+      subtitle: 'weekly registered owo requirements',
       body:
-        `· maintain a **10:7** owo : hunt/battle ratio\n` +
-        `· switch channels every **10–15m** to avoid owo soft xp bans\n` +
-        `· grind in **owo → hunt → battle** order *(both required)*\n` +
-        `· botting, macros, or ignoring captchas leads to disqualification\n` +
-        `· payouts follow official event leaderboard data & highest milestone`,
+        `· rankings use **registered owo** (\`w my owo l\`) on \`-lb w\` → **sort: rowo**\n` +
+        `· **#1 & #2** require **3,500+ rowo** each week (**1.5m** / **1m** cowoncy)\n` +
+        `· **3 lucky rolls (#3–#10)** via \`w roll 10\` require **1,000+ rowo** (**250k** / **150k** / **100k**)\n` +
+        `· rolling **1**, **2**, or an already-won rank rerolls until landing on **3–10**\n` +
+        `· switch channels every **10–15m** & take a short break if silent-banned (\`-rowo\`)\n` +
+        `· botting, macros, or ignoring captchas leads to disqualification`,
       dividers: false,
       accentColor: getEmbedColor(cfg),
     });
   }
 
   const body =
-    `*Maintain a fair and consistent grind throughout the event. Please read all rules carefully before participating.*\n\n` +
-    `${wf}   Maintain a **10:7** OwO : Hunt/Battle ratio.\n` +
-    `${wf}   Change channels every **10–15 minutes** to prevent OwO from giving you a soft XP ban.\n` +
-    `${wf}   Grind in **OwO → Hunt → Battle** order — both Hunt & Battle are required.\n` +
-    `${wf}   Botting, automation, or ignoring CAPTCHAs/warnings may result in disqualification.\n` +
-    `${wf}   Stats and payouts are based on the official event leaderboard data.\n` +
-    `${wf}   Breaking these rules may result in a reduced or denied payout at staff discretion.\n` +
-    `${wf}   Rewards are based on the highest milestone reached.\n\n` +
+    `*Maintain a fair and consistent grind throughout the week. Please read all rules carefully before participating.*\n\n` +
+    `${wf}   Rankings & payouts follow **Registered OwO** (\`w my owo l\`) sorted by **rOwO** on \`-lb w\`.\n` +
+    `${wf}   **Top 2 Bounties** require at least **3,500 Registered OwO** in the week (**1,500,000** & **1,000,000** cowoncy).\n` +
+    `${wf}   **3 Lucky Roll Prizes** (\`w roll 10\` for ranks **#3–#10**) require at least **1,000 Registered OwO** (**250k**, **150k**, **100k**).\n` +
+    `${wf}   If \`w roll 10\` lands on **1**, **2**, or a rank that already won, it is **rerolled** until landing on an eligible **3–10** spot.\n` +
+    `${wf}   Switch channels every **10–15 minutes** and take a short break if OwO silent-bans your counting (see \`-rowo\`).\n` +
+    `${wf}   Botting, automation, or ignoring CAPTCHAs/warnings results in disqualification.\n` +
+    `${wf}   Breaking these rules may result in a reduced or denied payout at staff discretion.\n\n` +
     `${loopDivider(cfg)}`;
 
   return v2Panel({
     title: spacedTitle(cfg, 'Grinder Rules', 'scroll'),
-    subtitle: spacedSubtitle(cfg, 'Fair Play Requirements & Verification'),
+    subtitle: spacedSubtitle(cfg, 'Weekly Registered OwO Rules & Fair Play'),
     body,
     accentColor: getEmbedColor(cfg),
   });
@@ -818,83 +819,55 @@ function buildGrinderRulesComponents(guild, cfg = null) {
 
 function buildGrinderWeeklyComponents(guild, cfg = null) {
   cfg = cfg || DB.getConfig(guild.id);
-  const lb1  = getEmoji(cfg, 'lb1');
-  const lb2  = getEmoji(cfg, 'lb2');
-  const coin = getEmoji(cfg, 'cowoncy');
-  const yey  = getEmoji(cfg, 'yey');
+  const lb1   = getEmoji(cfg, 'lb1');
+  const lb2   = getEmoji(cfg, 'lb2');
+  const lb3   = getEmoji(cfg, 'lb3');
+  const wf    = getEmoji(cfg, 'whiteflame');
+  const coin  = getEmoji(cfg, 'cowoncy');
+  const est   = getEmoji(cfg, 'estimate');
+  const yey   = getEmoji(cfg, 'yey');
   const noted = getEmoji(cfg, 'noted');
 
   if (isMinimalStyle(cfg)) {
     return v2Panel({
-      title: `${getEmoji(cfg, 'seal')}   **weekly top grinder**`,
-      subtitle: 'top 2 weekly bounties',
+      title: `${getEmoji(cfg, 'seal')}   **weekly grinder event**`,
+      subtitle: 'top 2 bounties + 3 lucky roll prizes',
       body:
-        `${lb1}   **#1**  ·  **2,000,000** ${coin} *(10,000+ owo · 6,000+ h/b)*\n` +
-        `${lb2}   **#2**  ·  **1,200,000** ${coin} *(8,000+ owo · 5,000+ h/b)*\n\n` +
-        `**checking stats**\n` +
-        `· live top 10 board updates in <#1557389986071056424>\n` +
-        `· check yours anytime with \`-s w\` and \`-lb w\``,
+        `**leaderboard top 2** *(min 3,500+ rowo)*\n` +
+        `${lb1}   **#1 weekly**  ·  **1,500,000** ${coin} *(3,500+ rowo)*\n` +
+        `${lb2}   **#2 weekly**  ·  **1,000,000** ${coin} *(3,500+ rowo)*\n\n` +
+        `**3 lucky rolls (#3–#10 via \`w roll 10\`)** *(min 1,000+ rowo)*\n` +
+        `${lb3}   **1st roll**  ·  **250,000** ${coin}\n` +
+        `${wf}   **2nd roll**  ·  **150,000** ${coin}\n` +
+        `${wf}   **3rd roll**  ·  **100,000** ${coin}\n` +
+        `-# rolls on 1–2 (or repeats) reroll until landing on #3–#10\n\n` +
+        `**checking standings**\n` +
+        `· run \`w my owo l\` to register progress (\`-rowo\` for help)\n` +
+        `· run \`-lb w\` and tap **sort: rowo** ${est}  ·  or \`-s w\`\n` +
+        `· live top 10 updates in <#1557389986071056424>`,
       dividers: false,
       accentColor: getEmbedColor(cfg),
     });
   }
 
   const body =
-    `*Rewarding the Top 2 Weekly Grinders with Cowoncy bounties.*\n\n` +
-    `${lb1}   ***TOP 1***  ⋮  **2,000,000** ${coin} *(10,000+ OwO & 6,000+ Hunt/Battle)*\n` +
-    `${lb2}   ***TOP 2***  ⋮  **1,200,000** ${coin} *(8,000+ OwO & 5,000+ Hunt/Battle)*\n\n` +
-    `### ${noted}   ·   ***How To Check Weekly Stats***\n\n` +
-    `• ${yey}   Live weekly leaderboard with Top 10 grinders updates continuously in <#1557389986071056424>.\n` +
-    `• ${yey}   Check your weekly stats or rankings anytime with \`-s w\` and \`-lb w\`.\n\n` +
+    `*Weekly rewards based strictly on your **Registered OwO** (\`w my owo l\`) on the weekly leaderboard.*\n\n` +
+    `### ${lb1}   ·   ***Leaderboard Top 2 (Min 3,500 rOwO)***\n\n` +
+    `${lb1}   ***#1 Weekly***  ⋮  **1,500,000** ${coin} *(3,500+ rOwO)*\n` +
+    `${lb2}   ***#2 Weekly***  ⋮  **1,000,000** ${coin} *(3,500+ rOwO)*\n\n` +
+    `### ${lb3}   ·   ***3 Lucky Rolls on #3–#10 (Min 1,000 rOwO)***\n\n` +
+    `• Runs \`w roll 10\` three times after weekly reset — **1 & 2** *(and repeat picks)* are **rerolled** until landing on **#3–#10**:\n` +
+    `${lb3}   ***1st Roll***  ⋮  **250,000** ${coin} *(1,000+ rOwO)*\n` +
+    `${wf}   ***2nd Roll***  ⋮  **150,000** ${coin} *(1,000+ rOwO)*\n` +
+    `${wf}   ***3rd Roll***  ⋮  **100,000** ${coin} *(1,000+ rOwO)*\n\n` +
+    `### ${noted}   ·   ***How To Check Weekly Standings***\n\n` +
+    `• ${yey}   Use \`w my owo l\` to record **Registered OwO** (check \`-rowo\` if it stops counting).\n` +
+    `• ${yey}   Run \`-lb w\` and tap **Sort: rOwO** ${est}, or check \`-s w\` and <#1557389986071056424>.\n\n` +
     `${loopDivider(cfg)}`;
 
   return v2Panel({
-    title: spacedTitle(cfg, 'Weekly Top Grinder', 'crown'),
-    subtitle: spacedSubtitle(cfg, 'Top 2 Weekly Leaderboard & Stat Thresholds'),
-    body,
-    accentColor: getEmbedColor(cfg),
-  });
-}
-
-function buildGrinderDailyComponents(guild, cfg = null) {
-  cfg = cfg || DB.getConfig(guild.id);
-  const lb1  = getEmoji(cfg, 'lb1');
-  const lb2  = getEmoji(cfg, 'lb2');
-  const lb3  = getEmoji(cfg, 'lb3');
-  const wf   = getEmoji(cfg, 'whiteflame');
-  const coin = getEmoji(cfg, 'cowoncy');
-  const noted = getEmoji(cfg, 'noted');
-
-  if (isMinimalStyle(cfg)) {
-    return v2Panel({
-      title: `${getEmoji(cfg, 'seal')}   **daily grinders**`,
-      subtitle: 'top 5 daily bounties',
-      body:
-        `${lb1}   **#1**  ·  **500,000** ${coin} *(1,500+ owo · 1,000+ h/b)*\n` +
-        `${lb2}   **#2**  ·  **350,000** ${coin} *(1,300+ owo · 800+ h/b)*\n` +
-        `${lb3}   **#3**  ·  **250,000** ${coin} *(1,100+ owo · 600+ h/b)*\n` +
-        `\`04–05\`  **#4 & #5**  ·  **100,000** ${coin} *(400+ owo · 200+ h/b)*\n\n` +
-        `**checking stats**\n` +
-        `· use \`-s\` for stats · \`-lb\` for live daily standings`,
-      dividers: false,
-      accentColor: getEmbedColor(cfg),
-    });
-  }
-
-  const body =
-    `*Daily rewards for grinders placed in the Top 5 with verified OwO & Hunt/Battle stats.*\n\n` +
-    `${lb1}   ***TOP 1***  ⋮  **500,000** ${coin} *(1,500+ OwO & 1,000+ Hunt/Battle)*\n` +
-    `${lb2}   ***TOP 2***  ⋮  **350,000** ${coin} *(1,300+ OwO & 800+ Hunt/Battle)*\n` +
-    `${lb3}   ***TOP 3***  ⋮  **250,000** ${coin} *(1,100+ OwO & 600+ Hunt/Battle)*\n` +
-    `${wf}   ***TOP 4 & 5***  ⋮  **100,000** ${coin} *(400+ OwO & 200+ Hunt/Battle)*\n\n` +
-    `### ${noted}   ·   ***How To Check Your Stats***\n\n` +
-    `• Use \`-s\` in grind channels to view your OwO and Hunt/Battle stats.\n` +
-    `• Use \`-lb\` to check your live daily leaderboard position.\n\n` +
-    `${loopDivider(cfg)}`;
-
-  return v2Panel({
-    title: spacedTitle(cfg, 'Daily Grinders', 'kittybow'),
-    subtitle: spacedSubtitle(cfg, 'Top 5 Daily Leaderboard & Stat Thresholds'),
+    title: spacedTitle(cfg, 'Weekly Grinders Event', 'crown'),
+    subtitle: spacedSubtitle(cfg, 'Top 2 Bounties (3,500+ rOwO) & 3 Lucky Rolls (1,000+ rOwO)'),
     body,
     accentColor: getEmbedColor(cfg),
   });
@@ -906,29 +879,20 @@ function buildGrinderEventComponents(guild, cfg = null) {
   const plove    = getEmoji(cfg, 'plove');
   const wf       = getEmoji(cfg, 'whiteflame');
   const yey      = getEmoji(cfg, 'yey');
+  const est      = getEmoji(cfg, 'estimate');
   const scroll   = getEmoji(cfg, 'scroll');
   const crown    = getStyleEmoji(cfg, 'crown', 'softBunnyHeart');
   const minimal  = isMinimalStyle(cfg);
 
   if (minimal) {
     const introSection =
-      `**permanent owo grinders event**\n` +
-      `· use \`owo\`, \`owo hunt\`, and \`owo battle\` inside **${guild.name}** to rank up\n` +
-      `· switch channels every **10–15 minutes** to avoid an owo soft xp ban\n` +
+      `**permanent weekly grinders event**\n` +
+      `· register your owos with \`w my owo l\` in **${guild.name}** to rank up\n` +
+      `· switch channels every **10–15 minutes** (or pause briefly) if owo silent-bans (\`-rowo\`)\n` +
       `· questions? ask in <#1521930164597035088>`;
 
-    const dailySection = v2Section(
-      [`**daily rewards**  —  *top 5 grinders earn daily cowoncy*`],
-      makePanelButton({
-        style: ButtonStyle.Secondary,
-        label: 'daily rewards',
-        customId: 'grinderpanel:daily',
-        emojiStr: crown,
-      }).toJSON()
-    );
-
     const weeklySection = v2Section(
-      [`**weekly rewards**  —  *top 2 grinders earn weekly cowoncy*`],
+      [`**weekly rewards & lucky rolls**\n· #1–#2 earn **1.5m** / **1m** *(3,500+ rowo)* · 3 \`w roll 10\` picks from #3–#10 earn **250k** / **150k** / **100k** *(1,000+ rowo)*`],
       makePanelButton({
         style: ButtonStyle.Secondary,
         label: 'weekly rewards',
@@ -938,8 +902,9 @@ function buildGrinderEventComponents(guild, cfg = null) {
     );
 
     const lbSection =
-      `**leaderboard**\n` +
-      `· live boards update in <#1557389986071056424> — or use \`-lb\`, \`-s\`, & \`/profile\``;
+      `**leaderboard & weekly reset**\n` +
+      `· resets every **monday 00:00 pt** — run \`-lb w\` → **sort: rowo** ${est}, \`-s w\`, or \`/profile\`\n` +
+      `· live boards in <#1557389986071056424>`;
 
     const rulesBtn = makePanelButton({
       style: ButtonStyle.Danger,
@@ -956,33 +921,22 @@ function buildGrinderEventComponents(guild, cfg = null) {
 
     return v2Panel({
       title: `${getEmoji(cfg, 'seal')}   **owo grinders event**`,
-      subtitle: 'daily top 5 & weekly top 2 bounties',
-      sections: [introSection, dailySection, weeklySection, lbSection],
+      subtitle: 'weekly top 2 + 3 lucky rolls (#3–#10)',
+      sections: [introSection, weeklySection, lbSection],
       innerRows: [new ActionRowBuilder().addComponents(rulesBtn, logsBtn)],
       accentColor: getEmbedColor(cfg),
     });
   }
 
   const introSection =
-    `### ${plove}   ·   ***Permanent OwO Grinders Event***\n\n` +
-    `• **Town Members, get ready to grind!** The permanent **OwO Grinders Event** rewards the most dedicated grinders in **${guild.name}**.\n` +
-    `• Simply use \`owo\`, \`owo hunt\`, \`owo battle\`, and other OwO commands in the server to rack up your stats — the more you grind, the more you earn!\n` +
-    `• **Daily Rewards are for Top 5 Grinders** — tap the buttons below for full reward tiers & rules.\n` +
-    `• **Important:** Changing channels every **10–15 minutes** is necessary to avoid an OwO soft XP ban.\n` +
-    `• For any doubts or questions, refer to <#1521930164597035088>. Good luck and happy grinding!`;
-
-  const dailySection = v2Section(
-    [`### ${wf}   ·   ***Daily Rewards***\n*Top 5 daily grinders earn cowoncy — click button for full info.*`],
-    makePanelButton({
-      style: ButtonStyle.Secondary,
-      label: 'Daily Rewards',
-      customId: 'grinderpanel:daily',
-      emojiStr: crown,
-    }).toJSON()
-  );
+    `### ${plove}   ·   ***Permanent Weekly Grinders Event***\n\n` +
+    `• **Town Members, get ready to grind!** The permanent **Weekly Grinders Event** rewards dedicated **Registered OwO** grinders in **${guild.name}** *(daily grinder rewards are retired)*.\n` +
+    `• Use \`w my owo l\` before and after grinding so your **Registered OwO** progress counts toward the weekly board (run \`-rowo\` to see how it works).\n` +
+    `• **Important:** Switch channels every **10–15 minutes** (or take a quick break if OwO stops counting) to avoid a silent OwO ban.\n` +
+    `• Any questions? Ask in <#1521930164597035088>. Good luck and happy grinding!`;
 
   const weeklySection = v2Section(
-    [`### ${wf}   ·   ***Weekly Rewards***\n*Top 2 weekly grinders earn cowoncy — click button for full info.*`],
+    [`### ${wf}   ·   ***Weekly Rewards & Lucky Rolls***\n*#1 & #2 win 1.5M / 1M (3,500+ rOwO) · 3 \`w roll 10\` winners from #3–#10 win 250K / 150K / 100K (1,000+ rOwO).*`],
     makePanelButton({
       style: ButtonStyle.Secondary,
       label: 'Weekly Rewards',
@@ -992,8 +946,8 @@ function buildGrinderEventComponents(guild, cfg = null) {
   );
 
   const lbSection =
-    `### ${yey}   ·   ***Leaderboard & Good Luck***\n\n` +
-    `• Leaderboards are posted regularly in <#1557389986071056424> — or check anytime with \`-lb\`, \`-s\`, & \`/profile\`.\n` +
+    `### ${yey}   ·   ***Leaderboard & Weekly Reset***\n\n` +
+    `• Resets every **Monday at 00:00 PT** — check anytime in <#1557389986071056424>, or run \`-lb w\` *(tap **Sort: rOwO** ${est})*, \`-s w\`, & \`/profile\`.\n` +
     `• Read all rules before grinding — **may the best grinder win!**\n\n` +
     `${loopDivider(cfg)}`;
 
@@ -1013,10 +967,10 @@ function buildGrinderEventComponents(guild, cfg = null) {
   return v2Panel({
     bannerUrl: GRINDER_BANNER_URL,
     title: spacedTitle(cfg, 'OwO Grinders Event', 'kittybow'),
-    subtitle: spacedSubtitle(cfg, 'Permanent Daily Top 5 & Weekly Top 2 Bounties'),
-    sections: [introSection, dailySection, weeklySection, lbSection],
+    subtitle: spacedSubtitle(cfg, 'Weekly Top 2 Bounties & 3 Lucky Rolls (#3–#10)'),
+    sections: [introSection, weeklySection, lbSection],
     innerRows: [new ActionRowBuilder().addComponents(rulesBtn, logsBtn)],
-    footer: `Must read all rules above before participating · Good luck & happy grinding!`,
+    footer: `Weekly only · #1–#2 require 3,500+ rOwO · #3–#10 rolls require 1,000+ rOwO`,
     accentColor: getEmbedColor(cfg),
   });
 }
@@ -1025,8 +979,16 @@ async function handleGrinderPanelButton(interaction) {
   if (!interaction.guild) return;
   const action = interaction.customId.split(':')[1];
   const cfg = DB.getConfig(interaction.guild.id);
+  if (action === 'daily') {
+    const info = getEmoji(cfg, 'warn') || 'ℹ️';
+    const base = buildGrinderWeeklyComponents(interaction.guild, cfg);
+    return replyV2(
+      interaction,
+      [v2Notice(`${info}   Daily Grinder Rewards have ended — the **Grinders Event** is now **Weekly Only**.`, getEmbedColor(cfg))[0], ...base],
+      { ephemeral: true, allowedMentions: { parse: [] }, guildId: interaction.guild.id }
+    );
+  }
   const builders = {
-    daily: buildGrinderDailyComponents,
     weekly: buildGrinderWeeklyComponents,
     rules: buildGrinderRulesComponents,
   };
@@ -1291,6 +1253,8 @@ module.exports = {
   buildMonthlyEventComponents,
   buildBumpEventComponents,
   buildGrinderEventComponents,
+  buildGrinderWeeklyComponents,
+  buildGrinderRulesComponents,
   buildEconomyPanelComponents,
   handleHuntPanelButton,
   handleBumpPanelButton,

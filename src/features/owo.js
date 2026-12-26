@@ -2,10 +2,10 @@
 
 const { ComponentType } = require('discord.js');
 const DB = require('../../db');
-const { COLOR_WEEKLY, COLOR_MUTED, COLOR_SUCCESS } = require('../constants');
+const { OWNER_ID, COLOR_WEEKLY, COLOR_MUTED, COLOR_SUCCESS } = require('../constants');
 const {
   fmt, nf, fmtDuration, longSetTimeout, getEmoji, getStyleEmoji, isSoftStyle, isMinimalStyle, getBanner, getEmbedColor,
-  spacedTitle, spacedSubtitle, loopDivider, stripMarkdownEmphasis, reactWithCustomEmoji,
+  spacedTitle, spacedSubtitle, loopDivider, stripMarkdownEmphasis, reactWithCustomEmoji, parseEmojiObject,
   getPTDateParts, dayKey, todayKey, weekKey, listDayKeys, getStatRangeKeys,
   getCurrentPTMonday, getNextOwoResetAt, isMondayInPT,
 } = require('../utils');
@@ -362,6 +362,118 @@ async function runWeeklyOwoResetForGuild(client, guild, resetAt = Date.now()) {
   const prevWeek = dayKey({ y: prevMon.getUTCFullYear(), m: prevMon.getUTCMonth() + 1, d: prevMon.getUTCDate() });
   DB.pruneOwoWeeklyHandled(guild.id, [currentWeek, prevWeek]);
   DB.setConfigField(guild.id, 'owo_last_reset_week', currentWeek);
+
+  await sendWeeklyGrinderResetDm(client, guild, resetAt).catch(err =>
+    console.error(`[OwoWeekly] Failed sending owner grinder payout DM for ${guild.id}:`, err.message)
+  );
+}
+
+const LB_MONTH_ABBR = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+function buildWeeklyGrinderResetDmData(guild, resetAt = Date.now()) {
+  const cfg = DB.getConfig(guild.id);
+  const nowMon = getCurrentPTMonday(resetAt);
+  const prevMonDate = new Date(Date.UTC(nowMon.y, nowMon.m - 1, nowMon.d - 7));
+  const prevSunDate = new Date(Date.UTC(nowMon.y, nowMon.m - 1, nowMon.d - 1));
+  const prevMonParts = { y: prevMonDate.getUTCFullYear(), m: prevMonDate.getUTCMonth() + 1, d: prevMonDate.getUTCDate() };
+  const prevSunParts = { y: prevSunDate.getUTCFullYear(), m: prevSunDate.getUTCMonth() + 1, d: prevSunDate.getUTCDate() };
+
+  const startCmd = `-${LB_MONTH_ABBR[prevMonParts.m - 1]} ${prevMonParts.d}`;
+  const endCmd = `-${LB_MONTH_ABBR[prevSunParts.m - 1]} ${prevSunParts.d}`;
+  const lbCommand = `-lb ${startCmd} ${endCmd}`;
+  const lbRowoCommand = `-lb ${startCmd} ${endCmd} rowo`;
+  const prevWeekKeys = listDayKeys(prevMonParts, prevSunParts);
+
+  const userIds = new Set(DB.getVerifiedGrindUserIdsForDays(guild.id, prevWeekKeys));
+  const typedMap = DB.getAllGuildOwoCountsForKeys(guild.id, prevWeekKeys);
+  for (const uid of typedMap.keys()) userIds.add(uid);
+
+  const standings = [];
+  for (const uid of userIds) {
+    const v = DB.getVerifiedGrindSummaryForDays(guild.id, uid, prevWeekKeys);
+    const typed = typedMap.get(uid) || 0;
+    if ((v?.totalRegistered || 0) > 0) {
+      standings.push({
+        id: uid,
+        rowo: v.totalRegistered || 0,
+        sections: v.sectionCount || 0,
+        typed,
+      });
+    }
+  }
+  standings.sort((a, b) => b.rowo - a.rowo || b.typed - a.typed);
+
+  const est = getEmoji(cfg, 'estimate') || '📊';
+  const cw = getEmoji(cfg, 'cowoncy') || '🪙';
+  const ok = getEmoji(cfg, 'checkBlk') || '✅';
+  const no = getEmoji(cfg, 'cross') || '❌';
+  const top10 = standings.slice(0, 10);
+
+  const topLines = top10.length
+    ? top10.map((r, i) => {
+        const rank = i + 1;
+        let note;
+        if (rank === 1) {
+          note = r.rowo >= 3500 ? `${ok} **1.5M** ${cw}` : `${no} *below 3,500 rOwO*`;
+        } else if (rank === 2) {
+          note = r.rowo >= 3500 ? `${ok} **1M** ${cw}` : `${no} *below 3,500 rOwO*`;
+        } else {
+          note = r.rowo >= 1000 ? `${ok} *Roll eligible (1,000+)*` : `${no} *below 1,000 rOwO*`;
+        }
+        return `\`${String(rank).padStart(2, '0')}.\` <@${r.id}> — ${est} **${nf(r.rowo)}** rOwO · ${note}`;
+      }).join('\n')
+    : '*No verified Registered OwO sections recorded last week.*';
+
+  const startTs = Math.floor(Date.UTC(prevMonParts.y, prevMonParts.m - 1, prevMonParts.d, 12) / 1000);
+  const endTs = Math.floor(Date.UTC(prevSunParts.y, prevSunParts.m - 1, prevSunParts.d, 12) / 1000);
+  const weekRangeLabel = `<t:${startTs}:D> – <t:${endTs}:D>`;
+
+  const panels = v2Panel({
+    title: spacedTitle(cfg, 'Weekly Grinder Event Reset', 'crown'),
+    subtitle: spacedSubtitle(cfg, `${guild.name} · Payout Reminder`),
+    sections: [
+      `**Quick Leaderboard Commands**\n` +
+      `• Week: ${weekRangeLabel}\n` +
+      `• Command: \`${lbCommand}\` *(tap **Sort: rOwO**)*\n` +
+      `• Direct rOwO sort: \`${lbRowoCommand}\``,
+      `**Top 10 Registered OwO (${standings.length} grinders)**\n${topLines}\n\n` +
+      `-# #1: **1.5M** & #2: **1M** (min **3,500 rOwO**) · Run \`w roll 10\` 3x for **#3–#10** (**250K / 150K / 100K**, min **1,000 rOwO**, reroll 1–2/repeats)`,
+    ],
+    footer: `Weekly reset <t:${Math.floor(resetAt / 1000)}:f>`,
+    accentColor: COLOR_WEEKLY,
+  });
+
+  return {
+    lbCommand,
+    lbRowoCommand,
+    prevWeekKeys,
+    standings,
+    panels,
+  };
+}
+
+async function sendWeeklyGrinderResetDm(client, guild, resetAt = Date.now()) {
+  const cfg = DB.getConfig(guild.id);
+  const currentWeek = weekKey(resetAt);
+  if (cfg?.grinder_dm_last_week === currentWeek) return false;
+  if (cfg?.verified_grind_enabled === false) return false;
+
+  const ownerId = OWNER_ID || guild.ownerId;
+  if (!ownerId) return false;
+
+  const data = buildWeeklyGrinderResetDmData(guild, resetAt);
+  const hasGrinderSetup = Boolean(cfg?.panel_grinder_channel_id || cfg?.owolb_channel_id || cfg?.hunt_announce_channel_id);
+  if (!hasGrinderSetup && !data.standings.length) return false;
+
+  const owner = await client.users.fetch(ownerId).catch(() => null);
+  if (!owner) return false;
+
+  const sent = await sendV2(owner, data.panels, { allowedMentions: { parse: [] } }).catch(() => null);
+  if (!sent) return false;
+
+  DB.setConfigField(guild.id, 'grinder_dm_last_week', currentWeek);
+  console.log(`[OwoWeekly] Sent grinder payout DM to ${ownerId} for guild ${guild.id} (${data.lbCommand})`);
+  return true;
 }
 
 async function runOwoReset(client, resetAt = Date.now()) {
@@ -544,28 +656,45 @@ function clearOwoLbCache(guildId) {
   }
 }
 
-async function collectLeaderboardRows(guild, mode, customKeys = null) {
+function sortLeaderboardRows(rows, sortBy = 'owo') {
+  const list = [...(rows || [])];
+  if (sortBy === 'rowo') {
+    list.sort((a, b) =>
+      ((b.verified?.totalRegistered || 0) - (a.verified?.totalRegistered || 0))
+      || (b.owo - a.owo)
+      || ((b.hunt + b.battle) - (a.hunt + a.battle))
+    );
+  } else {
+    list.sort((a, b) =>
+      (b.owo - a.owo)
+      || ((b.verified?.totalRegistered || 0) - (a.verified?.totalRegistered || 0))
+      || ((b.hunt + b.battle) - (a.hunt + a.battle))
+    );
+  }
+  return list;
+}
+
+async function collectLeaderboardRows(guild, mode, customKeys = null, sortBy = 'owo') {
   const cfg = DB.getConfig(guild.id);
   const verifiedOn = cfg?.verified_grind_enabled !== false;
   const ck = mode === 'daterange'
     ? `${guild.id}:daterange:${(customKeys || []).join(',')}`
     : `${guild.id}:${mode}`;
   const cached = lbCache.get(ck);
-  if (cached && Date.now() - cached.at < 30_000) return cached.rows;
+  if (cached && Date.now() - cached.at < 30_000) return sortLeaderboardRows(cached.rows, sortBy);
 
   if (Date.now() - (lbMembersFetchedAt.get(guild.id) || 0) > 10 * 60 * 1000) {
     lbMembersFetchedAt.set(guild.id, Date.now());
     await guild.members.fetch().catch(() => {});
   }
 
-  const isHistorical = mode !== 'today' && verifiedOn;
   const keys  = customKeys || getStatRangeKeys(mode);
   const names = new Map();
   for (const m of guild.members.cache.values()) if (!m.user.bot) names.set(m.id, m.user.username);
   for (const r of [...DB.getOwoLeaderboard(guild.id), ...DB.getOwoWeeklyLeaderboard(guild.id)]) {
     if (!names.has(r.user_id)) names.set(r.user_id, r.user_name || r.username || r.user_id);
   }
-  if (isHistorical) {
+  if (verifiedOn) {
     for (const uid of DB.getVerifiedGrindUserIdsForDays(guild.id, keys)) {
       if (!names.has(uid)) names.set(uid, uid);
     }
@@ -574,7 +703,7 @@ async function collectLeaderboardRows(guild, mode, customKeys = null) {
   const rows = [];
   for (const [id, name] of names) {
     const t = DB.getStatsForDays(guild.id, id, keys);
-    const v = isHistorical ? DB.getVerifiedGrindSummaryForDays(guild.id, id, keys) : null;
+    const v = verifiedOn ? DB.getVerifiedGrindSummaryForDays(guild.id, id, keys) : null;
     if ((t.owo || 0) + (t.hunt || 0) + (t.battle || 0) > 0 || (v && v.sectionCount > 0)) {
       rows.push({
         id,
@@ -586,9 +715,8 @@ async function collectLeaderboardRows(guild, mode, customKeys = null) {
       });
     }
   }
-  rows.sort((a, b) => b.owo - a.owo || (b.hunt + b.battle) - (a.hunt + a.battle));
   lbCache.set(ck, { at: Date.now(), rows });
-  return rows;
+  return sortLeaderboardRows(rows, sortBy);
 }
 
 function lbDateLabel(mode, customKeys = null) {
@@ -598,14 +726,16 @@ function lbDateLabel(mode, customKeys = null) {
   return `<t:${ts(keys[0])}:D> – <t:${ts(keys[keys.length - 1])}:D>`;
 }
 
-function buildLeaderboardComponents(guildId, mode, rows, page, disabled = false, customKeys = null, highlightedUserId = null) {
-  const cfg        = DB.getConfig(guildId);
-  const minimal    = isMinimalStyle(cfg);
-  const isHistorical = mode !== 'today' && cfg?.verified_grind_enabled !== false;
-  const pageSize   = 8;
-  const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
-  const sum        = (k) => rows.reduce((a, r) => a + r[k], 0);
-  const rankIcons  = [
+function buildLeaderboardComponents(guildId, mode, rows, page, disabled = false, customKeys = null, highlightedUserId = null, sortBy = 'owo') {
+  const cfg          = DB.getConfig(guildId);
+  const minimal      = isMinimalStyle(cfg);
+  const verifiedOn   = cfg?.verified_grind_enabled !== false;
+  const activeSort   = verifiedOn && sortBy === 'rowo' ? 'rowo' : 'owo';
+  const showVerified = verifiedOn && (mode !== 'today' || activeSort === 'rowo');
+  const pageSize     = 8;
+  const totalPages   = Math.max(1, Math.ceil(rows.length / pageSize));
+  const sum          = (k) => rows.reduce((a, r) => a + r[k], 0);
+  const rankIcons    = [
     getEmoji(cfg, 'lb1'),
     getEmoji(cfg, 'lb2'),
     getEmoji(cfg, 'lb3'),
@@ -620,10 +750,22 @@ function buildLeaderboardComponents(guildId, mode, rows, page, disabled = false,
         const namePart = r.id === highlightedUserId
           ? (minimal ? `› **${r.name}** *(you)*` : `➤ ***${r.name}*** *(You)*`)
           : `**${r.name}**`;
-        if (!isHistorical) {
+        if (!showVerified) {
           return `${icon}   ${namePart}\n${minimal ? '·' : '›'} \`${nf(r.owo)}\` owo · \`${nf(r.hunt)}\` hunt · \`${nf(r.battle)}\` battle`;
         }
         const v = r.verified;
+        if (activeSort === 'rowo') {
+          if (v && v.sectionCount > 0) {
+            const secChips = v.sections.slice(0, 4).map(s => `+${nf(s.registered)}`).join(' · ');
+            const moreTxt = v.sections.length > 4 ? ` *+${v.sections.length - 4}*` : '';
+            return `${icon}   ${namePart}\n` +
+              `${minimal ? '·' : '›'} ${estIcon} **\`${nf(v.totalRegistered)}\` rOwO** · **${v.sectionCount}** sec` +
+              (secChips ? `\n-# ${secChips}${moreTxt}` : '') +
+              `\n${minimal ? '·' : '›'} \`${nf(r.owo)}\` typed owo · \`${nf(r.hunt)}\` hunt · \`${nf(r.battle)}\` battle`;
+          }
+          return `${icon}   ${namePart}\n` +
+            `${minimal ? '·' : '›'} ${estIcon} \`0\` rOwO · \`${nf(r.owo)}\` typed owo · \`${nf(r.hunt)}\` hunt · \`${nf(r.battle)}\` battle`;
+        }
         let vLine;
         if (v && v.sectionCount > 0) {
           const secChips = v.sections.slice(0, 4).map(s => `+${nf(s.registered)}`).join(' · ');
@@ -638,9 +780,20 @@ function buildLeaderboardComponents(guildId, mode, rows, page, disabled = false,
       }).join('\n\n')
     : (minimal ? 'no activity tracked yet' : `${getStyleEmoji(cfg, 'sparkle', 'softStarsTrio')}   No activity tracked yet.`);
 
-  const myRank = new ActionRowBuilder().addComponents(
+  const actionButtons = [
     new ButtonBuilder().setCustomId('lb_myrank').setLabel(minimal ? 'my rank' : 'My Rank').setStyle(ButtonStyle.Secondary).setDisabled(disabled),
-  );
+  ];
+  if (verifiedOn) {
+    const sortBtn = new ButtonBuilder()
+      .setCustomId('lb_sort')
+      .setLabel(activeSort === 'rowo' ? (minimal ? 'sort: owo' : 'Sort: OwO') : (minimal ? 'sort: rowo' : 'Sort: rOwO'))
+      .setStyle(activeSort === 'rowo' ? ButtonStyle.Primary : ButtonStyle.Secondary)
+      .setDisabled(disabled);
+    const estObj = parseEmojiObject(estIcon);
+    if (estObj) sortBtn.setEmoji(estObj);
+    actionButtons.push(sortBtn);
+  }
+  const myRank = new ActionRowBuilder().addComponents(...actionButtons);
   const nav = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId('lb_first').setLabel(minimal ? '«' : '⏮').setStyle(ButtonStyle.Secondary).setDisabled(disabled || page === 0),
     new ButtonBuilder().setCustomId('lb_prev').setLabel(minimal ? '‹' : '◀').setStyle(ButtonStyle.Secondary).setDisabled(disabled || page === 0),
@@ -650,7 +803,7 @@ function buildLeaderboardComponents(guildId, mode, rows, page, disabled = false,
   );
 
   let verifiedHeaderLine = '';
-  if (isHistorical) {
+  if (showVerified) {
     let vTotal = 0, vSec = 0;
     for (const r of rows) {
       if (!r.verified) continue;
@@ -665,8 +818,8 @@ function buildLeaderboardComponents(guildId, mode, rows, page, disabled = false,
   if (minimal) {
     const inner = [
       v2Text(
-        `${getEmoji(cfg, 'seal')}   **${LB_TITLES[mode].toLowerCase()} leaderboard**\n` +
-        `-# **${isHistorical ? 'typed' : 'totals'}**  ·  \`${nf(sum('owo'))}\` owo · \`${nf(sum('hunt'))}\` hunt · \`${nf(sum('battle'))}\` battle` +
+        `${getEmoji(cfg, 'seal')}   **${LB_TITLES[mode].toLowerCase()} leaderboard**${activeSort === 'rowo' ? '  ·  *sorted by rowo*' : ''}\n` +
+        `-# **${showVerified ? 'typed' : 'totals'}**  ·  \`${nf(sum('owo'))}\` owo · \`${nf(sum('hunt'))}\` hunt · \`${nf(sum('battle'))}\` battle` +
         verifiedHeaderLine +
         `\n-# **date**  ·  ${lbDateLabel(mode, customKeys)}`
       ),
@@ -686,8 +839,8 @@ function buildLeaderboardComponents(guildId, mode, rows, page, disabled = false,
   }
   inner.push(
     v2Text(
-      `## ${spacedTitle(cfg, `${LB_TITLES[mode]} Leaderboard`, 'crown')}\n` +
-      `> **${isHistorical ? 'Typed' : 'Totals'}** ⋮ \`${nf(sum('owo'))}\` owo · \`${nf(sum('hunt'))}\` hunt · \`${nf(sum('battle'))}\` battle` +
+      `## ${spacedTitle(cfg, `${LB_TITLES[mode]} Leaderboard${activeSort === 'rowo' ? ' · rOwO' : ''}`, 'crown')}\n` +
+      `> **${showVerified ? 'Typed' : 'Totals'}** ⋮ \`${nf(sum('owo'))}\` owo · \`${nf(sum('hunt'))}\` hunt · \`${nf(sum('battle'))}\` battle` +
       verifiedHeaderLine +
       `\n> **Date** ⋮ ${lbDateLabel(mode, customKeys)}`
     ),
@@ -701,15 +854,17 @@ function buildLeaderboardComponents(guildId, mode, rows, page, disabled = false,
   return [v2Container(inner, getEmbedColor(cfg)), nav.toJSON()];
 }
 
-async function sendOwoLeaderboard(message, mode = 'today', customKeys = null) {
-  const rows       = await collectLeaderboardRows(message.guild, mode, customKeys);
+async function sendOwoLeaderboard(message, mode = 'today', customKeys = null, initialSortBy = 'owo') {
+  const verifiedOn = DB.getConfig(message.guild.id)?.verified_grind_enabled !== false;
+  let sortBy       = verifiedOn && initialSortBy === 'rowo' ? 'rowo' : 'owo';
+  let rows         = await collectLeaderboardRows(message.guild, mode, customKeys, sortBy);
   const totalPages = Math.max(1, Math.ceil(rows.length / 8));
   let page = 0;
   let highlightedUserId = null;
 
   const sent = await sendV2(
     message.channel,
-    buildLeaderboardComponents(message.guild.id, mode, rows, page, false, customKeys, highlightedUserId),
+    buildLeaderboardComponents(message.guild.id, mode, rows, page, false, customKeys, highlightedUserId, sortBy),
     { allowedMentions: { parse: [] } }
   );
   if (!sent) return;
@@ -723,29 +878,32 @@ async function sendOwoLeaderboard(message, mode = 'today', customKeys = null) {
       }
       page = Math.floor(idx / 8);
       highlightedUserId = i.user.id;
-      await i.update(v2Payload(buildLeaderboardComponents(message.guild.id, mode, rows, page, false, customKeys, highlightedUserId), { allowedMentions: { parse: [] } })).catch(() => {});
-      const verifiedOn = DB.getConfig(message.guild.id)?.verified_grind_enabled !== false;
-      const v = mode !== 'today' && verifiedOn ? rows[idx].verified : null;
+      await i.update(v2Payload(buildLeaderboardComponents(message.guild.id, mode, rows, page, false, customKeys, highlightedUserId, sortBy), { allowedMentions: { parse: [] } })).catch(() => {});
+      const v = verifiedOn ? rows[idx].verified : null;
       const vPart = v && v.sectionCount > 0
-        ? ` | ${nf(v.totalRegistered)} verified (${v.sectionCount} sections)`
+        ? ` | ${nf(v.totalRegistered)} rOwO (${v.sectionCount} sections)`
         : '';
       return i.followUp({
-        content: `You're **#${idx + 1}** of ${rows.length} — \`${nf(rows[idx].owo)}\` ${mode !== 'today' && verifiedOn ? 'typed ' : ''}owo · \`${nf(rows[idx].hunt)}\` hunt · \`${nf(rows[idx].battle)}\` battle${vPart}`,
+        content: `You're **#${idx + 1}** of ${rows.length} (${sortBy === 'rowo' ? 'rOwO order' : 'OwO order'}) — \`${nf(rows[idx].owo)}\` ${mode !== 'today' && verifiedOn ? 'typed ' : ''}owo · \`${nf(rows[idx].hunt)}\` hunt · \`${nf(rows[idx].battle)}\` battle${vPart}`,
         ephemeral: true,
       }).catch(() => {});
     }
     if (i.user.id !== message.author.id) {
-      return i.reply({ content: "This isn't your leaderboard — run `-lb` to page your own.", ephemeral: true }).catch(() => {});
+      return i.reply({ content: "This isn't your leaderboard — run `-lb` to sort or page your own.", ephemeral: true }).catch(() => {});
     }
-    if (i.customId === 'lb_first') page = 0;
+    if (i.customId === 'lb_sort') {
+      sortBy = sortBy === 'rowo' ? 'owo' : 'rowo';
+      rows = sortLeaderboardRows(rows, sortBy);
+      page = 0;
+    } else if (i.customId === 'lb_first') page = 0;
     else if (i.customId === 'lb_prev') page = Math.max(0, page - 1);
     else if (i.customId === 'lb_next') page = Math.min(totalPages - 1, page + 1);
     else if (i.customId === 'lb_last') page = totalPages - 1;
-    await i.update(v2Payload(buildLeaderboardComponents(message.guild.id, mode, rows, page, false, customKeys, highlightedUserId), { allowedMentions: { parse: [] } })).catch(() => {});
+    await i.update(v2Payload(buildLeaderboardComponents(message.guild.id, mode, rows, page, false, customKeys, highlightedUserId, sortBy), { allowedMentions: { parse: [] } })).catch(() => {});
   });
 
   collector.on('end', () => {
-    sent.edit(v2Payload(buildLeaderboardComponents(message.guild.id, mode, rows, page, true, customKeys, highlightedUserId), { allowedMentions: { parse: [] } })).catch(() => {});
+    sent.edit(v2Payload(buildLeaderboardComponents(message.guild.id, mode, rows, page, true, customKeys, highlightedUserId, sortBy), { allowedMentions: { parse: [] } })).catch(() => {});
   });
 }
 
@@ -1173,10 +1331,15 @@ module.exports = {
   scheduleOwoWeeklyExpiry,
   handleOwOVerificationMessage,
   sendStatsCard,
+  sortLeaderboardRows,
+  collectLeaderboardRows,
+  buildLeaderboardComponents,
   sendOwoLeaderboard,
   clearOwoLbCache,
   buildOwoHelpComponents,
   buildRegisteredOwoHelpComponents,
+  buildWeeklyGrinderResetDmData,
+  sendWeeklyGrinderResetDm,
   runDailyOwoCheck,
   buildDailyCheckPanel,
   runWeeklyOwoCheck,

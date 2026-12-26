@@ -1220,7 +1220,7 @@ function buildSlashCommands(cfg = null) {
     )
     .addSubcommand(s => s
       .setName('grinder-event')
-      .setDescription('Post the OwO Grinders Event panel with Daily, Weekly & Rules buttons')
+      .setDescription('Post the Weekly OwO Grinders Event panel with Weekly Rewards & Rules buttons')
       .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
     )
     .addSubcommand(s => s

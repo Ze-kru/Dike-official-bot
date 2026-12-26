@@ -205,9 +205,11 @@ async function handlePrefixCommand(client, message, cfg) {
   }
 
   if (command === 'lb') {
-    const a = (args[0] || '').toLowerCase();
     const rawLine = args.join(' ');
-    const dateTokens = [...rawLine.matchAll(/-([a-z]+)\s+(\d{1,2})/gi)].map(m => {
+    const sortBy = /(?:^|\s)(?:-?rowo|reg(?:istered)?)(?:\s|$)/i.test(rawLine) ? 'rowo' : 'owo';
+    const cleanArgs = args.filter(x => !/^(?:-?rowo|reg(?:istered)?)$/i.test(x));
+    const a = (cleanArgs[0] || '').toLowerCase();
+    const dateTokens = [...cleanArgs.join(' ').matchAll(/-([a-z]+)\s+(\d{1,2})/gi)].map(m => {
       const monthNum = MONTHS[m[1].toLowerCase()];
       const dayNum   = parseInt(m[2], 10);
       return monthNum && dayNum >= 1 && dayNum <= 31 ? { month: monthNum, day: dayNum } : null;
@@ -215,16 +217,22 @@ async function handlePrefixCommand(client, message, cfg) {
 
     if (dateTokens.length >= 1) {
       const today      = getPTDateParts();
-      const year       = today.y;
+      const todayStr   = dayKey(today);
       const startT     = dateTokens[0];
       const endT       = dateTokens[1] || startT;
-      const startParts = { y: year, m: startT.month, d: startT.day };
-      let   endParts   = { y: year, m: endT.month,   d: endT.day };
-      if (dayKey(endParts) > dayKey(today)) endParts = today;
+
+      let startYear = today.y;
+      if (dayKey({ y: startYear, m: startT.month, d: startT.day }) > todayStr) {
+        startYear -= 1;
+      }
+      const startParts = { y: startYear, m: startT.month, d: startT.day };
+      const endYear    = endT.month < startT.month ? startYear + 1 : startYear;
+      let   endParts   = { y: endYear, m: endT.month, d: endT.day };
+      if (dayKey(endParts) > todayStr) endParts = today;
       if (dayKey(startParts) > dayKey(endParts)) {
         return sendV2(message.channel, v2Notice('❌ Start date must be before or equal to the end date.'));
       }
-      return sendOwoLeaderboard(message, 'daterange', listDayKeys(startParts, endParts));
+      return sendOwoLeaderboard(message, 'daterange', listDayKeys(startParts, endParts), sortBy);
     }
 
     let lbMode = 'today';
@@ -238,10 +246,10 @@ async function handlePrefixCommand(client, message, cfg) {
       lbMode = 'lastmonth';
     } else if (a && !['d', 'day', 'daily', 'today'].includes(a)) {
       return sendV2(message.channel, v2Notice(
-        `❌ Usage: \`${PREFIX}lb\` (daily) · \`${PREFIX}lb y\` (yesterday) · \`${PREFIX}lb w\` (weekly) · \`${PREFIX}lb m\` (monthly) · \`${PREFIX}lb -oct 8\``
+        `❌ Usage: \`${PREFIX}lb\` (daily) · \`${PREFIX}lb y\` (yesterday) · \`${PREFIX}lb w\` (weekly) · \`${PREFIX}lb m\` (monthly) · \`${PREFIX}lb -oct 8 [rowo]\``
       ));
     }
-    return sendOwoLeaderboard(message, lbMode);
+    return sendOwoLeaderboard(message, lbMode, null, sortBy);
   }
 
   if (command === 'ps') {

@@ -60,7 +60,7 @@ const PLAYER_CATEGORIES = [
     summary: 'Personal stats & server leaderboards',
     commands: [
       { name: `${PREFIX}s  ·  ${PREFIX}s w  ·  ${PREFIX}s m`, desc: 'View your daily, weekly, or monthly OwO, Registered OwO, Hunt & Battle stats.' },
-      { name: `${PREFIX}lb  ·  ${PREFIX}lb y · w · m`, desc: 'Today\'s, yesterday\'s, weekly, or monthly server leaderboard with a My Rank button.' },
+      { name: `${PREFIX}lb  ·  ${PREFIX}lb y · w · m [rowo]`, desc: 'Server leaderboards with My Rank & Sort: rOwO toggle buttons.' },
       { name: `${PREFIX}lb -oct 8  (or range -oct 8 -oct 15)`, desc: 'View a single date or custom date range leaderboard.' },
       { name: 'w my owo l', desc: 'Start or finish a Verified OwO Grind section using your OwO registered total.' },
       { name: `${PREFIX}rowo`, desc: 'Troubleshooting guide for Registered OwO payouts & silent OwO bans.' },
