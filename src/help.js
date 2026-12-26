@@ -23,7 +23,7 @@ const PLAYER_CATEGORIES = [
     commands: [
       { name: `${PREFIX}help  ·  /help`, desc: 'Open this interactive command list.' },
       { name: `/profile  (or ${PREFIX}profile · ${PREFIX}p)`, desc: 'View your personal Level, 60-day OwOs, Lifetime Server OwO, donor/boost perks, and Ping & gradient roles.' },
-      { name: `/level view · /level leaderboard  (or ${PREFIX}lvl · ${PREFIX}lvl lb)`, desc: 'Check 100-level message progress, progress bar, or server level rankings.' },
+      { name: `/level view [user] · /level leaderboard  (or ${PREFIX}lvl [@user|id] · ${PREFIX}lvl lb)`, desc: 'Check 100-level Dike progress (for yourself or any player), progress bar, or rankings.' },
       { name: `/earnings [user]  (or ${PREFIX}earnings)`, desc: 'Check how much cowoncy you earned from server payout channels.' },
       { name: `${PREFIX}owo`, desc: 'Learn how `owo` / `uwu` tracking counts toward daily and weekly rewards.' },
       { name: `${PREFIX}rowo`, desc: 'Learn how Registered OwO (`w my owo l`), payouts & silent OwO bans work.' },

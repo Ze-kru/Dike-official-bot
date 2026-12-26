@@ -159,7 +159,14 @@ async function handlePrefixCommand(client, message, cfg) {
     if (['lb', 'top', 'leaderboard'].includes(subArg)) {
       return handleLevelLeaderboardReply(message);
     }
-    const targetUser = message.mentions.users.first() || message.author;
+    let targetUser = message.mentions.users.first() || null;
+    if (!targetUser && args[0]) {
+      const idMatch = String(args[0]).match(/^(?:<@!?(\d{17,20})>|(\d{17,20}))$/);
+      if (idMatch) {
+        targetUser = await client.users.fetch(idMatch[1] || idMatch[2]).catch(() => null);
+      }
+    }
+    targetUser = targetUser || message.author;
     const targetMember = targetUser.id === message.author.id
       ? message.member
       : await message.guild.members.fetch(targetUser.id).catch(() => null);

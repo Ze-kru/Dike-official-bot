@@ -7,6 +7,7 @@ const { fmt, getEmoji, getEmbedColor, parseEmojiObject, todayKey, getStatRangeKe
 const { getDonationTiers } = require('./donations');
 const { buildEarningsBody } = require('./earnings');
 const { buildEconomySectionBody } = require('./economy');
+const { getMemberLevelSnapshot } = require('./leveling');
 const { hasServerTag } = require('./vanityTag');
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle,
@@ -182,6 +183,7 @@ function buildWhoisComponents(guild, targetUser, member, tab = 'overview', disab
       getStatRangeKeys('week'),
       getStatRangeKeys('month')
     );
+    const lvlSnap = getMemberLevelSnapshot(guild.id, targetUser.id);
 
     if (minimal) {
       body =
@@ -190,7 +192,8 @@ function buildWhoisComponents(guild, targetUser, member, tab = 'overview', disab
         (joinedUnix
           ? `**joined**  ·  <t:${joinedUnix}:d> *(${formatAgeDetailed(Date.now() - member.joinedTimestamp)} ago)*\n`
           : '**joined**  ·  *not in server*\n') +
-        `**booster**  ·  ${boostLine}   |   **server tag**  ·  ${tagEquipped}\n\n` +
+        `**booster**  ·  ${boostLine}   |   **server tag**  ·  ${tagEquipped}\n` +
+        `**dike level**  ·  **lv.${lvlSnap.level}** *(${fmt(lvlSnap.count)} eligible msgs)*\n\n` +
         `**messages sent**\n` +
         `· **today**  —  \`${fmt(msgStats.today)}\`   |   **week**  —  \`${fmt(msgStats.week)}\`\n` +
         `· **month**  —  \`${fmt(msgStats.month)}\`   |   **total**  —  \`${fmt(msgStats.total)}\``;
@@ -201,7 +204,8 @@ function buildWhoisComponents(guild, targetUser, member, tab = 'overview', disab
         (joinedUnix
           ? `**Joined** · <t:${joinedUnix}:d> *(${formatAgeDetailed(Date.now() - member.joinedTimestamp)} ago)*\n`
           : '**Joined** · *Not in server*\n') +
-        `**Booster** · ${boostLine}   |   **Server Tag** · ${tagEquipped}\n\n` +
+        `**Booster** · ${boostLine}   |   **Server Tag** · ${tagEquipped}\n` +
+        `**Dike Level** · **Lv.${lvlSnap.level}** *(${fmt(lvlSnap.count)} eligible msgs)*\n\n` +
         `**Messages Sent**\n` +
         `**Today** · \`${fmt(msgStats.today)}\`   |   **This Week** · \`${fmt(msgStats.week)}\`\n` +
         `**This Month** · \`${fmt(msgStats.month)}\`   |   **Total** · \`${fmt(msgStats.total)}\``;

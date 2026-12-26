@@ -341,7 +341,7 @@ function buildRulesComponents(guild, cfg = null) {
     const claimSection =
       `**claim rules**\n` +
       `\`01.\` reach **lv.5+** in owo to claim prizes\n` +
-      `\`02.\` at least **50 messages** in server *(\`/profile\` or \`/level\`)*\n` +
+      `\`02.\` reach **lv.1+** in **dike** *(\`/profile\`, \`/level view\`, or \`-lvl\`)*\n` +
       `\`03.\` server join age must be at least **3 days**\n` +
       `\`04.\` alt or duplicate accounts are not allowed\n` +
       `\`05.\` open a ticket in <#1518260962711572480> within **12h** to claim\n` +
@@ -385,7 +385,7 @@ function buildRulesComponents(guild, cfg = null) {
   const claimSection =
     `### ${ticket}   ·   ***Claim Rules***\n\n` +
     `• **1.** Reach **Level 5+** in **OwO** to claim any prizes.\n` +
-    `• **2.** Send at least **50 messages** in the server (\`/profile\` or \`/level\`).\n` +
+    `• **2.** Reach **Level 1+** in **Dike** (\`/profile\`, \`/level view\`, or \`-lvl\`).\n` +
     `• **3.** Your server join age must be at least **3 days**.\n` +
     `• **4.** Alt or duplicate accounts are not allowed to enter.\n` +
     `• **5.** Winners must create a ticket in <#1518260962711572480> within **12 hours** to claim.\n` +
