@@ -2,10 +2,10 @@
 
 const DB = require('../../db');
 const { COMPONENTS_V2_FLAG } = require('../constants');
-const { getEmoji, getStyleEmoji, isSoftStyle, isMinimalStyle, getBanner, getEmbedColor, loopDivider } = require('../utils');
+const { getEmoji, getStyleEmoji, isSoftStyle, isMinimalStyle, getBanner, getEmbedColor, spacedTitle, spacedSubtitle, loopDivider } = require('../utils');
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle,
-  v2Container, v2Text, v2Separator, v2Panel, v2Notice, v2Payload, themeV2,
+  v2Container, v2Text, v2Separator, v2Media, v2Panel, v2Notice, v2Payload, themeV2,
 } = require('../v2');
 
 const DEFAULT_SELF_ROLES = {
@@ -26,7 +26,7 @@ const DEFAULT_SELF_ROLES = {
     { roleId: '1526474183029162054', desc: 'OwO bot update notifications', emojiKey: 'updates' },
     { roleId: '1555155923037716530', desc: 'Mini-game notifications', emojiKey: 'minigame' },
   ],
-  exclusiveTitle: 'U donator and booster',
+  exclusiveTitle: '1M+ Donator & Booster Gradient Roles',
   requiredRoleIds: ['1523985916950089738', '1523966885333438464'],
   exclusives: [
     { roleId: '1562003458557743134' },
@@ -40,9 +40,14 @@ const DEFAULT_SELF_ROLES = {
 function getSelfRolesConfig(guildId) {
   const cfg = DB.getConfig(guildId);
   if (cfg?.self_roles) {
+    const rawExTitle = cfg.self_roles.exclusiveTitle;
+    const exclusiveTitle = (!rawExTitle || /^u donator and booster$/i.test(String(rawExTitle).trim()))
+      ? DEFAULT_SELF_ROLES.exclusiveTitle
+      : rawExTitle;
     return {
       ...DEFAULT_SELF_ROLES,
       ...cfg.self_roles,
+      exclusiveTitle,
       pings: Array.isArray(cfg.self_roles.pings) ? cfg.self_roles.pings : DEFAULT_SELF_ROLES.pings,
       exclusives: Array.isArray(cfg.self_roles.exclusives) ? cfg.self_roles.exclusives : DEFAULT_SELF_ROLES.exclusives,
       requiredRoleIds: Array.isArray(cfg.self_roles.requiredRoleIds) ? cfg.self_roles.requiredRoleIds : DEFAULT_SELF_ROLES.requiredRoleIds,
@@ -144,15 +149,24 @@ function chunkButtons(buttons, size = 5) {
   return rows;
 }
 
+function countV2Components(items) {
+  let count = 0;
+  for (const item of items || []) {
+    if (!item || typeof item !== 'object') continue;
+    count += 1;
+    if (Array.isArray(item.components)) count += countV2Components(item.components);
+    if (item.accessory) count += countV2Components([item.accessory]);
+    if (Array.isArray(item.items)) count += item.items.length;
+  }
+  return count;
+}
+
 function buildSelfRolesComponents(guildId) {
-  const cfg   = DB.getConfig(guildId);
-  const sr    = getSelfRolesConfig(guildId);
-  const soft  = isSoftStyle(cfg);
+  const cfg     = DB.getConfig(guildId);
+  const sr      = getSelfRolesConfig(guildId);
+  const soft    = isSoftStyle(cfg);
   const minimal = isMinimalStyle(cfg);
-  const color = (soft || minimal)
-    ? (cfg?.embed_color ?? getEmbedColor(cfg))
-    : (sr.accentColor ?? cfg?.embed_color ?? 3050495);
-  const top   = [];
+  const color   = getEmbedColor(cfg);
 
   const hasSoftOverride = soft && cfg?.banners_softwhite
     && Object.prototype.hasOwnProperty.call(cfg.banners_softwhite, 'roles');
@@ -161,26 +175,26 @@ function buildSelfRolesComponents(guildId) {
     : minimal
       ? getBanner(cfg, 'roles')
       : (getBanner(cfg, 'roles') || sr.bannerUrl);
-  if (bannerUrl) {
-    top.push(v2Container([
-      { type: 12, items: [{ media: { url: bannerUrl } }] },
-    ], color));
-  }
 
-  // ── Section 1: Pings (Multi-toggle) ───────────────────────────
+  const rolesIcon = getEmoji(cfg, 'roles');
+  const bellIcon  = getEmoji(cfg, 'bell');
+  const sp        = getStyleEmoji(cfg, 'sparkle', 'softFlare');
+
+  // ── Ping Roles Section ────────────────────────────────────────
+  let pingText = null;
+  let pingRows = [];
   if (sr.pings.length) {
-    const hdrL = getStyleEmoji(cfg, 'swirlL', 'softBowSatin');
-    const hdrM = getStyleEmoji(cfg, 'ribbonW', 'softBunnyHeart');
-    const hdrR = getStyleEmoji(cfg, 'twinkle', 'softStarsTrio');
-    top.push(v2Text(
-      minimal
-        ? `${getEmoji(cfg, 'bell')}   **${sr.pingsTitle || 'Pings'}**`
-        : `### ${hdrL}   ${hdrM}   ·   ***${sr.pingsTitle || 'Pings'}***   ${hdrR}`
-    ));
+    const pingTitle = sr.pingsTitle || 'Pings';
+    const pingHeading = minimal
+      ? `${bellIcon}   **${pingTitle.toLowerCase()}**  ·  *tap to toggle*`
+      : `### ${getStyleEmoji(cfg, 'swirlL', 'softBowSatin')}   ${getStyleEmoji(cfg, 'ribbonW', 'softBunnyHeart')}   ·   ***${pingTitle}***   ${getStyleEmoji(cfg, 'twinkle', 'softStarsTrio')}`;
 
-    const pingLines = sr.pings.map((p, i) =>
-      `\`${padNum(i)}.\`   ${resolveRoleEmojiString(p, cfg)}   ${minimal ? '—' : '⋮'}   ${minimal ? p.desc.toLowerCase() : p.desc}`
-    ).join('\n');
+    const pingLines = sr.pings.map((p, i) => {
+      const emj = resolveRoleEmojiString(p, cfg);
+      return minimal
+        ? `\`${padNum(i)}.\`  ${emj}  <@&${p.roleId}>  —  *${p.desc.toLowerCase()}*`
+        : `\`${padNum(i)}.\`   ${emj}   <@&${p.roleId}>  ⋮  ${p.desc}`;
+    }).join('\n');
 
     const pingButtons = sr.pings.slice(0, 25).map((p, i) => {
       const btn = new ButtonBuilder()
@@ -188,64 +202,120 @@ function buildSelfRolesComponents(guildId) {
         .setStyle(ButtonStyle.Secondary);
       const emj = resolveButtonEmoji(p, cfg);
       if (emj) btn.setEmoji(emj);
-      else btn.setLabel(`${padNum(i)}.`);
+      else btn.setLabel(`${padNum(i)}`);
       return btn;
     });
 
-    top.push(v2Container([
-      v2Text(
-        minimal
-          ? `${pingLines}\n\n-# toggle anytime in \`/profile\` (\`-p\`) → **settings**`
-          : `${pingLines}\n\n*Toggleable anytime inside \`/profile\` (\`-p\`) → **Settings**.*\n\n${loopDivider(cfg)}`
-      ),
-      v2Separator(true, 1),
-      ...chunkButtons(pingButtons, 5),
-    ], color));
+    pingText = `${pingHeading}\n\n${pingLines}`;
+    pingRows = chunkButtons(pingButtons, 5);
   }
 
-  // ── Section 2: Exclusive / Gradient Roles ─────────────────────
+  // ── Exclusive / Gradient Roles Section ────────────────────────
+  let exclText = null;
+  let exclRows = [];
   if (sr.exclusives.length) {
-    const exL = getStyleEmoji(cfg, 'dagger', 'softBowFluffy');
-    const exR = getStyleEmoji(cfg, 'starOut', 'softStarGlow');
-    top.push(v2Text(
-      minimal
-        ? `${getEmoji(cfg, 'roles')}   **${sr.exclusiveTitle || 'U donator and booster'}**`
-        : `### ${exL}   ·   ***${sr.exclusiveTitle || 'U donator and booster'}***   ${exR}`
-    ));
-
-    const wingL   = getStyleEmoji(cfg, 'wingL', 'softWingSmL');
-    const wingR   = getStyleEmoji(cfg, 'wingR', 'softWingSmR');
-    const starOut = minimal ? getEmoji(cfg, 'starOut') : getStyleEmoji(cfg, 'starOut', 'softHeartPearl');
+    const exclTitle = sr.exclusiveTitle || '1M+ Donator & Booster Gradient Roles';
+    const starOut   = minimal ? getEmoji(cfg, 'starOut') : getStyleEmoji(cfg, 'starOut', 'softHeartPearl');
+    const wingL     = getStyleEmoji(cfg, 'wingL', 'softWingSmL');
+    const wingR     = getStyleEmoji(cfg, 'wingR', 'softWingSmR');
+    const exclHeading = minimal
+      ? `${rolesIcon}   **${exclTitle.toLowerCase()}**  ·  *pick one*`
+      : `### ${getStyleEmoji(cfg, 'dagger', 'softBowFluffy')}   ·   ***${exclTitle}***   ${getStyleEmoji(cfg, 'starOut', 'softStarGlow')}`;
 
     const reqLine = minimal
       ? (sr.requiredRoleIds.length
-          ? `${sr.requiredRoleIds.map(id => `<@&${id}>`).join('  /  ')}\n-# pick one role — clicking again removes it, choosing another swaps it`
-          : `-# pick one role — clicking again removes it, choosing another swaps it`)
+          ? `-# requires ${sr.requiredRoleIds.map(id => `<@&${id}>`).join(' or ')} · tap again to remove`
+          : `-# pick one role · tap again to remove or swap`)
       : (sr.requiredRoleIds.length
-          ? `${wingL}  ${sr.requiredRoleIds.map(id => `<@&${id}>`).join('   /   ')}  ${wingR}\n*Pick one role — clicking again removes it, choosing another swaps it.*`
+          ? `${wingL}  ${sr.requiredRoleIds.map(id => `<@&${id}>`).join('   /   ')}  ${wingR}\n*Pick one colour role — clicking again removes it, choosing another swaps it.*`
           : `${wingL}  *Pick one role*  ${wingR}\n*Clicking again removes it, choosing another swaps it.*`);
 
     const exclLines = sr.exclusives.map((e, i) =>
       minimal
-        ? `\`${padNum(i)}.\`   —   <@&${e.roleId}>`
+        ? `\`${padNum(i)}.\`  —  <@&${e.roleId}>`
         : `\`${padNum(i)}.\`   ${starOut}   ⋮   <@&${e.roleId}>`
     ).join('\n');
 
     const exclButtons = sr.exclusives.slice(0, 25).map((e, i) =>
       new ButtonBuilder()
         .setCustomId(`sr_excl_${e.roleId}`)
-        .setLabel(`${padNum(i)}.`)
+        .setLabel(padNum(i))
         .setStyle(ButtonStyle.Secondary)
     );
 
-    top.push(v2Container([
-      v2Text(`${reqLine}\n\n${exclLines}`),
-      v2Separator(true, 1),
-      ...chunkButtons(exclButtons, 5),
-    ], color));
+    exclText = `${exclHeading}\n${reqLine}\n\n${exclLines}`;
+    exclRows = chunkButtons(exclButtons, 5);
   }
 
-  return themeV2(top, guildId);
+  // ── Unified Panel Assembly ────────────────────────────────────
+  const headerText = minimal
+    ? `${rolesIcon}   **self roles**\n-# notification pings & exclusive gradient perks`
+    : `## ${spacedTitle(cfg, 'Self-Roles', 'roles')}\n> ${spacedSubtitle(cfg, 'Notification Pings & Exclusive Perks')}`;
+
+  const footerLine = minimal
+    ? `-# customize anytime in \`/profile\` (\`-p\`) → **settings** & **perk**`
+    : `-# ${sp} Customize anytime inside \`/profile\` (\`-p\`) → **Settings** & **Perk**`;
+
+  const unifiedInner = [];
+  if (bannerUrl) {
+    unifiedInner.push(v2Media(bannerUrl));
+    unifiedInner.push(v2Separator(true, 1));
+  }
+  unifiedInner.push(v2Text(headerText));
+
+  if (pingText) {
+    unifiedInner.push(v2Separator(true, 1));
+    unifiedInner.push(v2Text(pingText));
+    unifiedInner.push(v2Separator(true, 1));
+    unifiedInner.push(...pingRows);
+  }
+
+  if (exclText) {
+    unifiedInner.push(v2Separator(true, 1));
+    unifiedInner.push(v2Text(exclText));
+    unifiedInner.push(v2Separator(true, 1));
+    unifiedInner.push(...exclRows);
+  }
+
+  if (!minimal && loopDivider(cfg)) {
+    unifiedInner.push(v2Text(loopDivider(cfg)));
+  }
+  unifiedInner.push(v2Separator(true, 1));
+  unifiedInner.push(v2Text(footerLine));
+
+  const singleContainer = [v2Container(unifiedInner, color)];
+  if (countV2Components(singleContainer) <= 39) {
+    return themeV2(singleContainer, guildId);
+  }
+
+  // Overflow fallback if an admin adds near-max Ping + Exclusive counts (> 39 total V2 components)
+  const splitContainers = [];
+  const headInner = [];
+  if (bannerUrl) {
+    headInner.push(v2Media(bannerUrl));
+    headInner.push(v2Separator(true, 1));
+  }
+  headInner.push(v2Text(headerText));
+  if (pingText) {
+    headInner.push(v2Separator(true, 1));
+    headInner.push(v2Text(pingText));
+    headInner.push(v2Separator(true, 1));
+    headInner.push(...pingRows);
+  }
+  splitContainers.push(v2Container(headInner, color));
+
+  if (exclText) {
+    const tailInner = [
+      v2Text(exclText),
+      v2Separator(true, 1),
+      ...exclRows,
+      v2Separator(true, 1),
+      v2Text(footerLine),
+    ];
+    splitContainers.push(v2Container(tailInner, color));
+  }
+
+  return themeV2(splitContainers, guildId);
 }
 
 async function postOrRefreshSelfRoles(guild, targetChannel = null) {
@@ -289,17 +359,18 @@ async function handleSelfRoleButton(interaction) {
   const warn   = getEmoji(cfg, 'warn');
   const cross  = getEmoji(cfg, 'cross');
   const lock   = getEmoji(cfg, 'lock');
+  const color  = getEmbedColor(cfg);
 
   if (id.startsWith('sr_ping_')) {
     const roleId = id.slice('sr_ping_'.length);
     const valid  = sr.pings.some(p => p.roleId === roleId);
     if (!valid) {
-      return interaction.reply(v2Payload(v2Notice(`${warn}   This role option is no longer configured.`), { ephemeral: true })).catch(() => {});
+      return interaction.reply(v2Payload(v2Notice(`${warn}   This role option is no longer configured.`, color), { ephemeral: true })).catch(() => {});
     }
     const role = interaction.guild.roles.cache.get(roleId)
       || await interaction.guild.roles.fetch(roleId).catch(() => null);
     if (!role) {
-      return interaction.reply(v2Payload(v2Notice(`${warn}   That role could not be found in this server.`), { ephemeral: true })).catch(() => {});
+      return interaction.reply(v2Payload(v2Notice(`${warn}   That role could not be found in this server.`, color), { ephemeral: true })).catch(() => {});
     }
 
     const has = member.roles.cache.has(role.id);
@@ -307,18 +378,18 @@ async function handleSelfRoleButton(interaction) {
       if (has) {
         await member.roles.remove(role, 'Self-roles toggle');
         return interaction.reply(v2Payload(
-          v2Notice(`${sp}   Removed <@&${role.id}> from your roles.`),
+          v2Notice(`${sp}   Removed <@&${role.id}> from your roles.`, color),
           { ephemeral: true, allowedMentions: { parse: [] } }
         ));
       }
       await member.roles.add(role, 'Self-roles toggle');
       return interaction.reply(v2Payload(
-        v2Notice(`${sp}   Added <@&${role.id}> to your roles!`),
+        v2Notice(`${sp}   Added <@&${role.id}> to your roles!`, color),
         { ephemeral: true, allowedMentions: { parse: [] } }
       ));
     } catch (err) {
       return interaction.reply(v2Payload(
-        v2Notice(`${cross}   Couldn't update <@&${role.id}> — check my role hierarchy (${err.message}).`),
+        v2Notice(`${cross}   Couldn't update <@&${role.id}> — check my role hierarchy (${err.message}).`, color),
         { ephemeral: true, allowedMentions: { parse: [] } }
       )).catch(() => {});
     }
@@ -328,13 +399,13 @@ async function handleSelfRoleButton(interaction) {
     const roleId = id.slice('sr_excl_'.length);
     const valid  = sr.exclusives.some(e => e.roleId === roleId);
     if (!valid) {
-      return interaction.reply(v2Payload(v2Notice(`${warn}   This exclusive role is no longer configured.`), { ephemeral: true })).catch(() => {});
+      return interaction.reply(v2Payload(v2Notice(`${warn}   This exclusive role is no longer configured.`, color), { ephemeral: true })).catch(() => {});
     }
 
     if (sr.requiredRoleIds.length > 0 && !memberQualifiesForGradientPerks(interaction.guild, member, cfg, sr)) {
       const reqMentions = sr.requiredRoleIds.map(reqId => `<@&${reqId}>`).join(' or ');
       return interaction.reply(v2Payload(
-        v2Notice(`${lock}   Only members with ${reqMentions} can pick from these roles.`),
+        v2Notice(`${lock}   Only members with ${reqMentions} *(1M+ Donator or Server Booster)* can equip gradient roles.`, color),
         { ephemeral: true, allowedMentions: { parse: [] } }
       )).catch(() => {});
     }
@@ -342,7 +413,7 @@ async function handleSelfRoleButton(interaction) {
     const targetRole = interaction.guild.roles.cache.get(roleId)
       || await interaction.guild.roles.fetch(roleId).catch(() => null);
     if (!targetRole) {
-      return interaction.reply(v2Payload(v2Notice(`${warn}   That role could not be found in this server.`), { ephemeral: true })).catch(() => {});
+      return interaction.reply(v2Payload(v2Notice(`${warn}   That role could not be found in this server.`, color), { ephemeral: true })).catch(() => {});
     }
 
     const exclusiveIds  = sr.exclusives.map(e => e.roleId);
@@ -352,7 +423,7 @@ async function handleSelfRoleButton(interaction) {
       if (member.roles.cache.has(targetRole.id)) {
         await member.roles.remove(targetRole, 'Self-roles exclusive toggle off');
         return interaction.reply(v2Payload(
-          v2Notice(`${sp}   Removed <@&${targetRole.id}>.`),
+          v2Notice(`${sp}   Removed <@&${targetRole.id}>.`, color),
           { ephemeral: true, allowedMentions: { parse: [] } }
         ));
       }
@@ -367,12 +438,12 @@ async function handleSelfRoleButton(interaction) {
         ? `\n-# Replaced ${toRemove.map(rid => `<@&${rid}>`).join(', ')}`
         : '';
       return interaction.reply(v2Payload(
-        v2Notice(`${sp}   Equipped <@&${targetRole.id}>!${swapNote}`),
+        v2Notice(`${sp}   Equipped <@&${targetRole.id}>!${swapNote}`, color),
         { ephemeral: true, allowedMentions: { parse: [] } }
       ));
     } catch (err) {
       return interaction.reply(v2Payload(
-        v2Notice(`${cross}   Couldn't update <@&${targetRole.id}> — check my role hierarchy (${err.message}).`),
+        v2Notice(`${cross}   Couldn't update <@&${targetRole.id}> — check my role hierarchy (${err.message}).`, color),
         { ephemeral: true, allowedMentions: { parse: [] } }
       )).catch(() => {});
     }
@@ -382,24 +453,28 @@ async function handleSelfRoleButton(interaction) {
 function buildSelfRolesSummaryComponents(guildId) {
   const cfg = DB.getConfig(guildId);
   const sr  = getSelfRolesConfig(guildId);
+  const minimal = isMinimalStyle(cfg);
   const pingsText = sr.pings.length
-    ? sr.pings.map((p, i) => `**${padNum(i)}.** ${resolveRoleEmojiString(p, cfg)} <@&${p.roleId}> — ${p.desc}`).join('\n')
-    : '*None*';
+    ? sr.pings.map((p, i) => `\`${padNum(i)}.\` ${resolveRoleEmojiString(p, cfg)} <@&${p.roleId}> ${minimal ? '—' : '⋮'} ${minimal ? p.desc.toLowerCase() : p.desc}`).join('\n')
+    : (minimal ? '*none*' : '*None*');
   const exclText = sr.exclusives.length
-    ? sr.exclusives.map((e, i) => `**${padNum(i)}.** <@&${e.roleId}>`).join('\n')
-    : '*None*';
+    ? sr.exclusives.map((e, i) => `\`${padNum(i)}.\` ${minimal ? '—' : '⋮'} <@&${e.roleId}>`).join('\n')
+    : (minimal ? '*none*' : '*None*');
   const reqText = sr.requiredRoleIds.length
     ? sr.requiredRoleIds.map(id => `<@&${id}>`).join(', ')
-    : '*Everyone (no requirement)*';
+    : (minimal ? '*everyone*' : '*Everyone (no requirement)*');
 
   return v2Panel({
-    title: `${getEmoji(cfg, 'roles')}  Self-Roles Configuration`,
-    body:
-      `**Panel message** ⋮ ${sr.channelId && sr.messageId ? `<#${sr.channelId}> (\`${sr.messageId}\`)` : 'Not posted yet'}\n` +
-      `**Banner** ⋮ ${sr.bannerUrl ? `[Link](${sr.bannerUrl})` : 'None'}\n\n` +
-      `**1 · ${sr.pingsTitle} (Multi-toggle):**\n${pingsText}\n\n` +
-      `**2 · ${sr.exclusiveTitle} (Single-select):**\n**Allowed for:** ${reqText}\n${exclText}`,
+    title: spacedTitle(cfg, 'Self-Roles Configuration', 'roles'),
+    subtitle: spacedSubtitle(cfg, `${sr.pings.length} Pings · ${sr.exclusives.length} Exclusive`),
+    sections: [
+      `**Panel Message** ${minimal ? '·' : '⋮'} ${sr.channelId && sr.messageId ? `<#${sr.channelId}> (\`${sr.messageId}\`)` : 'Not posted yet'}\n` +
+      `**Banner** ${minimal ? '·' : '⋮'} ${sr.bannerUrl ? `[Link](${sr.bannerUrl})` : 'None'}`,
+      `**1 · ${sr.pingsTitle} (Multi-toggle)**\n${pingsText}`,
+      `**2 · ${sr.exclusiveTitle} (Single-select)**\n**Allowed:** ${reqText}\n${exclText}`,
+    ],
     footer: 'Use /roles refresh after editing to update the live panel.',
+    accentColor: getEmbedColor(cfg),
   });
 }
 
