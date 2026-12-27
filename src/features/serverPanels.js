@@ -10,7 +10,7 @@ const {
   v2Panel, v2Notice, v2Section, sendV2, replyV2, v2Payload,
 } = require('../v2');
 
-const GRINDER_BANNER_URL = 'https://i.postimg.cc/g2nNVSp8/1022950502869502373.jpg';
+const GRINDER_BANNER_URL = 'https://i.postimg.cc/nrWf3PhV/owo-town-grinder-banner.gif';
 
 function makePanelButton({ style, label, customId = null, url = null, emojiStr = null }) {
   const btn = new ButtonBuilder().setStyle(style).setLabel(label);
@@ -920,6 +920,7 @@ function buildGrinderEventComponents(guild, cfg = null) {
     });
 
     return v2Panel({
+      bannerUrl: GRINDER_BANNER_URL,
       title: `${getEmoji(cfg, 'seal')}   **owo grinders event**`,
       subtitle: 'weekly top 2 + 3 lucky rolls (#3–#10)',
       sections: [introSection, weeklySection, lbSection],
