@@ -8,8 +8,10 @@ const {
   v2Container, v2Text, v2Separator, v2Media, v2Panel, v2Notice, v2Payload, themeV2,
 } = require('../v2');
 
+const OLD_SELF_ROLE_BANNER = 'https://i.postimg.cc/SxLNhmgj/roles-banner.png';
+
 const DEFAULT_SELF_ROLES = {
-  bannerUrl: 'https://i.postimg.cc/SxLNhmgj/roles-banner.png',
+  bannerUrl: 'https://i.postimg.cc/q7qXTDJH/owo-town-selfrole-banner.gif',
   accentColor: 3050495,
   channelId: null,
   messageId: null,
@@ -44,9 +46,14 @@ function getSelfRolesConfig(guildId) {
     const exclusiveTitle = (!rawExTitle || /^u donator and booster$/i.test(String(rawExTitle).trim()))
       ? DEFAULT_SELF_ROLES.exclusiveTitle
       : rawExTitle;
+    const rawBannerUrl = cfg.self_roles.bannerUrl;
+    const bannerUrl = (!rawBannerUrl || rawBannerUrl === OLD_SELF_ROLE_BANNER)
+      ? DEFAULT_SELF_ROLES.bannerUrl
+      : rawBannerUrl;
     return {
       ...DEFAULT_SELF_ROLES,
       ...cfg.self_roles,
+      bannerUrl,
       exclusiveTitle,
       pings: Array.isArray(cfg.self_roles.pings) ? cfg.self_roles.pings : DEFAULT_SELF_ROLES.pings,
       exclusives: Array.isArray(cfg.self_roles.exclusives) ? cfg.self_roles.exclusives : DEFAULT_SELF_ROLES.exclusives,
@@ -170,10 +177,12 @@ function buildSelfRolesComponents(guildId) {
 
   const hasSoftOverride = soft && cfg?.banners_softwhite
     && Object.prototype.hasOwnProperty.call(cfg.banners_softwhite, 'roles');
+  const hasMinOverride = minimal && cfg?.banners_minimal
+    && Object.prototype.hasOwnProperty.call(cfg.banners_minimal, 'roles');
   const bannerUrl = hasSoftOverride
     ? (cfg.banners_softwhite.roles || null)
-    : minimal
-      ? getBanner(cfg, 'roles')
+    : hasMinOverride
+      ? (cfg.banners_minimal.roles || null)
       : (getBanner(cfg, 'roles') || sr.bannerUrl);
 
   const rolesIcon = getEmoji(cfg, 'roles');

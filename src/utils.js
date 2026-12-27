@@ -171,10 +171,20 @@ function spacedSubtitle(cfg, text) {
 const SOFTWHITE_KEPT_DEFAULT_BANNERS = new Set(['roles', 'welcome']);
 
 function getBanner(cfg, key) {
+  const OLD_ROLES_BANNER = 'https://i.postimg.cc/SxLNhmgj/roles-banner.png';
+  const storedRaw = cfg?.banners?.[key];
+  const stored = (key === 'roles' && storedRaw === OLD_ROLES_BANNER)
+    ? DEFAULT_BANNERS.roles
+    : storedRaw;
+
   if (isMinimalStyle(cfg)) {
-    // Keep welcome banner identical; strip decorative banners & divider GIFs from all other panels unless overridden
-    if (key === 'welcome') {
-      return cfg?.banners?.[key] || DEFAULT_BANNERS[key] || null;
+    // Keep welcome and self-roles banners; strip other decorative banners unless overridden
+    if (key === 'welcome' || key === 'roles') {
+      const minMap = cfg?.banners_minimal;
+      if (minMap && Object.prototype.hasOwnProperty.call(minMap, key)) {
+        return minMap[key] || null;
+      }
+      return stored || DEFAULT_BANNERS[key] || null;
     }
     const minMap = cfg?.banners_minimal;
     if (minMap && Object.prototype.hasOwnProperty.call(minMap, key)) {
@@ -188,11 +198,11 @@ function getBanner(cfg, key) {
       return softMap[key] || null;
     }
     if (SOFTWHITE_KEPT_DEFAULT_BANNERS.has(key)) {
-      return cfg?.banners?.[key] || DEFAULT_BANNERS[key] || null;
+      return stored || DEFAULT_BANNERS[key] || null;
     }
     return null;
   }
-  return cfg?.banners?.[key] || DEFAULT_BANNERS[key] || null;
+  return stored || DEFAULT_BANNERS[key] || null;
 }
 
 function parseHexColor(raw) {

@@ -211,7 +211,7 @@ const DEFAULT_BANNERS = {
   bump:        'https://i.postimg.cc/Hk0sgT6D/bump-banner.jpg',
   praycurse:   'https://i.postimg.cc/YCNqHtdp/praycurse-banner.jpg',
   config:      'https://i.postimg.cc/RZ1VBvg9/config-banner.png',
-  roles:       'https://i.postimg.cc/SxLNhmgj/roles-banner.png',
+  roles:       'https://i.postimg.cc/q7qXTDJH/owo-town-selfrole-banner.gif',
   divider:     'https://i.postimg.cc/SxLNhmg0/dike-divider.png',
   welcome:     'https://i.postimg.cc/DwQyT7xz/welcome-banner.jpg',
 };
