@@ -793,7 +793,9 @@ function buildGrinderRulesComponents(guild, cfg = null) {
         `· **3 lucky rolls (#3–#10)** via \`w roll 10\` require **1,000+ rowo** (**250k** / **150k** / **100k**)\n` +
         `· rolling **1**, **2**, or an already-won rank rerolls until landing on **3–10**\n` +
         `· switch channels every **10–15m** & take a short break if silent-banned (\`-rowo\`)\n` +
-        `· botting, macros, or breaking rules may result in a reduced or denied payout`,
+        `· botting, macros, or ignoring captchas leads to disqualification\n` +
+        `· breaking these rules may result in a **reduced or denied payout** at staff discretion\n` +
+        `· rewards are based on your highest prize reached and **do not stack**`,
       dividers: false,
       accentColor: getEmbedColor(cfg),
     });
@@ -808,7 +810,8 @@ function buildGrinderRulesComponents(guild, cfg = null) {
     `${wf}   If \`w roll 10\` lands on **1**, **2**, or a rank that already won, it is **rerolled** until landing on an eligible **3–10** spot.\n` +
     `${wf}   Switch channels every **10–15 minutes** and take a short break if OwO silent-bans your counting (see \`-rowo\`).\n` +
     `${wf}   Botting, automation, or ignoring CAPTCHAs/warnings results in disqualification.\n` +
-    `${wf}   Breaking these rules may result in a reduced or denied payout at staff discretion.\n\n` +
+    `${wf}   Breaking these rules may result in a **reduced or denied payout** at staff discretion.\n` +
+    `${wf}   Rewards are based on your highest prize/tier reached and will replace lower rewards, **not stack** with them.\n\n` +
     `${loopDivider(cfg)}`;
 
   return v2Panel({
