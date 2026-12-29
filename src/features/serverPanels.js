@@ -788,11 +788,12 @@ function buildGrinderRulesComponents(guild, cfg = null) {
       subtitle: 'weekly registered owo requirements',
       body:
         `· rankings use **registered owo** (\`w my owo l\`) on \`-lb w\` → **sort: rowo**\n` +
+        `· maintain a **10:6 owo : hunt ratio** *(at least **600 hunts** per **1,000 owos**)*\n` +
         `· **#1 & #2** require **3,500+ rowo** each week (**1.5m** / **1m** cowoncy)\n` +
         `· **3 lucky rolls (#3–#10)** via \`w roll 10\` require **1,000+ rowo** (**250k** / **150k** / **100k**)\n` +
         `· rolling **1**, **2**, or an already-won rank rerolls until landing on **3–10**\n` +
         `· switch channels every **10–15m** & take a short break if silent-banned (\`-rowo\`)\n` +
-        `· botting, macros, or ignoring captchas leads to disqualification`,
+        `· botting, macros, or breaking rules may result in a reduced or denied payout`,
       dividers: false,
       accentColor: getEmbedColor(cfg),
     });
@@ -801,6 +802,7 @@ function buildGrinderRulesComponents(guild, cfg = null) {
   const body =
     `*Maintain a fair and consistent grind throughout the week. Please read all rules carefully before participating.*\n\n` +
     `${wf}   Rankings & payouts follow **Registered OwO** (\`w my owo l\`) sorted by **rOwO** on \`-lb w\`.\n` +
+    `${wf}   Maintain a **10:6 OwO : Hunt ratio** — for every **1,000 OwOs**, you need at least **600 Hunts**.\n` +
     `${wf}   **Top 2 Bounties** require at least **3,500 Registered OwO** in the week (**1,500,000** & **1,000,000** cowoncy).\n` +
     `${wf}   **3 Lucky Roll Prizes** (\`w roll 10\` for ranks **#3–#10**) require at least **1,000 Registered OwO** (**250k**, **150k**, **100k**).\n` +
     `${wf}   If \`w roll 10\` lands on **1**, **2**, or a rank that already won, it is **rerolled** until landing on an eligible **3–10** spot.\n` +
