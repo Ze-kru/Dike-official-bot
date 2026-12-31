@@ -75,7 +75,7 @@ function saveOwnerOwoConfig(guildId, patch) {
 }
 
 function normName(raw) {
-  return stripMarkdownEmphasis(String(raw || '').replace(/\\([\\*_~`|>.#-])/g, '$1'))
+  return stripMarkdownEmphasis(String(raw || '').normalize('NFKC').replace(/\\([\\*_~`|>.#-])/g, '$1'))
     .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u00AD]/g, '')
     .replace(/^@+/, '')
     .trim()
@@ -105,7 +105,42 @@ function pruneMapList(map, channelId, ttlMs, now = Date.now()) {
   return alive;
 }
 
-function recordTrigger(map, ttlMs, message, oCfg) {
+function hasPendingBattleInChannel(channelId) {
+  if (!channelId) return false;
+  return pruneMapList(pendingOwnerBattles, channelId, BATTLE_TRIGGER_TTL_MS, Date.now()).length > 0;
+}
+
+function scheduleOwOFallbackCheck(client, channel, req, isBattle, delaysMs) {
+  if (!client || !channel || !req || req._fallbackScheduled) return;
+  req._fallbackScheduled = true;
+  for (const ms of delaysMs) {
+    setTimeout(async () => {
+      if (req.consumed) return;
+      try {
+        if (req.owoMessageId) {
+          const msg = await channel.messages.fetch({ message: req.owoMessageId, force: true }).catch(() => null);
+          if (msg && !req.consumed) {
+            if (isBattle) await handleOwOBattleCustomMessage(client, msg, true);
+            else await handleOwOHuntCustomMessage(client, msg);
+          }
+          return;
+        }
+        const recent = await channel.messages.fetch({ limit: 8 }).catch(() => null);
+        if (!recent || req.consumed) return;
+        for (const msg of recent.values()) {
+          if (msg.author?.id !== OWO_BOT_ID) continue;
+          if ((msg.createdTimestamp || 0) < (req.requestedAt - 2500)) continue;
+          const ok = isBattle
+            ? await handleOwOBattleCustomMessage(client, msg, true)
+            : await handleOwOHuntCustomMessage(client, msg);
+          if (ok || req.consumed) break;
+        }
+      } catch (_) {}
+    }, ms).unref?.();
+  }
+}
+
+function recordTrigger(map, ttlMs, message, oCfg, isBattle = false) {
   const now = message.createdTimestamp || Date.now();
   const oldList = pruneMapList(map, message.channel.id, ttlMs, now);
   for (const old of oldList) old.consumed = true;
@@ -122,12 +157,20 @@ function recordTrigger(map, ttlMs, message, oCfg) {
     aliases: buildOwnerAliases(message),
     requestedAt: now,
     consumed: false,
+    _fallbackScheduled: false,
   };
   map.set(message.channel.id, [req]);
 
   if (message.client) {
     if (oCfg?.auto_sync_emojis) void fetchPortalEmojiInventory(message.client, false).catch(() => {});
     void getOrCreateChannelWebhook(message.client, message.channel).catch(() => {});
+    scheduleOwOFallbackCheck(
+      message.client,
+      message.channel,
+      req,
+      isBattle,
+      isBattle ? [5000, 11000] : [3500]
+    );
   }
   return true;
 }
@@ -136,14 +179,14 @@ function recordOwnerHuntTrigger(message) {
   if (!message?.guild || !message.author?.id || !isOwner(message.author.id)) return false;
   const oCfg = getOwnerOwoConfig(message.guild.id);
   if (!oCfg.hunt_enabled) return false;
-  return recordTrigger(pendingOwnerHunts, HUNT_TRIGGER_TTL_MS, message, oCfg);
+  return recordTrigger(pendingOwnerHunts, HUNT_TRIGGER_TTL_MS, message, oCfg, false);
 }
 
 function recordOwnerBattleTrigger(message) {
   if (!message?.guild || !message.author?.id || !isOwner(message.author.id)) return false;
   const oCfg = getOwnerOwoConfig(message.guild.id);
   if (!oCfg.battle_enabled) return false;
-  return recordTrigger(pendingOwnerBattles, BATTLE_TRIGGER_TTL_MS, message, oCfg);
+  return recordTrigger(pendingOwnerBattles, BATTLE_TRIGGER_TTL_MS, message, oCfg, true);
 }
 
 function parseOwOHuntMessage(rawContent) {
@@ -540,10 +583,30 @@ function pickRandomGif(gifs) {
   return gifs[Math.floor(Math.random() * gifs.length)] || '';
 }
 
+function applyConditionalBlocks(str, tokens) {
+  if (!str.includes('[?')) return str;
+  let out = str;
+  const re = /\[\?([a-zA-Z0-9_]+)\]((?:(?!\[\?[a-zA-Z0-9_]+\]).)*?)\[\/\1\]/gs;
+  for (let pass = 0; pass < 6 && out.includes('[?'); pass++) {
+    const next = out.replace(re, (_full, rawKey, inner) => {
+      const k = rawKey.toLowerCase();
+      const val = Object.prototype.hasOwnProperty.call(tokens, k) ? String(tokens[k] ?? '').trim() : '';
+      return val ? inner : '';
+    });
+    if (next === out) break;
+    out = next;
+  }
+  return out
+    .split('\n')
+    .filter(line => line.length > 0)
+    .join('\n');
+}
+
 function applyPlaceholdersMap(value, tokens) {
   if (typeof value === 'string') {
-    if (!value.includes('{')) return value;
-    return value.replace(/\{([a-zA-Z0-9_]+)\}/g, (full, rawKey) => {
+    let out = applyConditionalBlocks(value, tokens);
+    if (!out.includes('{')) return out;
+    return out.replace(/\{([a-zA-Z0-9_]+)\}/g, (full, rawKey) => {
       const k = rawKey.toLowerCase();
       return Object.prototype.hasOwnProperty.call(tokens, k) ? String(tokens[k] ?? '') : full;
     });
@@ -664,6 +727,7 @@ function hasLocalAttachmentUrl(spec) {
 function sanitizeSubstitutedClassicEmbed(emb, fallbackColor) {
   const e = { ...emb };
   if (typeof e.color !== 'number') e.color = fallbackColor;
+  if (e.color === 16777215) e.color = 16777214; // Avoid Discord treating 0xFFFFFF as no-color/dark grey
   if (e.thumbnail && isBrokenLocalMediaUrl(e.thumbnail.url)) delete e.thumbnail;
   if (e.image && isBrokenLocalMediaUrl(e.image.url)) delete e.image;
   if (e.author) {
@@ -848,7 +912,7 @@ function buildHuntSendPayload(guild, user, member, channel, parsed, oCfg = null)
 const BATTLE_EMOJI_TOKEN_RE = /<a?:[a-zA-Z0-9_]+:\d+>|\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*/gu;
 
 function isBlankEmojiToken(token) {
-  return /^<a?:[^:>]*?(?:blank|empty)[^:>]*:\d+>$/i.test(String(token || '').trim());
+  return /^<a?:(?:blank|empty|space|none):\d+>$|^<a?:[^:]+:427371936482328596>$/i.test(String(token || '').trim());
 }
 
 function extractBattleEmojiList(str) {
@@ -1005,6 +1069,7 @@ function buildBattleSideTokens(sideAliases, petPrefixBuilders, pets) {
       out[`${px}_emoji`] = p?.emoji || '';
       out[`${px}_icon`] = p?.emoji || '';
       out[`${px}_name`] = p?.name || '';
+      out[`${px}_display`] = p ? (p.emoji || p.name || '') : '';
       out[`${px}_buffs`] = p?.buffs || '';
       out[`${px}_status`] = p?.buffs || '';
       out[`${px}_hp`] = p?.hp || '';
@@ -1611,6 +1676,7 @@ module.exports = {
   hasLocalAttachmentUrl,
   sanitizeRuntimeV2Node,
   resolveSpecEmojis,
+  hasPendingBattleInChannel,
   recordOwnerHuntTrigger,
   recordOwnerBattleTrigger,
   parseOwOHuntMessage,

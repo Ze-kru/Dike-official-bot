@@ -36,6 +36,7 @@ const { initEconomyScheduler, recordUserEconCommand, handleOwOEconMessage } = re
 const { reconcileAllGiveaways, startGiveawaySweeper } = require('./src/features/giveaways');
 const { triggerOwnerReminder } = require('./src/features/reminders');
 const {
+  hasPendingBattleInChannel,
   recordOwnerHuntTrigger, recordOwnerBattleTrigger,
   handleOwOHuntCustomMessage, handleOwOBattleCustomMessage,
 } = require('./src/features/owoCustomizer');
@@ -188,6 +189,10 @@ client.on('messageCreate', async (message) => {
   }
 
   if (!message.system && !message.author?.bot && message.author?.id) {
+    const trimmedEarly = message.content.trim().toLowerCase();
+    if (HUNT_CMD_REGEX.test(trimmedEarly)) recordOwnerHuntTrigger(message);
+    else if (BATTLE_CMD_REGEX.test(trimmedEarly)) recordOwnerBattleTrigger(message);
+
     recordLiveUserMessage(gid, message.author.id, message.createdTimestamp || Date.now());
     recordUserEconCommand(message);
     void processLevelMessage(client, message, cfg).catch(err =>
@@ -213,6 +218,12 @@ client.on('messageCreate', async (message) => {
     );
     void handlePcPayoutOwOConfirmation(client, message, message.guild).catch(err =>
       console.error('[PC Payout] OwO confirm error:', err?.message || err)
+    );
+    await handleOwOHuntCustomMessage(client, message).catch(err =>
+      console.error('[OwoCustom] Hunt replacer error:', err?.message || err)
+    );
+    await handleOwOBattleCustomMessage(client, message, false).catch(err =>
+      console.error('[OwoCustom] Battle replacer error:', err?.message || err)
     );
   }
 
@@ -275,16 +286,6 @@ client.on('messageCreate', async (message) => {
     );
   }
 
-  // Owner-only custom OwO hunt replacer (runs after event/verify watchers so bounty/verify checks never miss)
-  if (message.author.bot && message.author.id === OWO_BOT_ID) {
-    await handleOwOHuntCustomMessage(client, message).catch(err =>
-      console.error('[OwoCustom] Hunt replacer error:', err?.message || err)
-    );
-    await handleOwOBattleCustomMessage(client, message, false).catch(err =>
-      console.error('[OwoCustom] Battle replacer error:', err?.message || err)
-    );
-  }
-
   if (message.author.bot) return;
 
   // Vouch channel watcher
@@ -312,14 +313,12 @@ client.on('messageCreate', async (message) => {
       countStatCommand(huntStatCooldowns, HUNT_STAT_COOLDOWN_MS, gid, message.author.id, 'hunt');
     }
     await trackGrindSession(client, message);
-    recordOwnerHuntTrigger(message);
     triggerOwnerReminder(client, message, 'huntbattle');
   } else if (BATTLE_CMD_REGEX.test(trimmed)) {
     if (!DB.isCategoryIgnored(gid, 'owotracking', message.channel.id)) {
       countStatCommand(battleStatCooldowns, BATTLE_STAT_COOLDOWN_MS, gid, message.author.id, 'battle');
     }
     await trackGrindSession(client, message);
-    recordOwnerBattleTrigger(message);
     triggerOwnerReminder(client, message, 'huntbattle');
   } else if (/^(?:owo|w)\s*pray\b/i.test(trimmed)) {
     triggerOwnerReminder(client, message, 'pray');
@@ -341,6 +340,16 @@ client.on('messageCreate', async (message) => {
 client.on('messageUpdate', async (oldMessage, newMessage) => {
   if (!newMessage.guild) return;
   const gid = newMessage.guild.id;
+
+  if (!newMessage.author && newMessage.partial && hasPendingBattleInChannel(newMessage.channel.id)) {
+    const hydrated = await newMessage.fetch().catch(() => null);
+    if (hydrated?.author?.id === OWO_BOT_ID) {
+      await handleOwOBattleCustomMessage(client, hydrated, true).catch(err =>
+        console.error('[OwoCustom] Battle edit replacer error (partial):', err?.message || err)
+      );
+      return;
+    }
+  }
 
   if (newMessage.author?.bot) {
     const cfg = DB.getConfig(gid);
