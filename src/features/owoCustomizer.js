@@ -542,11 +542,11 @@ function pickRandomGif(gifs) {
 
 function applyPlaceholdersMap(value, tokens) {
   if (typeof value === 'string') {
-    let out = value;
-    for (const [k, v] of Object.entries(tokens)) {
-      out = out.replace(new RegExp(`\\{${k}\\}`, 'gi'), v ?? '');
-    }
-    return out;
+    if (!value.includes('{')) return value;
+    return value.replace(/\{([a-zA-Z0-9_]+)\}/g, (full, rawKey) => {
+      const k = rawKey.toLowerCase();
+      return Object.prototype.hasOwnProperty.call(tokens, k) ? String(tokens[k] ?? '') : full;
+    });
   }
   if (Array.isArray(value)) return value.map(item => applyPlaceholdersMap(item, tokens));
   if (value && typeof value === 'object') {
@@ -845,6 +845,185 @@ function buildHuntSendPayload(guild, user, member, channel, parsed, oCfg = null)
   return { embeds: [embed], allowedMentions: { users: [user.id], repliedUser: false } };
 }
 
+const BATTLE_EMOJI_TOKEN_RE = /<a?:[a-zA-Z0-9_]+:\d+>|\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*/gu;
+
+function isBlankEmojiToken(token) {
+  return /^<a?:[^:>]*?(?:blank|empty)[^:>]*:\d+>$/i.test(String(token || '').trim());
+}
+
+function extractBattleEmojiList(str) {
+  const matches = String(str || '').match(BATTLE_EMOJI_TOKEN_RE) || [];
+  return matches.filter(t => !isBlankEmojiToken(t));
+}
+
+function parseBattleTeamField(rawValue) {
+  const lines = String(rawValue || '')
+    .split(/\r?\n/)
+    .map(l => l.trim())
+    .filter(Boolean);
+
+  const pets = [];
+  let current = null;
+
+  for (const line of lines) {
+    const headerMatch = line.match(/^(?:\*{1,2}|__)?(?:L\.?|Lv\.?|Lvl\.?)\s*(\d+)(?:\*{1,2}|__)?\s*(.*)$/i);
+    if (headerMatch) {
+      let rest = (headerMatch[2] || '').trim();
+      while (true) {
+        const blankLead = rest.match(/^(<a?:[a-zA-Z0-9_]+:\d+>)\s*(.*)$/);
+        if (blankLead && isBlankEmojiToken(blankLead[1])) {
+          rest = (blankLead[2] || '').trim();
+          continue;
+        }
+        break;
+      }
+
+      let emoji = '';
+      const emojiLead = rest.match(/^(?:(<a?:[a-zA-Z0-9_]+:\d+>)|(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*))\s*(.*)$/u);
+      if (emojiLead) {
+        emoji = emojiLead[1] || emojiLead[2] || '';
+        rest = (emojiLead[3] || '').trim();
+      }
+
+      let buffs = '';
+      const customTail = rest.match(/^([\s\S]*?)((?:\s*<a?:[a-zA-Z0-9_]+:\d+>)+)\s*$/);
+      if (customTail) {
+        buffs = extractBattleEmojiList(customTail[2]).join('');
+        rest = customTail[1].trim();
+      } else {
+        const uniTail = rest.match(/^([\s\S]*?)\s+((?:\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*\s*)+)$/u);
+        if (uniTail) {
+          buffs = extractBattleEmojiList(uniTail[2]).join('');
+          rest = uniTail[1].trim();
+        }
+      }
+
+      const name = rest.replace(/^(?:\*\*|__)(.+)(?:\*\*|__)$/, '$1').trim();
+      current = {
+        level: headerMatch[1],
+        lvl: `L. ${headerMatch[1]}`,
+        emoji,
+        name,
+        buffs,
+        hp: '0',
+        wp: '0',
+        hp_tag: '`0 HP`',
+        wp_tag: '`0 WP`',
+        tier: '',
+        weapon: '',
+        passive: '',
+        tier_passive: '',
+        gear: '',
+      };
+      pets.push(current);
+      continue;
+    }
+
+    const statsMatch = line.match(/^`?\s*([\d,]+)\s*HP\s*`?\s*`?\s*([\d,]+)\s*WP\s*`?(.*)$/i);
+    if (statsMatch && current) {
+      const hp = statsMatch[1].replace(/,/g, '');
+      const wp = statsMatch[2].replace(/,/g, '');
+      const gearEmojis = extractBattleEmojiList(statsMatch[3] || '');
+      let tier = '';
+      let weapon = '';
+      let passive = '';
+      if (gearEmojis.length >= 3) {
+        tier = gearEmojis[0];
+        weapon = gearEmojis[1];
+        passive = gearEmojis.slice(2).join('');
+      } else if (gearEmojis.length === 2) {
+        tier = gearEmojis[0];
+        weapon = gearEmojis[1];
+      } else if (gearEmojis.length === 1) {
+        weapon = gearEmojis[0];
+      }
+      current.hp = hp;
+      current.wp = wp;
+      current.hp_tag = `\`${hp} HP\``;
+      current.wp_tag = `\`${wp} WP\``;
+      current.tier = tier;
+      current.weapon = weapon;
+      current.passive = passive;
+      current.tier_passive = [tier, passive].filter(Boolean).join('');
+      current.gear = [tier, weapon, passive].filter(Boolean).join('');
+    }
+  }
+
+  return pets;
+}
+
+function buildBattleSideTokens(sideAliases, petPrefixBuilders, pets) {
+  const out = {};
+  const list = Array.isArray(pets) ? pets : [];
+
+  const emojis = list.map(p => p.emoji).filter(Boolean).join('');
+  const names = list.map(p => p.name).filter(Boolean).join(' · ');
+  const levels = list.map(p => p.level).filter(Boolean).join(' · ');
+  const lvls = list.map(p => p.lvl).filter(Boolean).join(' · ');
+  const tiers = list.map(p => p.tier).filter(Boolean).join('');
+  const weapons = list.map(p => p.weapon).filter(Boolean).join('');
+  const passives = list.map(p => p.passive).filter(Boolean).join('');
+  const tierPassives = list.map(p => p.tier_passive).filter(Boolean).join(' ');
+  const gear = list.map(p => p.gear).filter(Boolean).join(' ');
+  const buffs = list.map(p => p.buffs).filter(Boolean).join('');
+  const totalHp = String(list.reduce((sum, p) => sum + (parseInt(p.hp, 10) || 0), 0));
+  const totalWp = String(list.reduce((sum, p) => sum + (parseInt(p.wp, 10) || 0), 0));
+  const count = String(list.length);
+
+  for (const s of sideAliases) {
+    out[`${s}_emojis`] = emojis;
+    out[`${s}_icons`] = emojis;
+    out[`${s}_names`] = names;
+    out[`${s}_levels`] = levels;
+    out[`${s}_lvls`] = lvls;
+    out[`${s}_tiers`] = tiers;
+    out[`${s}_weapon_tiers`] = tiers;
+    out[`${s}_weapons`] = weapons;
+    out[`${s}_passives`] = passives;
+    out[`${s}_weapon_passives`] = passives;
+    out[`${s}_tier_passives`] = tierPassives;
+    out[`${s}_tiers_passives`] = tierPassives;
+    out[`${s}_tier_passive`] = tierPassives;
+    out[`${s}_gear`] = gear;
+    out[`${s}_weapons_full`] = gear;
+    out[`${s}_buffs`] = buffs;
+    out[`${s}_statuses`] = buffs;
+    out[`${s}_hp`] = totalHp;
+    out[`${s}_hp_total`] = totalHp;
+    out[`${s}_wp`] = totalWp;
+    out[`${s}_wp_total`] = totalWp;
+    out[`${s}_count`] = count;
+  }
+
+  for (let i = 0; i < 3; i++) {
+    const p = list[i] || null;
+    const n = i + 1;
+    const prefixes = petPrefixBuilders(n);
+    for (const px of prefixes) {
+      out[`${px}_level`] = p?.level || '';
+      out[`${px}_lvl`] = p?.lvl || '';
+      out[`${px}_emoji`] = p?.emoji || '';
+      out[`${px}_icon`] = p?.emoji || '';
+      out[`${px}_name`] = p?.name || '';
+      out[`${px}_buffs`] = p?.buffs || '';
+      out[`${px}_status`] = p?.buffs || '';
+      out[`${px}_hp`] = p?.hp || '';
+      out[`${px}_wp`] = p?.wp || '';
+      out[`${px}_hp_tag`] = p?.hp_tag || '';
+      out[`${px}_wp_tag`] = p?.wp_tag || '';
+      out[`${px}_tier`] = p?.tier || '';
+      out[`${px}_weapon_tier`] = p?.tier || '';
+      out[`${px}_weapon`] = p?.weapon || '';
+      out[`${px}_passive`] = p?.passive || '';
+      out[`${px}_weapon_passive`] = p?.passive || '';
+      out[`${px}_tier_passive`] = p?.tier_passive || '';
+      out[`${px}_gear`] = p?.gear || '';
+    }
+  }
+
+  return out;
+}
+
 function buildBattleSendPayload(guild, user, member, channel, parsed, oCfg = null) {
   const cfg = DB.getConfig(guild.id);
   oCfg = oCfg || getOwnerOwoConfig(guild.id);
@@ -864,6 +1043,9 @@ function buildBattleSendPayload(guild, user, member, channel, parsed, oCfg = nul
   const avatar = parsed.avatar || (member || user).displayAvatarURL?.({ extension: 'png', size: 256 }) || '';
   const displayName = member?.displayName || user.globalName || user.username;
 
+  const team1Pets = parseBattleTeamField(parsed.team1_value);
+  const team2Pets = parseBattleTeamField(parsed.team2_value);
+
   const tokens = {
     user: `<@${user.id}>`,
     username: displayName,
@@ -876,14 +1058,18 @@ function buildBattleSendPayload(guild, user, member, channel, parsed, oCfg = nul
     streak_num: parsed.streak_num || '0',
     team1_name: parsed.team1_name || displayName,
     player_team_name: parsed.team1_name || displayName,
+    my_name: parsed.team1_name || displayName,
     team1_value: parsed.team1_value || '',
     player_team: parsed.team1_value || '',
     team2_name: parsed.team2_name || 'Enemy Team',
     enemy_team_name: parsed.team2_name || 'Enemy Team',
+    enemy_name: parsed.team2_name || 'Enemy Team',
     team2_value: parsed.team2_value || '',
     enemy_team: parsed.team2_value || '',
     channel: `<#${channel.id}>`,
     random_gif: randomGif,
+    ...buildBattleSideTokens(['team1', 'my', 'my_team', 'player_team'], n => [`p${n}`, `pet${n}`, `team1_pet${n}`], team1Pets),
+    ...buildBattleSideTokens(['team2', 'enemy', 'enemy_team'], n => [`e${n}`, `enemy${n}`, `team2_pet${n}`], team2Pets),
   };
 
   if (spec) {
@@ -1284,9 +1470,15 @@ function buildSampleBattle(outcomeKey = 'win') {
     streak: isLoss ? 'Streak ended at 96' : 'Streak: 241',
     streak_num: isLoss ? '96' : '241',
     team1_name: 'My Team',
-    team1_value: 'L. 51 🐺 Wolf ✨\n`1724 HP` `908 WP` ⚔️ 🛡️\nL. 49 🐟 Fish\n`500 HP` `10 WP` 🪄 💥',
+    team1_value:
+      'L. 51 🐺 Wolf ✨\n`1724 HP` `908 WP` 🏅 ⚔️ 🛡️\n' +
+      'L. 49 🐟 Fish\n`500 HP` `10 WP` 🎖️ 🪄 💥\n' +
+      'L. 51 🦊 Fox\n`1010 HP` `571 WP` 🏆 🗡️ 🌀',
     team2_name: 'Enemy Team',
-    team2_value: 'L. 32 🐼 Panda\n`0 HP` `18 WP` ⚔️ 💚\nL. 32 🦇 Bat\n`0 HP` `1196 WP` 🪄',
+    team2_value:
+      'L. 32 🐼 Panda 🌿\n`0 HP` `18 WP` 🏅 🪓 💚\n' +
+      'L. 32 🦊 RedPanda\n`0 HP` `82 WP` 🎖️ 🏹 🔥\n' +
+      'L. 32 🦇 Bat\n`0 HP` `1196 WP` 🏆 🪄 ⚡',
     result: isWin
       ? 'You won in 14 turns! | +200 xp | Streak: 241'
       : isLoss
@@ -1326,18 +1518,34 @@ async function handleOwoCustomButton(interaction) {
   }
 
   if (action === 'vars') {
+    const cfg = DB.getConfig(guildId);
     await replyV2(interaction, v2Panel({
       title: 'OwO Hunt & Battle JSON Variables',
-      body:
+      sections: [
         `**Hunt Placeholders:**\n` +
-        `• \`{user}\` (` + '@Mention' + `) · \`{username}\` (Name without @) · \`{prefix}\` / \`{icon}\` · \`{gems}\` · \`{animals}\` · \`{team}\` · \`{xp}\` · \`{extra}\`\n\n` +
-        `**Battle Placeholders:**\n` +
+        `• \`{user}\` (` + '@Mention' + `) · \`{username}\` · \`{prefix}\` / \`{icon}\` · \`{gems}\` · \`{animals}\` · \`{team}\` · \`{xp}\` · \`{extra}\``,
+
+        `${loopDivider(cfg)}\n` +
+        `**Battle General:**\n` +
         `• \`{user}\` · \`{username}\` · \`{avatar}\` · \`{outcome}\` *(Won/Lost/Tie)* · \`{result}\` · \`{turns}\` · \`{xp}\` · \`{streak}\` · \`{streak_num}\`\n` +
-        `• \`{team1_name}\` / \`{team1_value}\` — Full Team 1 pets, HP/WP, weapon tiers & passives\n` +
-        `• \`{team2_name}\` / \`{team2_value}\` — Full Team 2 enemies, HP/WP, weapon tiers & passives\n\n` +
+        `• \`{team1_name}\` / \`{team1_value}\` · \`{team2_name}\` / \`{team2_value}\``,
+
+        `${loopDivider(cfg)}\n` +
+        `**Team Aggregates** *(replace \`team1_\` with \`my_\` or \`team2_\` / \`enemy_\`)*:\n` +
+        `• \`{team1_tier_passives}\` / \`{my_tier_passives}\` · \`{enemy_tier_passives}\` — Tiers & passives grouped together\n` +
+        `• \`{team1_tiers}\` / \`{my_tiers}\` · \`{team1_weapons}\` · \`{team1_passives}\` · \`{team1_gear}\` *(Tier+Wpn+Passive)*\n` +
+        `• \`{team1_emojis}\` · \`{team1_levels}\` / \`{team1_lvls}\` · \`{team1_names}\` · \`{team1_buffs}\`\n` +
+        `• \`{team1_hp}\` · \`{team1_wp}\` · \`{team1_count}\` *(same \`team2_*\` / \`enemy_*\` for enemies)*`,
+
+        `${loopDivider(cfg)}\n` +
+        `**Per-Pet Placeholders** *(\`p1_\`..\`p3_\` for yours, \`e1_\`..\`e3_\` for enemy)*:\n` +
+        `• \`{p1_level}\` *(51)* · \`{p1_lvl}\` *(L. 51)* · \`{p1_emoji}\` · \`{p1_name}\` · \`{p1_buffs}\`\n` +
+        `• \`{p1_hp}\` · \`{p1_wp}\` · \`{p1_hp_tag}\` · \`{p1_wp_tag}\`\n` +
+        `• \`{p1_tier}\` · \`{p1_weapon}\` · \`{p1_passive}\` · \`{p1_tier_passive}\` · \`{p1_gear}\`\n\n` +
         `**Shared & Webhook:** \`{channel}\` · \`{random_gif}\` · Root \`"username"\` & \`"avatar_url"\` send via Webhook!`,
+      ],
       footer: 'Supports standard Discord { content, embeds } JSON (Discohook) or Components V2 JSON',
-      accentColor: getEmbedColor(DB.getConfig(guildId)),
+      accentColor: getEmbedColor(cfg),
     }), { ephemeral: true, allowedMentions: { parse: [] }, guildId });
     return true;
   }
@@ -1407,6 +1615,7 @@ module.exports = {
   recordOwnerBattleTrigger,
   parseOwOHuntMessage,
   parseOwOBattleMessage,
+  parseBattleTeamField,
   fetchPortalEmojiInventory,
   clearAllSyncedPortalEmojis,
   buildHuntSendPayload,
