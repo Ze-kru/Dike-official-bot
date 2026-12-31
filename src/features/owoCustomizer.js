@@ -148,9 +148,12 @@ function parseOwOHuntMessage(rawContent) {
   if (!lines.length || !lines[0].includes('|')) return null;
 
   const first = lines[0];
-  const pipeIdx = first.indexOf('|');
-  const prefix = first.slice(0, pipeIdx).trim();
-  const afterPipe = first.slice(pipeIdx + 1).trim();
+  const firstPipeMatch = first.match(/\*{0,2}\|\*{0,2}/);
+  if (!firstPipeMatch) return null;
+
+  const pipeIdx = firstPipeMatch.index;
+  const prefix = first.slice(0, pipeIdx).replace(/\*+$/, '').trim();
+  const afterPipe = first.slice(pipeIdx + firstPipeMatch[0].length).replace(/^\*+\s*/, '').trim();
 
   let hasGems = false;
   let owoName = '';
@@ -165,7 +168,7 @@ function parseOwOHuntMessage(rawContent) {
     hasGems = true;
     owoName = gemMatch[1].trim();
     const rest = gemMatch[2].trim();
-    const inlineFound = rest.match(/^(.*?),?\s*you\s+found\s*:\s*(.+)$/i);
+    const inlineFound = rest.match(/^(.*?),?\s*\*{0,2}you\s+found\*{0,2}\s*:\s*(.+)$/i);
     if (inlineFound) {
       gems = inlineFound[1].replace(/[!\s]+$/, '').trim();
       animals = inlineFound[2].trim();
@@ -173,7 +176,7 @@ function parseOwOHuntMessage(rawContent) {
       gems = rest.replace(/!+\s*$/, '').trim();
     }
   } else {
-    const noGemFound = afterPipe.match(/^(.+?),\s*you\s+found\s*:\s*(.+)$/i);
+    const noGemFound = afterPipe.match(/^(.+?),\s*\*{0,2}you\s+found\*{0,2}\s*:\s*(.+)$/i);
     if (noGemFound) {
       owoName = noGemFound[1].trim();
       animals = noGemFound[2].trim();
@@ -186,23 +189,26 @@ function parseOwOHuntMessage(rawContent) {
   }
 
   for (let i = 1; i < lines.length; i++) {
-    // OwO prefixes Line 2 & Line 3 with invisible blank emojis (`<:blank:...>`), spaces, and `|`
+    // OwO prefixes Line 2 & Line 3 with invisible blank emojis (`<:blank:...>`), spaces, and `**|**` or `|`
     const cleanLine = lines[i]
-      .replace(/^(?:<a?:[^>]+:[^>]+>|[\s\u200B-\u200F\uFEFF])*\|+\s*/i, '')
-      .replace(/^\|+\s*/, '')
+      .replace(/^(?:<a?:[^>]+:[^>]+>|[*_~\s\u200B-\u200F\uFEFF])*\|+\*{0,2}\s*/i, '')
+      .replace(/^\*{0,2}\|+\*{0,2}\s*/, '')
       .trim();
     if (!cleanLine) continue;
 
-    const foundLine = cleanLine.match(/^(?:\*{0,2})you\s+found(?:\*{0,2})\s*:\s*(.+)$/i);
+    const foundLine = cleanLine.match(/(?:^|\|\*{0,2}\s*)\*{0,2}(?:you\s+)?(?:found|caught)\*{0,2}\s*:\*{0,2}\s*(.+)$/i);
     if (foundLine) {
-      animals = animals ? `${animals} ${foundLine[1].trim()}` : foundLine[1].trim();
+      const cleanedAnimals = foundLine[1].replace(/^\*+\s*/, '').trim();
+      animals = animals ? `${animals} ${cleanedAnimals}` : cleanedAnimals;
       continue;
     }
 
     const gainedLine = cleanLine.match(/^(.*?)\s+gained\s+\*{0,2}(\d[\d,]*)\s*xp\*{0,2}!?$/i);
     if (gainedLine) {
       team = gainedLine[1]
-        .replace(/^(?:<a?:[^>]*blank[^>]*:[^>]+>|[\s\u200B-\u200F\uFEFF]|\|)+/gi, '')
+        .replace(/^.*\|\*{0,2}\s*/, '')
+        .replace(/^(?:<a?:[^>]*blank[^>]*:[^>]+>|[*_~\s\u200B-\u200F\uFEFF])+/gi, '')
+        .replace(/\*+$/, '')
         .trim();
       xp = gainedLine[2].replace(/,/g, '');
       continue;
