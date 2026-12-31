@@ -909,7 +909,7 @@ function buildHuntSendPayload(guild, user, member, channel, parsed, oCfg = null)
   return { embeds: [embed], allowedMentions: { users: [user.id], repliedUser: false } };
 }
 
-const BATTLE_EMOJI_TOKEN_RE = /<a?:[a-zA-Z0-9_]+:\d+>|\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*/gu;
+const BATTLE_EMOJI_TOKEN_RE = /<a?:[a-zA-Z0-9_]+:\d+>|\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier}|\u200D\p{Extended_Pictographic})*/gu;
 
 function isBlankEmojiToken(token) {
   return /^<a?:(?:blank|empty|space|none):\d+>$|^<a?:[^:]+:427371936482328596>$/i.test(String(token || '').trim());
@@ -932,21 +932,22 @@ function parseBattleTeamField(rawValue) {
   for (const line of lines) {
     const headerMatch = line.match(/^(?:\*{1,2}|__)?(?:L\.?|Lv\.?|Lvl\.?)\s*(\d+)(?:\*{1,2}|__)?\s*(.*)$/i);
     if (headerMatch) {
-      let rest = (headerMatch[2] || '').trim();
+      let rest = (headerMatch[2] || '').replace(/^[\s\u200B-\u200F\u2060\uFEFF\u2800\u3164]+/, '');
       while (true) {
-        const blankLead = rest.match(/^(<a?:[a-zA-Z0-9_]+:\d+>)\s*(.*)$/);
+        const blankLead = rest.match(/^(<a?:[a-zA-Z0-9_]+:\d+>)([\s\S]*)$/);
         if (blankLead && isBlankEmojiToken(blankLead[1])) {
-          rest = (blankLead[2] || '').trim();
+          rest = (blankLead[2] || '').replace(/^[\s\u200B-\u200F\u2060\uFEFF\u2800\u3164]+/, '');
           continue;
         }
         break;
       }
 
       let emoji = '';
-      const emojiLead = rest.match(/^(?:(<a?:[a-zA-Z0-9_]+:\d+>)|(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*))\s*(.*)$/u);
-      if (emojiLead) {
+      const emojiProbe = rest.replace(/^[\s*_~\u200B-\u200F\u2060\uFEFF\u2800\u3164]+/, '');
+      const emojiLead = emojiProbe.match(/^(?:(<a?:[a-zA-Z0-9_]+:\d+>)|(\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier}|\u200D\p{Extended_Pictographic})*))(.*)$/u);
+      if (emojiLead && !isBlankEmojiToken(emojiLead[1])) {
         emoji = emojiLead[1] || emojiLead[2] || '';
-        rest = (emojiLead[3] || '').trim();
+        rest = (emojiLead[3] || '').replace(/^[\s*_~\u200B-\u200F\u2060\uFEFF\u2800\u3164]+/, '');
       }
 
       let buffs = '';
@@ -955,7 +956,7 @@ function parseBattleTeamField(rawValue) {
         buffs = extractBattleEmojiList(customTail[2]).join('');
         rest = customTail[1].trim();
       } else {
-        const uniTail = rest.match(/^([\s\S]*?)\s+((?:\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*\s*)+)$/u);
+        const uniTail = rest.match(/^([\s\S]*?)\s+((?:(?:\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier}|\u200D\p{Extended_Pictographic})*)\s*)+)$/u);
         if (uniTail) {
           buffs = extractBattleEmojiList(uniTail[2]).join('');
           rest = uniTail[1].trim();
@@ -1346,6 +1347,10 @@ async function handleOwOBattleCustomMessage(client, message, isUpdate = false) {
     if (byOutcomeKey && oCfg[byOutcomeKey]) {
       const syncedSpec = await resolveSpecEmojis(client, oCfg[byOutcomeKey], oCfg.auto_sync_emojis);
       resolvedCfg = { ...oCfg, [byOutcomeKey]: syncedSpec };
+    }
+
+    if (parseBattleTeamField(resolvedFields.team2_value).some(p => !p.emoji)) {
+      console.warn('[OwoCustom] Enemy pet parsed without emoji. Raw team2_value:', JSON.stringify(parsed.team2_value));
     }
 
     const payload = buildBattleSendPayload(full.guild, actor.ownerUser, actor.ownerMember, full.channel, { ...parsed, ...resolvedFields }, resolvedCfg);
