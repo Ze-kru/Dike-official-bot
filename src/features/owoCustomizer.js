@@ -105,7 +105,7 @@ function pruneMapList(map, channelId, ttlMs, now = Date.now()) {
   return alive;
 }
 
-function recordTrigger(map, ttlMs, message) {
+function recordTrigger(map, ttlMs, message, oCfg) {
   const now = message.createdTimestamp || Date.now();
   const oldList = pruneMapList(map, message.channel.id, ttlMs, now);
   for (const old of oldList) old.consumed = true;
@@ -114,6 +114,8 @@ function recordTrigger(map, ttlMs, message) {
     guildId: message.guild.id,
     channelId: message.channel.id,
     userId: message.author.id,
+    user: message.author || null,
+    member: message.member || null,
     messageId: message.id,
     owoMessageId: null,
     displayName: message.member?.displayName || message.author.globalName || message.author.username || 'Owner',
@@ -122,19 +124,26 @@ function recordTrigger(map, ttlMs, message) {
     consumed: false,
   };
   map.set(message.channel.id, [req]);
+
+  if (message.client) {
+    if (oCfg?.auto_sync_emojis) void fetchPortalEmojiInventory(message.client, false).catch(() => {});
+    void getOrCreateChannelWebhook(message.client, message.channel).catch(() => {});
+  }
   return true;
 }
 
 function recordOwnerHuntTrigger(message) {
   if (!message?.guild || !message.author?.id || !isOwner(message.author.id)) return false;
-  if (!getOwnerOwoConfig(message.guild.id).hunt_enabled) return false;
-  return recordTrigger(pendingOwnerHunts, HUNT_TRIGGER_TTL_MS, message);
+  const oCfg = getOwnerOwoConfig(message.guild.id);
+  if (!oCfg.hunt_enabled) return false;
+  return recordTrigger(pendingOwnerHunts, HUNT_TRIGGER_TTL_MS, message, oCfg);
 }
 
 function recordOwnerBattleTrigger(message) {
   if (!message?.guild || !message.author?.id || !isOwner(message.author.id)) return false;
-  if (!getOwnerOwoConfig(message.guild.id).battle_enabled) return false;
-  return recordTrigger(pendingOwnerBattles, BATTLE_TRIGGER_TTL_MS, message);
+  const oCfg = getOwnerOwoConfig(message.guild.id);
+  if (!oCfg.battle_enabled) return false;
+  return recordTrigger(pendingOwnerBattles, BATTLE_TRIGGER_TTL_MS, message, oCfg);
 }
 
 function parseOwOHuntMessage(rawContent) {
@@ -184,7 +193,10 @@ function parseOwOHuntMessage(rawContent) {
       const caughtMatch = afterPipe.match(/^(.+?)\s+spent\s+.+?\s+and\s+caught\s+(?:a\s+|an\s+)?(.+)$/i);
       if (!caughtMatch) return null;
       owoName = caughtMatch[1].trim();
-      animals = caughtMatch[2].replace(/!+\s*$/, '').trim();
+      const caughtRaw = caughtMatch[2].replace(/!+\s*$/, '').trim();
+      animals = caughtRaw
+        .replace(/^\*{0,2}(?:common|uncommon|rare|epic|mythic(?:al)?|patreon|cpatreon|legendary|fabled|hidden|gem|bot|distorted|special)\*{0,2}\s+/i, '')
+        .trim() || caughtRaw;
     }
   }
 
@@ -922,6 +934,15 @@ function matchPendingReq(map, ttlMs, owoMsg, owoName) {
   return null;
 }
 
+async function resolveOwnerActor(client, guild, req) {
+  const ownerUser = req.user || client.users.cache.get(req.userId)
+    || await client.users.fetch(req.userId).catch(() => null);
+  if (!ownerUser) return null;
+  const ownerMember = req.member || guild.members.cache.get(req.userId)
+    || await guild.members.fetch(req.userId).catch(() => null);
+  return { ownerUser, ownerMember };
+}
+
 async function handleOwOHuntCustomMessage(client, message) {
   if (!message?.guild || !message.author?.bot || message.author.id !== OWO_BOT_ID) return false;
   if (!OWNER_ID) return false;
@@ -943,22 +964,32 @@ async function handleOwOHuntCustomMessage(client, message) {
   req.consumed = true;
   pruneMapList(pendingOwnerHunts, full.channel.id, HUNT_TRIGGER_TTL_MS, Date.now());
 
-  const resolvedFields = await resolveAllEmojisInFields(
-    client,
-    {
-      prefix: parsed.prefix,
-      gems: parsed.gems,
-      animals: parsed.animals,
-      team: parsed.team,
-      extra: parsed.extra,
-    },
-    oCfg.auto_sync_emojis
-  );
+  // Details & emojis are extracted in memory now — delete OwO's original message immediately.
+  const deletePromise = oCfg.delete_owo
+    ? full.delete().catch(err => {
+        console.warn('[OwoCustom] Delete OwO hunt msg skipped:', err?.message || err);
+      })
+    : Promise.resolve();
 
-  const ownerUser = await client.users.fetch(req.userId).catch(() => null);
-  if (!ownerUser) return false;
-  const ownerMember = full.guild.members.cache.get(req.userId)
-    || await full.guild.members.fetch(req.userId).catch(() => null);
+  const [resolvedFields, actor] = await Promise.all([
+    resolveAllEmojisInFields(
+      client,
+      {
+        prefix: parsed.prefix,
+        gems: parsed.gems,
+        animals: parsed.animals,
+        team: parsed.team,
+        extra: parsed.extra,
+      },
+      oCfg.auto_sync_emojis
+    ),
+    resolveOwnerActor(client, full.guild, req),
+  ]);
+
+  if (!actor) {
+    await deletePromise;
+    return false;
+  }
 
   const activeSpecKey = parsed.hasGems
     ? (oCfg.hunt_with_gems_json ? 'hunt_with_gems_json' : null)
@@ -969,20 +1000,17 @@ async function handleOwOHuntCustomMessage(client, message) {
     resolvedCfg = { ...oCfg, [activeSpecKey]: syncedSpec };
   }
 
-  const payload = buildHuntSendPayload(full.guild, ownerUser, ownerMember, full.channel, { ...parsed, ...resolvedFields }, resolvedCfg);
+  const payload = buildHuntSendPayload(full.guild, actor.ownerUser, actor.ownerMember, full.channel, { ...parsed, ...resolvedFields }, resolvedCfg);
 
-  // Send custom message FIRST so OwO's original message is NEVER deleted if custom send fails!
-  const sent = await sendCustomPayload(client, full.channel, payload, oCfg.reply_to_user ? req.messageId : null).catch(err => {
-    console.error('[OwoCustom] Hunt send error:', err?.rawError ? JSON.stringify(err.rawError) : (err?.message || err));
-    return null;
-  });
+  const [sent] = await Promise.all([
+    sendCustomPayload(client, full.channel, payload, oCfg.reply_to_user ? req.messageId : null).catch(err => {
+      console.error('[OwoCustom] Hunt send error:', err?.rawError ? JSON.stringify(err.rawError) : (err?.message || err));
+      return null;
+    }),
+    deletePromise,
+  ]);
   if (!sent) return false;
 
-  if (oCfg.delete_owo) {
-    await full.delete().catch(err => {
-      console.warn('[OwoCustom] Delete OwO hunt msg skipped:', err?.message || err);
-    });
-  }
   if (oCfg.auto_delete_sec > 0) {
     setTimeout(() => { sent.delete().catch(() => {}); }, oCfg.auto_delete_sec * 1000).unref?.();
   }
@@ -1032,21 +1060,31 @@ async function handleOwOBattleCustomMessage(client, message, isUpdate = false) {
   pruneMapList(pendingOwnerBattles, full.channel.id, BATTLE_TRIGGER_TTL_MS, Date.now());
 
   try {
-    const resolvedFields = await resolveAllEmojisInFields(
-      client,
-      {
-        team1_name: parsed.team1_name,
-        team1_value: parsed.team1_value,
-        team2_name: parsed.team2_name,
-        team2_value: parsed.team2_value,
-      },
-      oCfg.auto_sync_emojis
-    );
+    // Finished battle details & emojis are extracted in memory now — delete OwO's message immediately.
+    const deletePromise = oCfg.delete_owo
+      ? full.delete().catch(err => {
+          console.warn('[OwoCustom] Delete OwO battle msg skipped:', err?.message || err);
+        })
+      : Promise.resolve();
 
-    const ownerUser = await client.users.fetch(req.userId).catch(() => null);
-    if (!ownerUser) return false;
-    const ownerMember = full.guild.members.cache.get(req.userId)
-      || await full.guild.members.fetch(req.userId).catch(() => null);
+    const [resolvedFields, actor] = await Promise.all([
+      resolveAllEmojisInFields(
+        client,
+        {
+          team1_name: parsed.team1_name,
+          team1_value: parsed.team1_value,
+          team2_name: parsed.team2_name,
+          team2_value: parsed.team2_value,
+        },
+        oCfg.auto_sync_emojis
+      ),
+      resolveOwnerActor(client, full.guild, req),
+    ]);
+
+    if (!actor) {
+      await deletePromise;
+      return false;
+    }
 
     const byOutcomeKey = parsed.outcomeKey === 'win'
       ? (oCfg.battle_win_json ? 'battle_win_json' : (oCfg.battle_json ? 'battle_json' : null))
@@ -1059,20 +1097,17 @@ async function handleOwOBattleCustomMessage(client, message, isUpdate = false) {
       resolvedCfg = { ...oCfg, [byOutcomeKey]: syncedSpec };
     }
 
-    const payload = buildBattleSendPayload(full.guild, ownerUser, ownerMember, full.channel, { ...parsed, ...resolvedFields }, resolvedCfg);
+    const payload = buildBattleSendPayload(full.guild, actor.ownerUser, actor.ownerMember, full.channel, { ...parsed, ...resolvedFields }, resolvedCfg);
 
-    // Send custom battle card FIRST so OwO's battle embed is never deleted if send fails!
-    const sent = await sendCustomPayload(client, full.channel, payload, oCfg.reply_to_user ? req.messageId : null).catch(err => {
-      console.error('[OwoCustom] Battle send error:', err?.rawError ? JSON.stringify(err.rawError) : (err?.message || err));
-      return null;
-    });
+    const [sent] = await Promise.all([
+      sendCustomPayload(client, full.channel, payload, oCfg.reply_to_user ? req.messageId : null).catch(err => {
+        console.error('[OwoCustom] Battle send error:', err?.rawError ? JSON.stringify(err.rawError) : (err?.message || err));
+        return null;
+      }),
+      deletePromise,
+    ]);
     if (!sent) return false;
 
-    if (oCfg.delete_owo) {
-      await full.delete().catch(err => {
-        console.warn('[OwoCustom] Delete OwO battle msg skipped:', err?.message || err);
-      });
-    }
     if (oCfg.auto_delete_sec > 0) {
       setTimeout(() => { sent.delete().catch(() => {}); }, oCfg.auto_delete_sec * 1000).unref?.();
     }
