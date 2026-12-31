@@ -107,6 +107,12 @@ function parseAndSanitizeReminderJson(rawText, guildId) {
 
   const cfg = DB.getConfig(guildId);
   const fallbackColor = getEmbedColor(cfg);
+  const webhookUsername = typeof parsed.username === 'string' && parsed.username.trim()
+    ? parsed.username.trim().slice(0, 80)
+    : null;
+  const webhookAvatarUrl = typeof parsed.avatar_url === 'string' && /^https?:\/\//i.test(parsed.avatar_url.trim())
+    ? parsed.avatar_url.trim()
+    : null;
 
   // Case 1: Components V2 JSON
   const isV2 = Array.isArray(parsed.components)
@@ -121,6 +127,8 @@ function parseAndSanitizeReminderJson(rawText, guildId) {
       spec: {
         mode: 'v2',
         components: cleanComps,
+        ...(webhookUsername ? { username: webhookUsername } : {}),
+        ...(webhookAvatarUrl ? { avatar_url: webhookAvatarUrl } : {}),
       },
     };
   }
@@ -135,6 +143,8 @@ function parseAndSanitizeReminderJson(rawText, guildId) {
         mode: 'classic',
         content: null,
         embeds: [embed],
+        ...(webhookUsername ? { username: webhookUsername } : {}),
+        ...(webhookAvatarUrl ? { avatar_url: webhookAvatarUrl } : {}),
       },
     };
   }
@@ -157,6 +167,8 @@ function parseAndSanitizeReminderJson(rawText, guildId) {
       mode: 'classic',
       content,
       embeds,
+      ...(webhookUsername ? { username: webhookUsername } : {}),
+      ...(webhookAvatarUrl ? { avatar_url: webhookAvatarUrl } : {}),
     },
   };
 }

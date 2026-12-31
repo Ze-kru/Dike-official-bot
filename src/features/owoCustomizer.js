@@ -41,6 +41,8 @@ const processingBattleIds = new Set();
 const inFlightEmojiSyncs = new Map();
 // appId -> { fetchedAt, byId: Map<string, object>, byName: Map<string, object>, totalCount: number }
 const portalInventoryCache = new Map();
+// parentChannelId -> { id, token }
+const channelWebhookCache = new Map();
 
 function getOwnerOwoConfig(guildId) {
   const cfg = DB.getConfig(guildId);
@@ -184,10 +186,14 @@ function parseOwOHuntMessage(rawContent) {
   }
 
   for (let i = 1; i < lines.length; i++) {
-    const cleanLine = lines[i].replace(/^\|\s*/, '').trim();
+    // OwO prefixes Line 2 & Line 3 with invisible blank emojis (`<:blank:...>`), spaces, and `|`
+    const cleanLine = lines[i]
+      .replace(/^(?:<a?:[^>]+:[^>]+>|[\s\u200B-\u200F\uFEFF])*\|+\s*/i, '')
+      .replace(/^\|+\s*/, '')
+      .trim();
     if (!cleanLine) continue;
 
-    const foundLine = cleanLine.match(/^you\s+found\s*:\s*(.+)$/i);
+    const foundLine = cleanLine.match(/^(?:\*{0,2})you\s+found(?:\*{0,2})\s*:\s*(.+)$/i);
     if (foundLine) {
       animals = animals ? `${animals} ${foundLine[1].trim()}` : foundLine[1].trim();
       continue;
@@ -195,7 +201,9 @@ function parseOwOHuntMessage(rawContent) {
 
     const gainedLine = cleanLine.match(/^(.*?)\s+gained\s+\*{0,2}(\d[\d,]*)\s*xp\*{0,2}!?$/i);
     if (gainedLine) {
-      team = gainedLine[1].trim();
+      team = gainedLine[1]
+        .replace(/^(?:<a?:[^>]*blank[^>]*:[^>]+>|[\s\u200B-\u200F\uFEFF]|\|)+/gi, '')
+        .trim();
       xp = gainedLine[2].replace(/,/g, '');
       continue;
     }
@@ -670,21 +678,109 @@ function sanitizeSubstitutedClassicEmbed(emb, fallbackColor) {
 }
 
 function renderCustomSpecPayload(spec, tokens, userId, fallbackColor) {
+  const whUsername = spec.username
+    ? clipTextSafe(applyPlaceholdersMap(spec.username, tokens), 80)
+    : null;
+  const whAvatar = spec.avatar_url
+    ? String(applyPlaceholdersMap(spec.avatar_url, tokens) || '').trim()
+    : null;
+  const webhookMeta = (whUsername || whAvatar)
+    ? {
+        ...(whUsername ? { username: whUsername } : {}),
+        ...(whAvatar && /^https?:\/\//i.test(whAvatar) ? { avatar_url: whAvatar } : {}),
+      }
+    : null;
+
   if (spec.mode === 'v2') {
     const substituted = applyPlaceholdersMap(spec.components, tokens);
     return {
       components: sanitizeRuntimeV2Node(substituted),
       flags: COMPONENTS_V2_FLAG,
       allowedMentions: { users: [userId], repliedUser: false },
+      ...(webhookMeta ? { _webhook: webhookMeta } : {}),
     };
   }
-  const payload = { allowedMentions: { users: [userId], repliedUser: false } };
+  const payload = {
+    allowedMentions: { users: [userId], repliedUser: false },
+    ...(webhookMeta ? { _webhook: webhookMeta } : {}),
+  };
   if (spec.content) payload.content = clipTextSafe(applyPlaceholdersMap(spec.content, tokens), 2000);
   if (spec.embeds?.length) {
     payload.embeds = applyPlaceholdersMap(spec.embeds, tokens)
       .map(e => sanitizeSubstitutedClassicEmbed(e, fallbackColor));
   }
   return payload;
+}
+
+async function getOrCreateChannelWebhook(client, targetChannel) {
+  const isThread = typeof targetChannel.isThread === 'function' && targetChannel.isThread();
+  const baseChannel = isThread ? targetChannel.parent : targetChannel;
+  if (!baseChannel || typeof baseChannel.fetchWebhooks !== 'function') return null;
+
+  const cached = channelWebhookCache.get(baseChannel.id);
+  if (cached?.id && cached?.token) {
+    return { ...cached, threadId: isThread ? targetChannel.id : null, baseChannelId: baseChannel.id };
+  }
+
+  const hooks = await baseChannel.fetchWebhooks().catch(() => null);
+  let hook = hooks?.find(w => w.owner?.id === client.user?.id && w.token)
+    || hooks?.find(w => w.name === 'Dike Customizer' && w.token);
+
+  if (!hook && typeof baseChannel.createWebhook === 'function') {
+    hook = await baseChannel.createWebhook({ name: 'Dike Customizer' }).catch(() => null);
+  }
+  if (!hook?.id || !hook?.token) return null;
+
+  channelWebhookCache.set(baseChannel.id, { id: hook.id, token: hook.token });
+  return { id: hook.id, token: hook.token, threadId: isThread ? targetChannel.id : null, baseChannelId: baseChannel.id };
+}
+
+async function sendCustomPayload(client, channel, payload, replyMsgId = null) {
+  const { _webhook, ...rest } = payload;
+
+  if (_webhook) {
+    const wh = await getOrCreateChannelWebhook(client, channel);
+    if (wh) {
+      const isV2 = ((Number(rest.flags) || 0) & COMPONENTS_V2_FLAG) === COMPONENTS_V2_FLAG;
+      const query = new URLSearchParams({ wait: 'true' });
+      if (isV2) query.set('with_components', 'true');
+      if (wh.threadId) query.set('thread_id', wh.threadId);
+
+      const body = {
+        ...rest,
+        allowed_mentions: { parse: [] },
+        ...(_webhook.username ? { username: _webhook.username } : {}),
+        ...(_webhook.avatar_url ? { avatar_url: _webhook.avatar_url } : {}),
+      };
+      delete body.allowedMentions;
+      delete body.reply;
+
+      try {
+        const sentRaw = await client.rest.post(Routes.webhook(wh.id, wh.token), { query, body });
+        if (sentRaw?.id) {
+          return {
+            id: sentRaw.id,
+            delete: () => client.rest.delete(
+              Routes.webhookMessage(wh.id, wh.token, sentRaw.id),
+              wh.threadId ? { query: new URLSearchParams({ thread_id: wh.threadId }) } : undefined
+            ),
+          };
+        }
+      } catch (err) {
+        if (err?.code === 10015 || err?.status === 404) {
+          channelWebhookCache.delete(wh.baseChannelId);
+        }
+        console.warn('[OwoCustom] Webhook send fallback to bot send:', err?.rawError ? JSON.stringify(err.rawError) : (err?.message || err));
+      }
+    }
+  }
+
+  const botPayload = { ...rest };
+  if (replyMsgId) {
+    botPayload.reply = { messageReference: replyMsgId, failIfNotExists: false };
+    botPayload.allowedMentions = { ...(botPayload.allowedMentions || {}), repliedUser: false };
+  }
+  return channel.send(botPayload);
 }
 
 function buildHuntSendPayload(guild, user, member, channel, parsed, oCfg = null) {
@@ -868,13 +964,9 @@ async function handleOwOHuntCustomMessage(client, message) {
   }
 
   const payload = buildHuntSendPayload(full.guild, ownerUser, ownerMember, full.channel, { ...parsed, ...resolvedFields }, resolvedCfg);
-  if (oCfg.reply_to_user) {
-    payload.reply = { messageReference: req.messageId, failIfNotExists: false };
-    payload.allowedMentions = { ...(payload.allowedMentions || {}), repliedUser: false };
-  }
 
   // Send custom message FIRST so OwO's original message is NEVER deleted if custom send fails!
-  const sent = await full.channel.send(payload).catch(err => {
+  const sent = await sendCustomPayload(client, full.channel, payload, oCfg.reply_to_user ? req.messageId : null).catch(err => {
     console.error('[OwoCustom] Hunt send error:', err?.rawError ? JSON.stringify(err.rawError) : (err?.message || err));
     return null;
   });
@@ -962,13 +1054,9 @@ async function handleOwOBattleCustomMessage(client, message, isUpdate = false) {
     }
 
     const payload = buildBattleSendPayload(full.guild, ownerUser, ownerMember, full.channel, { ...parsed, ...resolvedFields }, resolvedCfg);
-    if (oCfg.reply_to_user) {
-      payload.reply = { messageReference: req.messageId, failIfNotExists: false };
-      payload.allowedMentions = { ...(payload.allowedMentions || {}), repliedUser: false };
-    }
 
     // Send custom battle card FIRST so OwO's battle embed is never deleted if send fails!
-    const sent = await full.channel.send(payload).catch(err => {
+    const sent = await sendCustomPayload(client, full.channel, payload, oCfg.reply_to_user ? req.messageId : null).catch(err => {
       console.error('[OwoCustom] Battle send error:', err?.rawError ? JSON.stringify(err.rawError) : (err?.message || err));
       return null;
     });
@@ -1201,12 +1289,12 @@ async function handleOwoCustomButton(interaction) {
       title: 'OwO Hunt & Battle JSON Variables',
       body:
         `**Hunt Placeholders:**\n` +
-        `• \`{user}\` · \`{username}\` · \`{prefix}\` / \`{icon}\` · \`{gems}\` · \`{animals}\` · \`{team}\` · \`{xp}\` · \`{extra}\`\n\n` +
+        `• \`{user}\` (` + '@Mention' + `) · \`{username}\` (Name without @) · \`{prefix}\` / \`{icon}\` · \`{gems}\` · \`{animals}\` · \`{team}\` · \`{xp}\` · \`{extra}\`\n\n` +
         `**Battle Placeholders:**\n` +
         `• \`{user}\` · \`{username}\` · \`{avatar}\` · \`{outcome}\` *(Won/Lost/Tie)* · \`{result}\` · \`{turns}\` · \`{xp}\` · \`{streak}\` · \`{streak_num}\`\n` +
         `• \`{team1_name}\` / \`{team1_value}\` — Full Team 1 pets, HP/WP, weapon tiers & passives\n` +
         `• \`{team2_name}\` / \`{team2_value}\` — Full Team 2 enemies, HP/WP, weapon tiers & passives\n\n` +
-        `**Shared:** \`{channel}\` · \`{random_gif}\``,
+        `**Shared & Webhook:** \`{channel}\` · \`{random_gif}\` · Root \`"username"\` & \`"avatar_url"\` send via Webhook!`,
       footer: 'Supports standard Discord { content, embeds } JSON (Discohook) or Components V2 JSON',
       accentColor: getEmbedColor(DB.getConfig(guildId)),
     }), { ephemeral: true, allowedMentions: { parse: [] }, guildId });
@@ -1228,7 +1316,7 @@ async function handleOwoCustomButton(interaction) {
       ? buildHuntSendPayload(interaction.guild, interaction.user, interaction.member, interaction.channel, buildSampleHunt(), resolvedCfg)
       : buildBattleSendPayload(interaction.guild, interaction.user, interaction.member, interaction.channel, buildSampleBattle('win'), resolvedCfg);
     let sendErr = null;
-    const sent = await interaction.channel.send(payload).catch(err => {
+    const sent = await sendCustomPayload(interaction.client, interaction.channel, payload).catch(err => {
       sendErr = err?.rawError ? JSON.stringify(err.rawError) : (err?.message || 'Unknown send error');
       return null;
     });
@@ -1282,6 +1370,7 @@ module.exports = {
   clearAllSyncedPortalEmojis,
   buildHuntSendPayload,
   buildBattleSendPayload,
+  sendCustomPayload,
   buildSampleHunt,
   buildSampleBattle,
   handleOwOHuntCustomMessage,

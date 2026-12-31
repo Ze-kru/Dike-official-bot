@@ -116,7 +116,7 @@ const {
 } = require('../features/reminders');
 const {
   SYNC_PREFIX, VARIANT_META, getOwnerOwoConfig, saveOwnerOwoConfig, fetchPortalEmojiInventory, clearAllSyncedPortalEmojis,
-  buildHuntSendPayload, buildBattleSendPayload, buildSampleHunt, buildSampleBattle,
+  buildHuntSendPayload, buildBattleSendPayload, buildSampleHunt, buildSampleBattle, sendCustomPayload,
   buildOwoCustomStatusPanel, showOwoCustomJsonModal, hasLocalAttachmentUrl, resolveSpecEmojis,
   handleOwoCustomModalSubmit, handleOwoCustomButton,
 } = require('../features/owoCustomizer');
@@ -4001,7 +4001,7 @@ async function handleSlashInteraction(client, interaction) {
         payload = buildHuntSendPayload(interaction.guild, interaction.user, interaction.member, interaction.channel, sample, resolvedCfg);
       }
       let sendErr = null;
-      const sent = await interaction.channel.send(payload).catch(err => {
+      const sent = await sendCustomPayload(interaction.client, interaction.channel, payload).catch(err => {
         sendErr = err?.rawError ? JSON.stringify(err.rawError) : (err?.message || 'Unknown send error');
         return null;
       });
