@@ -53,6 +53,9 @@ const {
   syncGuildLevelsFromMessageStats, handleLevelCardReply, handleLevelLeaderboardReply,
 } = require('../features/leveling');
 const { sendProfileCard } = require('../features/profile');
+const {
+  SYNC_PREFIX, clearAllSyncedPortalEmojis, buildOwoCustomStatusPanel,
+} = require('../features/owoCustomizer');
 
 const MONTHS = {
   jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
@@ -814,6 +817,26 @@ async function handlePrefixCommand(client, message, cfg) {
     }
 
     return sendV2(message.channel, v2Notice(`❌ Usage: \`${PREFIX}lotto start\`, \`${PREFIX}lotto stop\`, or \`${PREFIX}lotto paid @winner <amount>\``));
+  }
+
+  if (command === 'owocustom' || command === 'oc' || command === 'huntcustom' || command === 'hc') {
+    if (!isOwner(message.author.id)) {
+      return sendV2(message.channel, v2Notice('❌ Owner OwO Customizer is restricted exclusively to the Bot Owner.'));
+    }
+    const sub = (args[0] || '').toLowerCase();
+    if (sub === 'clear' || sub === 'clearemojis' || sub === 'deleteemojis') {
+      const waitMsg = await sendV2(message.channel, v2Notice(`⏳ Deleting all \`${SYNC_PREFIX}*\` auto-synced emojis from Developer Portal...`));
+      const res = await clearAllSyncedPortalEmojis(client);
+      const text = res.ok
+        ? `✅ Deleted **${res.deleted}**/${res.found} auto-synced \`${SYNC_PREFIX}*\` emojis & cleared **${res.clearedCacheCount}** cache entries. Remaining Portal slots used: **${res.remainingPortalTotal} / 2,000**.`
+        : `❌ ${res.error}`;
+      if (waitMsg) return waitMsg.edit(v2Payload(v2Notice(text))).catch(() => {});
+      return sendV2(message.channel, v2Notice(text));
+    }
+    return sendV2(message.channel, buildOwoCustomStatusPanel(message.guild, cfg), {
+      allowedMentions: { parse: [] },
+      guildId: gid,
+    });
   }
 
   if (command === 'hunt') {

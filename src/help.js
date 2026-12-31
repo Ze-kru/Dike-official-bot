@@ -424,6 +424,7 @@ const ADMIN_CATEGORIES = [
       { name: '/access list [cmd]  ·  /access clear [cmd]', desc: 'Inspect or clear role-based command permission overrides.' },
       { name: '/ignore set <category> <channel> <ignored>  ·  /ignore list', desc: 'Enable or disable any tracking module (`owotracking`, `economy`, etc.) per channel.' },
       { name: '/rem  ·  /reminder status|set-json|config|test', desc: 'Experimental OwO/Hunt-Battle/Pray toggles, cooldowns & custom JSON reminders (Owner only).' },
+      { name: '/owo-custom panel|upload-json|config|sync-clear  (or -oc / -hc)', desc: 'Replace Owner Hunt & Battle messages with uploaded JSON & auto-synced Portal emojis (Owner only).' },
       { name: '/setup moderation <enabled>', desc: 'Master toggle to enable or disable all moderation commands & audit/server logging.' },
       { name: `/ahelp [category]  (or ${PREFIX}ahelp)`, desc: 'Open this full Staff & Admin command menu (or jump to any category).' },
     ],

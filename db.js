@@ -56,6 +56,7 @@ function emptyState() {
     giveaway_templates: [], // array of saved giveaway templates
     pc_payouts: [],      // array of pray/curse pending & paid payout queue entries
     verified_grind: {},  // guildId -> { baselines: { [userId]: {...} }, sections: [...], reminders: { [userId]: {...} } }
+    hunt_emoji_cache: {}, // owoEmojiId -> { id, name, animated, tag, origName, syncedAt }
     _nextId: { vouch_pending: 1, unban_pending: 1, bump_log: 1, ghost_ping: 1, owoweekly_pending: 1, mail_claims: 1, mod_appeals: 1, econ_transactions: 1, econ_mails: 1, econ_gifts: 1, giveaways: 1, giveaway_templates: 1, pc_payouts: 1 },
   };
 }
@@ -1838,6 +1839,28 @@ function getVerifiedGrindUserIdsForDays(guildId, dayKeys) {
   return ids;
 }
 
+// ── Owner Hunt Customizer Portal Emoji Cache ──────────────────
+function getHuntEmojiCache() {
+  if (!state.hunt_emoji_cache || typeof state.hunt_emoji_cache !== 'object') {
+    state.hunt_emoji_cache = {};
+  }
+  return state.hunt_emoji_cache;
+}
+
+function setHuntEmojiCacheEntry(owoEmojiId, entry) {
+  const cache = getHuntEmojiCache();
+  cache[String(owoEmojiId)] = entry;
+  save();
+  return entry;
+}
+
+function clearHuntEmojiCache() {
+  const count = Object.keys(getHuntEmojiCache()).length;
+  state.hunt_emoji_cache = {};
+  save();
+  return count;
+}
+
 module.exports = {
   getConfig, setConfigField, getBanDuration,
   addPending, findMatch, markVouched, markBanned, getUnvouched, getPendingForPlayer, getBanned, getPendingById, deletePending,
@@ -1881,4 +1904,5 @@ module.exports = {
   addVerifiedGrindSection, getVerifiedGrindReminderState, saveVerifiedGrindReminderState,
   resetVerifiedGrindForPeriod, pruneVerifiedGrindSections,
   getVerifiedGrindSummaryForDays, getVerifiedGrindUserIdsForDays,
+  getHuntEmojiCache, setHuntEmojiCacheEntry, clearHuntEmojiCache,
 };

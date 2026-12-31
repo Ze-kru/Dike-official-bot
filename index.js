@@ -35,6 +35,10 @@ const { processGuessNumberMessage } = require('./src/features/minigames');
 const { initEconomyScheduler, recordUserEconCommand, handleOwOEconMessage } = require('./src/features/economy');
 const { reconcileAllGiveaways, startGiveawaySweeper } = require('./src/features/giveaways');
 const { triggerOwnerReminder } = require('./src/features/reminders');
+const {
+  recordOwnerHuntTrigger, recordOwnerBattleTrigger,
+  handleOwOHuntCustomMessage, handleOwOBattleCustomMessage,
+} = require('./src/features/owoCustomizer');
 const { handleBoostSystemMessage, handleMemberBoostUpdate } = require('./src/features/boosts');
 const { startServerStatsUpdater } = require('./src/features/serverStats');
 const {
@@ -271,6 +275,16 @@ client.on('messageCreate', async (message) => {
     );
   }
 
+  // Owner-only custom OwO hunt replacer (runs after event/verify watchers so bounty/verify checks never miss)
+  if (message.author.bot && message.author.id === OWO_BOT_ID) {
+    await handleOwOHuntCustomMessage(client, message).catch(err =>
+      console.error('[OwoCustom] Hunt replacer error:', err?.message || err)
+    );
+    await handleOwOBattleCustomMessage(client, message, false).catch(err =>
+      console.error('[OwoCustom] Battle replacer error:', err?.message || err)
+    );
+  }
+
   if (message.author.bot) return;
 
   // Vouch channel watcher
@@ -298,12 +312,14 @@ client.on('messageCreate', async (message) => {
       countStatCommand(huntStatCooldowns, HUNT_STAT_COOLDOWN_MS, gid, message.author.id, 'hunt');
     }
     await trackGrindSession(client, message);
+    recordOwnerHuntTrigger(message);
     triggerOwnerReminder(client, message, 'huntbattle');
   } else if (BATTLE_CMD_REGEX.test(trimmed)) {
     if (!DB.isCategoryIgnored(gid, 'owotracking', message.channel.id)) {
       countStatCommand(battleStatCooldowns, BATTLE_STAT_COOLDOWN_MS, gid, message.author.id, 'battle');
     }
     await trackGrindSession(client, message);
+    recordOwnerBattleTrigger(message);
     triggerOwnerReminder(client, message, 'huntbattle');
   } else if (/^(?:owo|w)\s*pray\b/i.test(trimmed)) {
     triggerOwnerReminder(client, message, 'pray');
@@ -358,6 +374,9 @@ client.on('messageUpdate', async (oldMessage, newMessage) => {
         await handleVerifiedGrindBotMessage(full, cfg).catch(() => {});
         await handlePcPayoutOwOConfirmation(client, full, newMessage.guild).catch(err =>
           console.error('[PC Payout] OwO edit confirm error:', err?.message || err)
+        );
+        await handleOwOBattleCustomMessage(client, full, true).catch(err =>
+          console.error('[OwoCustom] Battle edit replacer error:', err?.message || err)
         );
       }
     }

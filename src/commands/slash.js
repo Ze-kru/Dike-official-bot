@@ -115,6 +115,12 @@ const {
   handleReminderToggleButton, buildReminderStatusPanel,
 } = require('../features/reminders');
 const {
+  SYNC_PREFIX, VARIANT_META, getOwnerOwoConfig, saveOwnerOwoConfig, fetchPortalEmojiInventory, clearAllSyncedPortalEmojis,
+  buildHuntSendPayload, buildBattleSendPayload, buildSampleHunt, buildSampleBattle,
+  buildOwoCustomStatusPanel, showOwoCustomJsonModal,
+  handleOwoCustomModalSubmit, handleOwoCustomButton,
+} = require('../features/owoCustomizer');
+const {
   sendProfileCard, handleProfileButtonInteraction,
 } = require('../features/profile');
 const {
@@ -1444,6 +1450,67 @@ function buildSlashCommands(cfg = null) {
       .addStringOption(o => o.setName('type').setDescription('Reminder to preview').setRequired(true).addChoices(...REM_CHOICES))
     );
 
+  const OWO_CUSTOM_VARIANTS = [
+    { name: 'Hunt — With Gems',             value: 'hunt_with_gems' },
+    { name: 'Hunt — No Gems',               value: 'hunt_no_gems' },
+    { name: 'Battle — Default (All)',       value: 'battle' },
+    { name: 'Battle — Win',                 value: 'battle_win' },
+    { name: 'Battle — Loss',                value: 'battle_loss' },
+    { name: 'Battle — Tie',                 value: 'battle_tie' },
+  ];
+
+  const owoCustomCmd = new SlashCommandBuilder()
+    .setName('owo-custom')
+    .setDescription('Replace Owner OwO Hunt & Battle messages with custom JSON & auto-synced Portal emojis (Owner only)')
+    .addSubcommand(s => s
+      .setName('panel')
+      .setDescription('Open Owner Hunt & Battle Customizer control panel (Owner only)')
+    )
+    .addSubcommand(s => s
+      .setName('upload-json')
+      .setDescription('Upload a .json file or paste Embed/V2 JSON for Hunt or Battle (Owner only)')
+      .addStringOption(o => o.setName('variant').setDescription('Which Hunt/Battle format to customize').setRequired(true).addChoices(...OWO_CUSTOM_VARIANTS))
+      .addAttachmentOption(o => o.setName('file').setDescription('Upload your .json file (leave empty to paste in modal)'))
+    )
+    .addSubcommand(s => s
+      .setName('config')
+      .setDescription('Toggle Hunt/Battle, Delete OwO, Emoji Auto-Sync, or reset JSON (Owner only)')
+      .addBooleanOption(o => o.setName('hunt_enabled').setDescription('Enable/disable Custom Hunt replacement'))
+      .addBooleanOption(o => o.setName('battle_enabled').setDescription('Enable/disable Custom Battle replacement'))
+      .addBooleanOption(o => o.setName('delete_owo').setDescription('Delete OwO bot original Hunt/Battle message'))
+      .addBooleanOption(o => o.setName('auto_sync_emojis').setDescription('Auto-download & upload missing OwO emojis to Developer Portal'))
+      .addBooleanOption(o => o.setName('reply_to_user').setDescription('Reply to your wh / wb trigger message'))
+      .addIntegerOption(o => o.setName('auto_delete_sec').setDescription('Seconds before auto-deleting Dike custom card (0 = keep)').setMinValue(0).setMaxValue(300))
+      .addStringOption(o => o.setName('clear_json').setDescription('Reset custom JSON back to default').addChoices(
+        ...OWO_CUSTOM_VARIANTS,
+        { name: 'All Hunt + Battle JSONs', value: 'all' },
+      ))
+    )
+    .addSubcommand(s => s
+      .setName('gifs')
+      .setDescription('Manage optional random GIFs for {random_gif} (Owner only)')
+      .addStringOption(o => o.setName('action').setDescription('Action').setRequired(true).addChoices(
+        { name: 'Add GIF URL', value: 'add' },
+        { name: 'Remove GIF URL', value: 'remove' },
+        { name: 'List GIFs', value: 'list' },
+        { name: 'Clear All', value: 'clear' },
+      ))
+      .addStringOption(o => o.setName('url').setDescription('Direct GIF/image URL (for add/remove)'))
+    )
+    .addSubcommand(s => s
+      .setName('sync-list')
+      .setDescription('View auto-synced Portal emojis & slot usage (Owner only)')
+    )
+    .addSubcommand(s => s
+      .setName('sync-clear')
+      .setDescription('Delete ALL auto-synced owosync_* emojis from Discord Developer Portal at once (Owner only)')
+    )
+    .addSubcommand(s => s
+      .setName('test')
+      .setDescription('Send a live preview of your Hunt or Battle custom card in this channel (Owner only)')
+      .addStringOption(o => o.setName('variant').setDescription('Preview format').addChoices(...OWO_CUSTOM_VARIANTS))
+    );
+
   const giveawayCmd = new SlashCommandBuilder()
     .setName('giveaway')
     .setDescription('Host & manage giveaways and instant drops (Giveaway Boat + Premium)')
@@ -1546,7 +1613,7 @@ function buildSlashCommands(cfg = null) {
     );
 
   return [
-    help, ahelp, mail, walletCmd, earnCmd, giveCmd, giftCmd, giveawayCmd, economyCmd, remCmd, reminderCmd, profileCmd, levelCmd, accessCmd, minigameCmd, spendingCmd, reactionRoleCmd, panelCmd, donatelb, earnings, earningsScan, messageScan, dailyCheck, weeklyCheck, boostCmd, serverStats, say, whois, bossLock, template, setup, ignore, roles, donate, prv, pcEvent, pcAdd, pcWipe, pcPayout,
+    help, ahelp, mail, walletCmd, earnCmd, giveCmd, giftCmd, giveawayCmd, economyCmd, remCmd, reminderCmd, owoCustomCmd, profileCmd, levelCmd, accessCmd, minigameCmd, spendingCmd, reactionRoleCmd, panelCmd, donatelb, earnings, earningsScan, messageScan, dailyCheck, weeklyCheck, boostCmd, serverStats, say, whois, bossLock, template, setup, ignore, roles, donate, prv, pcEvent, pcAdd, pcWipe, pcPayout,
     vouchClear, weeklyPaid, announceTest, ghost, vc,
     ...(modEnabled ? buildModSlashCommands() : []),
   ].map(c => c.toJSON());
@@ -2781,6 +2848,9 @@ async function handleSlashInteraction(client, interaction) {
     if (interaction.customId?.startsWith('rem:modal:')) {
       return handleReminderModalSubmit(interaction);
     }
+    if (interaction.customId?.startsWith('oc:modal:')) {
+      return handleOwoCustomModalSubmit(interaction);
+    }
     if (interaction.customId?.startsWith('prv:')) {
       return handlePrivateInteraction(client, interaction);
     }
@@ -2830,6 +2900,9 @@ async function handleSlashInteraction(client, interaction) {
     }
     if (interaction.customId.startsWith('rem:toggle:')) {
       return handleReminderToggleButton(interaction);
+    }
+    if (interaction.customId.startsWith('oc:')) {
+      return handleOwoCustomButton(interaction);
     }
     if (interaction.customId.startsWith('prv:')) {
       return handlePrivateInteraction(client, interaction);
@@ -3761,6 +3834,169 @@ async function handleSlashInteraction(client, interaction) {
         return replyV2(interaction, v2Notice('❌ Failed to send reminder preview in this channel (check custom JSON & bot permissions).', COLOR_DANGER), { ephemeral: true });
       }
       return replyV2(interaction, v2Notice(`✅ Sent **${REMINDER_TYPES[type].label}** reminder preview below!`, COLOR_SUCCESS), { ephemeral: true });
+    }
+  }
+
+  if (cmd === 'owo-custom') {
+    if (!isOwner(interaction.user.id)) {
+      return replyV2(interaction, v2Notice('❌ Owner OwO Customizer is restricted exclusively to the Bot Owner.', COLOR_DANGER), { ephemeral: true });
+    }
+    const sub = interaction.options.getSubcommand(true);
+
+    if (sub === 'panel') {
+      return replyV2(interaction, buildOwoCustomStatusPanel(interaction.guild, cfg), {
+        ephemeral: true, allowedMentions: { parse: [] }, guildId: gid,
+      });
+    }
+
+    if (sub === 'upload-json') {
+      const variant = interaction.options.getString('variant', true);
+      const meta = VARIANT_META[variant] || VARIANT_META.hunt_with_gems;
+      const file = interaction.options.getAttachment('file');
+      if (!file) {
+        return showOwoCustomJsonModal(interaction, variant);
+      }
+
+      await interaction.deferReply({ ephemeral: true });
+      let rawText;
+      try {
+        rawText = await downloadAttachmentText(file.url);
+      } catch (err) {
+        return replyV2(interaction, v2Notice(`❌ ${err.message}`, COLOR_DANGER), { ephemeral: true });
+      }
+
+      const parsed = parseAndSanitizeReminderJson(rawText, gid);
+      if (!parsed.ok) {
+        return replyV2(interaction, v2Notice(`❌ ${parsed.error}`, COLOR_DANGER), { ephemeral: true });
+      }
+
+      saveOwnerOwoConfig(gid, { [meta.field]: parsed.spec, [meta.toggleField]: true });
+      return replyV2(
+        interaction,
+        v2Notice(
+          `✅ Imported **${parsed.spec.mode.toUpperCase()}** JSON from **${file.name}** for **${meta.label}** and enabled it!`,
+          COLOR_SUCCESS
+        ),
+        { ephemeral: true, guildId: gid }
+      );
+    }
+
+    if (sub === 'config') {
+      const huntEnabled = interaction.options.getBoolean('hunt_enabled');
+      const battleEnabled = interaction.options.getBoolean('battle_enabled');
+      const deleteOwo = interaction.options.getBoolean('delete_owo');
+      const autoSync = interaction.options.getBoolean('auto_sync_emojis');
+      const replyUser = interaction.options.getBoolean('reply_to_user');
+      const autoDelSec = interaction.options.getInteger('auto_delete_sec');
+      const clearJson = interaction.options.getString('clear_json');
+
+      const patch = {};
+      if (huntEnabled !== null) patch.hunt_enabled = huntEnabled;
+      if (battleEnabled !== null) patch.battle_enabled = battleEnabled;
+      if (deleteOwo !== null) patch.delete_owo = deleteOwo;
+      if (autoSync !== null) patch.auto_sync_emojis = autoSync;
+      if (replyUser !== null) patch.reply_to_user = replyUser;
+      if (autoDelSec !== null) patch.auto_delete_sec = autoDelSec;
+      if (clearJson === 'all') {
+        for (const m of Object.values(VARIANT_META)) patch[m.field] = null;
+      } else if (clearJson && VARIANT_META[clearJson]) {
+        patch[VARIANT_META[clearJson].field] = null;
+      }
+      if (Object.keys(patch).length) saveOwnerOwoConfig(gid, patch);
+
+      return replyV2(interaction, buildOwoCustomStatusPanel(interaction.guild), {
+        ephemeral: true, allowedMentions: { parse: [] }, guildId: gid,
+      });
+    }
+
+    if (sub === 'gifs') {
+      const action = interaction.options.getString('action', true);
+      const url = (interaction.options.getString('url') || '').trim();
+      const oCfg = getOwnerOwoConfig(gid);
+      let gifs = [...oCfg.gifs];
+
+      if (action === 'list') {
+        const listText = gifs.length
+          ? gifs.map((u, idx) => `\`${idx + 1}.\` ${u}`).join('\n')
+          : '*No GIFs added yet.*';
+        return replyV2(interaction, v2Notice(`**Custom OwO GIF Pool (${gifs.length})**\n${listText}`), { ephemeral: true });
+      }
+      if (action === 'clear') {
+        saveOwnerOwoConfig(gid, { gifs: [] });
+        return replyV2(interaction, v2Notice('✅ Cleared all Custom OwO GIFs.', COLOR_SUCCESS), { ephemeral: true });
+      }
+      if (!url || !/^https?:\/\//i.test(url)) {
+        return replyV2(interaction, v2Notice('❌ Please provide a valid `https://` GIF/image URL.', COLOR_DANGER), { ephemeral: true });
+      }
+      if (action === 'add') {
+        if (!gifs.includes(url)) gifs.push(url);
+        saveOwnerOwoConfig(gid, { gifs });
+        return replyV2(interaction, v2Notice(`✅ Added GIF (${gifs.length} total in pool).`, COLOR_SUCCESS), { ephemeral: true });
+      }
+      gifs = gifs.filter(u => u !== url);
+      saveOwnerOwoConfig(gid, { gifs });
+      return replyV2(interaction, v2Notice(`✅ Removed GIF (${gifs.length} left in pool).`, COLOR_SUCCESS), { ephemeral: true });
+    }
+
+    if (sub === 'sync-list') {
+      await interaction.deferReply({ ephemeral: true });
+      const inv = await fetchPortalEmojiInventory(interaction.client, true);
+      if (!inv) {
+        return replyV2(interaction, v2Notice('❌ Failed to load Developer Portal emojis.', COLOR_DANGER), { ephemeral: true });
+      }
+      const synced = inv.items.filter(e => String(e?.name || '').startsWith(SYNC_PREFIX));
+      const preview = synced.slice(0, 30).map(e => `<${e.animated ? 'a' : ''}:${e.name}:${e.id}> \`${e.name}\``).join(' ');
+      return replyV2(
+        interaction,
+        v2Panel({
+          title: 'Developer Portal Synced Emojis',
+          body:
+            `• **Auto-Synced (\`${SYNC_PREFIX}*\`)** ⋮ **${synced.length}**\n` +
+            `• **Total Portal Slots Used** ⋮ **${inv.totalCount} / 2,000**\n` +
+            (synced.length ? `\n${preview}${synced.length > 30 ? `\n*...+${synced.length - 30} more*` : ''}` : '\n*No auto-synced emojis in Portal yet.*'),
+          footer: 'Use /owo-custom sync-clear to delete all owosync_* emojis at once',
+          accentColor: getEmbedColor(cfg),
+        }),
+        { ephemeral: true, guildId: gid }
+      );
+    }
+
+    if (sub === 'sync-clear') {
+      await interaction.deferReply({ ephemeral: true });
+      const res = await clearAllSyncedPortalEmojis(interaction.client);
+      if (!res.ok) {
+        return replyV2(interaction, v2Notice(`❌ ${res.error}`, COLOR_DANGER), { ephemeral: true });
+      }
+      return replyV2(
+        interaction,
+        v2Notice(
+          `✅ Deleted **${res.deleted}**/${res.found} auto-synced \`${SYNC_PREFIX}*\` emojis from Developer Portal & cleared **${res.clearedCacheCount}** cache entries.` +
+          (res.failed ? `\n⚠️ Failed to delete **${res.failed}** emoji(s).` : '') +
+          `\n• Remaining Portal emojis: **${res.remainingPortalTotal} / 2,000**`,
+          COLOR_SUCCESS
+        ),
+        { ephemeral: true, guildId: gid }
+      );
+    }
+
+    if (sub === 'test') {
+      const variant = interaction.options.getString('variant') || 'hunt_with_gems';
+      const meta = VARIANT_META[variant] || VARIANT_META.hunt_with_gems;
+      let payload;
+      if (variant.startsWith('battle')) {
+        const outcomeKey = variant === 'battle_loss' ? 'loss' : variant === 'battle_tie' ? 'tie' : 'win';
+        payload = buildBattleSendPayload(interaction.guild, interaction.user, interaction.member, interaction.channel, buildSampleBattle(outcomeKey));
+      } else {
+        const sample = buildSampleHunt();
+        if (variant === 'hunt_no_gems') { sample.hasGems = false; sample.gems = ''; }
+        payload = buildHuntSendPayload(interaction.guild, interaction.user, interaction.member, interaction.channel, sample);
+      }
+      const sent = await interaction.channel.send(payload).catch(() => null);
+      return replyV2(
+        interaction,
+        v2Notice(sent ? `✅ Sent **${meta.label}** Customizer preview below!` : '❌ Failed to send preview (check custom JSON).', sent ? COLOR_SUCCESS : COLOR_DANGER),
+        { ephemeral: true }
+      );
     }
   }
 
