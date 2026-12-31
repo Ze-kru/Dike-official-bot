@@ -117,7 +117,7 @@ const {
 const {
   SYNC_PREFIX, VARIANT_META, getOwnerOwoConfig, saveOwnerOwoConfig, fetchPortalEmojiInventory, clearAllSyncedPortalEmojis,
   buildHuntSendPayload, buildBattleSendPayload, buildSampleHunt, buildSampleBattle,
-  buildOwoCustomStatusPanel, showOwoCustomJsonModal,
+  buildOwoCustomStatusPanel, showOwoCustomJsonModal, hasLocalAttachmentUrl, resolveSpecEmojis,
   handleOwoCustomModalSubmit, handleOwoCustomButton,
 } = require('../features/owoCustomizer');
 const {
@@ -3871,10 +3871,13 @@ async function handleSlashInteraction(client, interaction) {
       }
 
       saveOwnerOwoConfig(gid, { [meta.field]: parsed.spec, [meta.toggleField]: true });
+      const attachWarn = hasLocalAttachmentUrl(parsed.spec)
+        ? `\n⚠️ Detected a Discohook \`attachment://\` image URL (local uploads aren't in the JSON). It will be safely skipped — replace it with an \`https://\` image link (e.g. Postimg / Discord CDN or \`{random_gif}\`) to show the image!`
+        : '';
       return replyV2(
         interaction,
         v2Notice(
-          `✅ Imported **${parsed.spec.mode.toUpperCase()}** JSON from **${file.name}** for **${meta.label}** and enabled it!`,
+          `✅ Imported **${parsed.spec.mode.toUpperCase()}** JSON from **${file.name}** for **${meta.label}** and enabled it!${attachWarn}`,
           COLOR_SUCCESS
         ),
         { ephemeral: true, guildId: gid }
@@ -3982,19 +3985,32 @@ async function handleSlashInteraction(client, interaction) {
     if (sub === 'test') {
       const variant = interaction.options.getString('variant') || 'hunt_with_gems';
       const meta = VARIANT_META[variant] || VARIANT_META.hunt_with_gems;
+      const oCfg = getOwnerOwoConfig(gid);
+      let resolvedCfg = oCfg;
+      if (oCfg[meta.field]) {
+        const synced = await resolveSpecEmojis(interaction.client, oCfg[meta.field], oCfg.auto_sync_emojis);
+        resolvedCfg = { ...oCfg, [meta.field]: synced };
+      }
       let payload;
       if (variant.startsWith('battle')) {
         const outcomeKey = variant === 'battle_loss' ? 'loss' : variant === 'battle_tie' ? 'tie' : 'win';
-        payload = buildBattleSendPayload(interaction.guild, interaction.user, interaction.member, interaction.channel, buildSampleBattle(outcomeKey));
+        payload = buildBattleSendPayload(interaction.guild, interaction.user, interaction.member, interaction.channel, buildSampleBattle(outcomeKey), resolvedCfg);
       } else {
         const sample = buildSampleHunt();
         if (variant === 'hunt_no_gems') { sample.hasGems = false; sample.gems = ''; }
-        payload = buildHuntSendPayload(interaction.guild, interaction.user, interaction.member, interaction.channel, sample);
+        payload = buildHuntSendPayload(interaction.guild, interaction.user, interaction.member, interaction.channel, sample, resolvedCfg);
       }
-      const sent = await interaction.channel.send(payload).catch(() => null);
+      let sendErr = null;
+      const sent = await interaction.channel.send(payload).catch(err => {
+        sendErr = err?.rawError ? JSON.stringify(err.rawError) : (err?.message || 'Unknown send error');
+        return null;
+      });
       return replyV2(
         interaction,
-        v2Notice(sent ? `✅ Sent **${meta.label}** Customizer preview below!` : '❌ Failed to send preview (check custom JSON).', sent ? COLOR_SUCCESS : COLOR_DANGER),
+        v2Notice(
+          sent ? `✅ Sent **${meta.label}** Customizer preview below!` : `❌ Failed to send preview: \`${sendErr}\``,
+          sent ? COLOR_SUCCESS : COLOR_DANGER
+        ),
         { ephemeral: true }
       );
     }

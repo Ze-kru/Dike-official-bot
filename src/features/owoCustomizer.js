@@ -539,16 +539,112 @@ function clipTextSafe(str, maxLen) {
   return (nl > maxLen * 0.5 ? cut.slice(0, nl) : cut).trimEnd() + '…';
 }
 
+function isBrokenLocalMediaUrl(url) {
+  const s = String(url || '').trim();
+  return !s || /^attachment:\/\//i.test(s) || /^blob:/i.test(s);
+}
+
+function sanitizeRuntimeV2Node(node) {
+  if (Array.isArray(node)) {
+    const out = [];
+    for (const item of node) {
+      const cleaned = sanitizeRuntimeV2Node(item);
+      if (Array.isArray(cleaned)) out.push(...cleaned);
+      else if (cleaned) out.push(cleaned);
+    }
+    return out;
+  }
+  if (!node || typeof node !== 'object') return node;
+
+  const copy = {};
+  for (const [k, v] of Object.entries(node)) {
+    if (k === '_key' || k === 'flow') continue;
+    copy[k] = v;
+  }
+
+  // Type 9 (Section): requires a valid accessory; unwrap inner text components if accessory media is broken/attachment://
+  if (copy.type === 9) {
+    const innerComps = sanitizeRuntimeV2Node(Array.isArray(copy.components) ? copy.components : []);
+    const acc = copy.accessory;
+    const accBroken = !acc
+      || (acc.type === 11 && isBrokenLocalMediaUrl(acc.media?.url));
+    if (accBroken) {
+      return innerComps;
+    }
+    copy.components = innerComps;
+    return copy;
+  }
+
+  // Type 12 (MediaGallery): drop local attachment:// or empty items
+  if (copy.type === 12 && Array.isArray(copy.items)) {
+    const validItems = copy.items.filter(it => it && !isBrokenLocalMediaUrl(it.media?.url));
+    if (!validItems.length) return null;
+    copy.items = validItems;
+    return copy;
+  }
+
+  // Type 10 (TextDisplay): clamp to 4000 chars and avoid empty content
+  if (copy.type === 10) {
+    const txt = clipTextSafe(String(copy.content ?? ''), 4000);
+    copy.content = txt.trim() ? txt : '\u200b';
+    return copy;
+  }
+
+  if (Array.isArray(copy.components)) {
+    copy.components = sanitizeRuntimeV2Node(copy.components);
+  }
+  return copy;
+}
+
+function collectEmojiTokensFromObject(value, bucket = {}) {
+  if (typeof value === 'string') {
+    for (const m of value.matchAll(CUSTOM_EMOJI_RE)) {
+      bucket[m[3]] = m[0];
+    }
+    return bucket;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectEmojiTokensFromObject(item, bucket);
+  } else if (value && typeof value === 'object') {
+    for (const v of Object.values(value)) collectEmojiTokensFromObject(v, bucket);
+  }
+  return bucket;
+}
+
+async function resolveSpecEmojis(client, spec, allowSync = true) {
+  if (!spec) return spec;
+  const rawTokens = collectEmojiTokensFromObject(spec);
+  if (!Object.keys(rawTokens).length) return spec;
+  const resolved = await resolveAllEmojisInFields(client, rawTokens, allowSync);
+  const swap = (val) => {
+    if (typeof val === 'string') {
+      return val.replace(CUSTOM_EMOJI_RE, (full, _a, _n, owoId) => resolved[owoId] || full);
+    }
+    if (Array.isArray(val)) return val.map(swap);
+    if (val && typeof val === 'object') {
+      const o = {};
+      for (const [k, v] of Object.entries(val)) o[k] = swap(v);
+      return o;
+    }
+    return val;
+  };
+  return swap(spec);
+}
+
+function hasLocalAttachmentUrl(spec) {
+  return /(?:attachment|blob):\/\//i.test(JSON.stringify(spec || {}));
+}
+
 function sanitizeSubstitutedClassicEmbed(emb, fallbackColor) {
   const e = { ...emb };
   if (typeof e.color !== 'number') e.color = fallbackColor;
-  if (e.thumbnail && !String(e.thumbnail.url || '').trim()) delete e.thumbnail;
-  if (e.image && !String(e.image.url || '').trim()) delete e.image;
+  if (e.thumbnail && isBrokenLocalMediaUrl(e.thumbnail.url)) delete e.thumbnail;
+  if (e.image && isBrokenLocalMediaUrl(e.image.url)) delete e.image;
   if (e.author) {
     if (!String(e.author.name || '').trim()) delete e.author;
     else {
       e.author = { ...e.author, name: clipTextSafe(e.author.name, 256) };
-      if (!String(e.author.icon_url || '').trim()) delete e.author.icon_url;
+      if (isBrokenLocalMediaUrl(e.author.icon_url)) delete e.author.icon_url;
     }
   }
   if (e.title) e.title = clipTextSafe(e.title, 256);
@@ -557,7 +653,7 @@ function sanitizeSubstitutedClassicEmbed(emb, fallbackColor) {
     if (!String(e.footer.text || '').trim()) delete e.footer;
     else {
       e.footer = { ...e.footer, text: clipTextSafe(e.footer.text, 2048) };
-      if (!String(e.footer.icon_url || '').trim()) delete e.footer.icon_url;
+      if (isBrokenLocalMediaUrl(e.footer.icon_url)) delete e.footer.icon_url;
     }
   }
   if (Array.isArray(e.fields)) {
@@ -575,8 +671,9 @@ function sanitizeSubstitutedClassicEmbed(emb, fallbackColor) {
 
 function renderCustomSpecPayload(spec, tokens, userId, fallbackColor) {
   if (spec.mode === 'v2') {
+    const substituted = applyPlaceholdersMap(spec.components, tokens);
     return {
-      components: applyPlaceholdersMap(spec.components, tokens),
+      components: sanitizeRuntimeV2Node(substituted),
       flags: COMPONENTS_V2_FLAG,
       allowedMentions: { users: [userId], repliedUser: false },
     };
@@ -761,28 +858,37 @@ async function handleOwOHuntCustomMessage(client, message) {
   const ownerMember = full.guild.members.cache.get(req.userId)
     || await full.guild.members.fetch(req.userId).catch(() => null);
 
-  const payload = buildHuntSendPayload(full.guild, ownerUser, ownerMember, full.channel, { ...parsed, ...resolvedFields }, oCfg);
+  const activeSpecKey = parsed.hasGems
+    ? (oCfg.hunt_with_gems_json ? 'hunt_with_gems_json' : null)
+    : (oCfg.hunt_no_gems_json ? 'hunt_no_gems_json' : (oCfg.hunt_with_gems_json ? 'hunt_with_gems_json' : null));
+  let resolvedCfg = oCfg;
+  if (activeSpecKey && oCfg[activeSpecKey]) {
+    const syncedSpec = await resolveSpecEmojis(client, oCfg[activeSpecKey], oCfg.auto_sync_emojis);
+    resolvedCfg = { ...oCfg, [activeSpecKey]: syncedSpec };
+  }
+
+  const payload = buildHuntSendPayload(full.guild, ownerUser, ownerMember, full.channel, { ...parsed, ...resolvedFields }, resolvedCfg);
   if (oCfg.reply_to_user) {
     payload.reply = { messageReference: req.messageId, failIfNotExists: false };
     payload.allowedMentions = { ...(payload.allowedMentions || {}), repliedUser: false };
   }
 
-  const sendPromise = full.channel.send(payload).catch(err => {
-    console.error('[OwoCustom] Hunt send error:', err?.message || err);
+  // Send custom message FIRST so OwO's original message is NEVER deleted if custom send fails!
+  const sent = await full.channel.send(payload).catch(err => {
+    console.error('[OwoCustom] Hunt send error:', err?.rawError ? JSON.stringify(err.rawError) : (err?.message || err));
     return null;
   });
-  const deletePromise = oCfg.delete_owo
-    ? full.delete().catch(err => {
-        console.warn('[OwoCustom] Delete OwO hunt msg skipped:', err?.message || err);
-        return null;
-      })
-    : Promise.resolve(null);
+  if (!sent) return false;
 
-  const [sent] = await Promise.all([sendPromise, deletePromise]);
-  if (sent && oCfg.auto_delete_sec > 0) {
+  if (oCfg.delete_owo) {
+    await full.delete().catch(err => {
+      console.warn('[OwoCustom] Delete OwO hunt msg skipped:', err?.message || err);
+    });
+  }
+  if (oCfg.auto_delete_sec > 0) {
     setTimeout(() => { sent.delete().catch(() => {}); }, oCfg.auto_delete_sec * 1000).unref?.();
   }
-  return Boolean(sent);
+  return true;
 }
 
 async function handleOwOBattleCustomMessage(client, message, isUpdate = false) {
@@ -844,28 +950,39 @@ async function handleOwOBattleCustomMessage(client, message, isUpdate = false) {
     const ownerMember = full.guild.members.cache.get(req.userId)
       || await full.guild.members.fetch(req.userId).catch(() => null);
 
-    const payload = buildBattleSendPayload(full.guild, ownerUser, ownerMember, full.channel, { ...parsed, ...resolvedFields }, oCfg);
+    const byOutcomeKey = parsed.outcomeKey === 'win'
+      ? (oCfg.battle_win_json ? 'battle_win_json' : (oCfg.battle_json ? 'battle_json' : null))
+      : parsed.outcomeKey === 'loss'
+        ? (oCfg.battle_loss_json ? 'battle_loss_json' : (oCfg.battle_json ? 'battle_json' : null))
+        : (oCfg.battle_tie_json ? 'battle_tie_json' : (oCfg.battle_json ? 'battle_json' : null));
+    let resolvedCfg = oCfg;
+    if (byOutcomeKey && oCfg[byOutcomeKey]) {
+      const syncedSpec = await resolveSpecEmojis(client, oCfg[byOutcomeKey], oCfg.auto_sync_emojis);
+      resolvedCfg = { ...oCfg, [byOutcomeKey]: syncedSpec };
+    }
+
+    const payload = buildBattleSendPayload(full.guild, ownerUser, ownerMember, full.channel, { ...parsed, ...resolvedFields }, resolvedCfg);
     if (oCfg.reply_to_user) {
       payload.reply = { messageReference: req.messageId, failIfNotExists: false };
       payload.allowedMentions = { ...(payload.allowedMentions || {}), repliedUser: false };
     }
 
-    const sendPromise = full.channel.send(payload).catch(err => {
-      console.error('[OwoCustom] Battle send error:', err?.message || err);
+    // Send custom battle card FIRST so OwO's battle embed is never deleted if send fails!
+    const sent = await full.channel.send(payload).catch(err => {
+      console.error('[OwoCustom] Battle send error:', err?.rawError ? JSON.stringify(err.rawError) : (err?.message || err));
       return null;
     });
-    const deletePromise = oCfg.delete_owo
-      ? full.delete().catch(err => {
-          console.warn('[OwoCustom] Delete OwO battle msg skipped:', err?.message || err);
-          return null;
-        })
-      : Promise.resolve(null);
+    if (!sent) return false;
 
-    const [sent] = await Promise.all([sendPromise, deletePromise]);
-    if (sent && oCfg.auto_delete_sec > 0) {
+    if (oCfg.delete_owo) {
+      await full.delete().catch(err => {
+        console.warn('[OwoCustom] Delete OwO battle msg skipped:', err?.message || err);
+      });
+    }
+    if (oCfg.auto_delete_sec > 0) {
       setTimeout(() => { sent.delete().catch(() => {}); }, oCfg.auto_delete_sec * 1000).unref?.();
     }
-    return Boolean(sent);
+    return true;
   } finally {
     setTimeout(() => processingBattleIds.delete(full.id), 30_000).unref?.();
   }
@@ -1098,13 +1215,29 @@ async function handleOwoCustomButton(interaction) {
 
   if (action === 'test') {
     const mode = parts[3] === 'hunt' ? 'hunt' : 'battle';
+    const oCfg = getOwnerOwoConfig(guildId);
+    const activeKey = mode === 'hunt'
+      ? (oCfg.hunt_with_gems_json ? 'hunt_with_gems_json' : null)
+      : (oCfg.battle_win_json ? 'battle_win_json' : (oCfg.battle_json ? 'battle_json' : null));
+    let resolvedCfg = oCfg;
+    if (activeKey && oCfg[activeKey]) {
+      const synced = await resolveSpecEmojis(interaction.client, oCfg[activeKey], oCfg.auto_sync_emojis);
+      resolvedCfg = { ...oCfg, [activeKey]: synced };
+    }
     const payload = mode === 'hunt'
-      ? buildHuntSendPayload(interaction.guild, interaction.user, interaction.member, interaction.channel, buildSampleHunt())
-      : buildBattleSendPayload(interaction.guild, interaction.user, interaction.member, interaction.channel, buildSampleBattle('win'));
-    const sent = await interaction.channel.send(payload).catch(() => null);
+      ? buildHuntSendPayload(interaction.guild, interaction.user, interaction.member, interaction.channel, buildSampleHunt(), resolvedCfg)
+      : buildBattleSendPayload(interaction.guild, interaction.user, interaction.member, interaction.channel, buildSampleBattle('win'), resolvedCfg);
+    let sendErr = null;
+    const sent = await interaction.channel.send(payload).catch(err => {
+      sendErr = err?.rawError ? JSON.stringify(err.rawError) : (err?.message || 'Unknown send error');
+      return null;
+    });
     await replyV2(
       interaction,
-      v2Notice(sent ? `✅ Sent **${mode === 'hunt' ? 'Hunt' : 'Battle'}** Customizer preview in this channel!` : '❌ Failed sending preview (check your custom JSON).', sent ? COLOR_SUCCESS : COLOR_DANGER),
+      v2Notice(
+        sent ? `✅ Sent **${mode === 'hunt' ? 'Hunt' : 'Battle'}** Customizer preview in this channel!` : `❌ Failed sending preview: \`${sendErr}\``,
+        sent ? COLOR_SUCCESS : COLOR_DANGER
+      ),
       { ephemeral: true }
     );
     return true;
@@ -1138,6 +1271,9 @@ module.exports = {
   VARIANT_META,
   getOwnerOwoConfig,
   saveOwnerOwoConfig,
+  hasLocalAttachmentUrl,
+  sanitizeRuntimeV2Node,
+  resolveSpecEmojis,
   recordOwnerHuntTrigger,
   recordOwnerBattleTrigger,
   parseOwOHuntMessage,

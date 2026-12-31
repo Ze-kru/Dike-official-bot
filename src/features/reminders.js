@@ -70,7 +70,7 @@ function stripUnsupportedFields(node) {
   if (!node || typeof node !== 'object') return node;
   const out = {};
   for (const [k, v] of Object.entries(node)) {
-    if (k === 'flow') continue; // Strip Discohook-internal flow definitions
+    if (k === 'flow' || k === '_key') continue; // Strip Discohook-internal keys
     out[k] = stripUnsupportedFields(v);
   }
   return out;
