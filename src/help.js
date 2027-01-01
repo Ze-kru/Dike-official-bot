@@ -214,6 +214,7 @@ const ADMIN_CATEGORIES = [
     commands: [
       { name: '/economy view  ·  /economy setup', desc: 'View full economy config or set Free Drop channel, ping role & panel channel.' },
       { name: '/economy drop-config <enabled> <min> <max>', desc: 'Enable/disable Free Drops and set min/max interval in minutes.' },
+      { name: `/economy trading <enabled>  (or ${PREFIX}trading <on|off>)`, desc: 'Enable/disable player-to-player coin transfers & gifts (staff can always use `/gift`).' },
       { name: '/economy drop-ignore <add|remove|list|clear> [user]', desc: 'Silently ignore specific users when they press Free Drop Claim buttons.' },
       { name: '/economy set-coins · /economy wipe-coins', desc: 'Set a member\'s Dike Coins balance or wipe balance (with optional stats reset).' },
       { name: '/economy source · /economy rarities', desc: 'Customize reward amounts (`cookie`, `clover`, `daily500` Registered, drops) & rarity odds.' },

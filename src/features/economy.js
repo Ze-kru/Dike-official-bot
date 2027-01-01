@@ -10,7 +10,7 @@ const {
 const {
   fmt, getEmoji, getStyleEmoji, getEmbedColor, parseEmojiObject, isMinimalStyle,
   spacedTitle, spacedSubtitle, loopDivider, stripMarkdownEmphasis, reactWithCustomEmoji,
-  isOwner, todayKey, getPTDateParts, dayKey, longSetTimeout,
+  isOwner, isAuthorized, todayKey, getPTDateParts, dayKey, longSetTimeout,
 } = require('../utils');
 
 const ECON_TARGET_OWNER_ID = OWNER_ID || '906758096037232690';
@@ -59,6 +59,7 @@ function getEconConfig(guildId) {
 
   return {
     drop_enabled: typeof raw.drop_enabled === 'boolean' ? raw.drop_enabled : true,
+    transfers_enabled: typeof raw.transfers_enabled === 'boolean' ? raw.transfers_enabled : true,
     drop_channel_id: raw.drop_channel_id || null,
     drop_role_id: raw.drop_role_id || DROP_PING_ROLE_ID,
     panel_channel_id: raw.panel_channel_id || cfg?.panel_economy_channel_id || null,
@@ -915,7 +916,18 @@ async function handleGiveCoins(target, senderUser, recipientUser, rawAmount) {
   const guild = target.guild;
   if (!guild) return;
   const cfg = DB.getConfig(guild.id);
+  const econCfg = getEconConfig(guild.id);
   const bill = getEmoji(cfg, 'dikebill');
+
+  if (!econCfg.transfers_enabled && !isOwner(senderUser.id)) {
+    const senderMember = target.member || await guild.members.fetch(senderUser.id).catch(() => null);
+    const staffHint = isAuthorized(senderMember, cfg) ? ' *(Staff can still use `/gift` or `-gift`.)*' : '';
+    return replyV2(
+      target,
+      v2Notice(`❌ Player-to-player Dike Coin trading & transfers are currently **disabled**.${staffHint}`, COLOR_DANGER),
+      { ephemeral: true, guildId: guild.id }
+    );
+  }
 
   if (!recipientUser || recipientUser.bot) {
     return replyV2(target, v2Notice('❌ You can only give Dike Coins to human members.', COLOR_DANGER), {
@@ -1116,7 +1128,19 @@ async function handleGiftCoins(target, senderUser, recipientUser, rawAmount, raw
   const guild = target.guild;
   if (!guild) return;
   const cfg = DB.getConfig(guild.id);
+  const econCfg = getEconConfig(guild.id);
   const bill = getEmoji(cfg, 'dikebill');
+
+  if (!econCfg.transfers_enabled && !isOwner(senderUser.id)) {
+    const senderMember = target.member || await guild.members.fetch(senderUser.id).catch(() => null);
+    if (!isAuthorized(senderMember, cfg)) {
+      return replyV2(
+        target,
+        v2Notice('❌ Player-to-player Dike Coin trading & gifting is currently **disabled**. Only staff can send gifts right now.', COLOR_DANGER),
+        { ephemeral: true, guildId: guild.id }
+      );
+    }
+  }
 
   if (!recipientUser || recipientUser.bot) {
     return replyV2(target, v2Notice('❌ You can only gift presents to human members.', COLOR_DANGER), {
@@ -1293,6 +1317,7 @@ function buildEconomyConfigView(guild, cfg = null) {
     sections: [
       `### ${bill}   ·   ***Free Drops***\n` +
       `${sp}   **Status** ⋮ ${econCfg.drop_enabled ? `${yes} Enabled` : `${no} Disabled`}\n` +
+      `${sp}   **Player Trading & Gifts** ⋮ ${econCfg.transfers_enabled ? `${yes} Enabled` : `${no} Disabled (Staff gifts only)`}\n` +
       `${sp}   **Drop Channel** ⋮ ${econCfg.drop_channel_id ? `<#${econCfg.drop_channel_id}>` : '*Not set*'}\n` +
       `${sp}   **Drop Ping Role** ⋮ ${econCfg.drop_role_id ? `<@&${econCfg.drop_role_id}>` : '*None*'}\n` +
       `${sp}   **Panel Channel** ⋮ ${econCfg.panel_channel_id ? `<#${econCfg.panel_channel_id}>` : '*Not posted yet*'}\n` +

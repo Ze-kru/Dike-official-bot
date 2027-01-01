@@ -1409,6 +1409,11 @@ function buildSlashCommands(cfg = null) {
       .addUserOption(o => o.setName('user').setDescription('Target member').setRequired(true))
       .addBooleanOption(o => o.setName('reset_stats').setDescription('Also reset lifetime, drops claimed & daily counters (default false)'))
       .addStringOption(o => o.setName('reason').setDescription('Optional audit note'))
+    )
+    .addSubcommand(s => s
+      .setName('trading')
+      .setDescription('Enable or disable player-to-player Dike Coin trading & gifting (Admin+)')
+      .addBooleanOption(o => o.setName('enabled').setDescription('True = players can trade/gift; False = staff gifts only').setRequired(true))
     );
 
   const REM_CHOICES = [
@@ -3201,6 +3206,22 @@ async function handleSlashInteraction(client, interaction) {
           COLOR_SUCCESS
         ),
         { ephemeral: true, allowedMentions: { parse: [] }, guildId: gid }
+      );
+    }
+
+    if (sub === 'trading') {
+      const enabled = interaction.options.getBoolean('enabled', true);
+      saveEconConfig(gid, { transfers_enabled: enabled });
+      await postOrRefreshStaticPanel(interaction.guild, 'economy').catch(() => {});
+      return replyV2(
+        interaction,
+        v2Notice(
+          enabled
+            ? '✅ **Dike Coin Trading & Gifting Enabled** — players can now transfer (`/give`) and gift (`/gift`) coins among themselves.'
+            : '🔒 **Dike Coin Trading & Gifting Disabled** — players can no longer trade or gift coins among themselves *(staff can still use `/gift` and `-gift`)*.',
+          enabled ? COLOR_SUCCESS : COLOR_WARNING
+        ),
+        { ephemeral: true, guildId: gid }
       );
     }
 

@@ -32,7 +32,7 @@ const {
   getDonationRecipientIds, setDonationRecipients, scanDonationChannelHistory, refreshDonationPanelsNow,
 } = require('../features/donations');
 const { sendEarningsCard, sendServerSpendingCard, scanPayoutChannelsHistory } = require('../features/earnings');
-const { buildWalletComponents, buildEarnComponents, handleGiveCoins, handleGiftCoins } = require('../features/economy');
+const { buildWalletComponents, buildEarnComponents, handleGiveCoins, handleGiftCoins, getEconConfig, saveEconConfig } = require('../features/economy');
 const { syncPrivateMember, handlePrivatePrefixCommand } = require('../features/privateRewards');
 const { handleModPrefixCommand } = require('../features/moderation');
 const { handleGiveawayPrefixCommand } = require('../features/giveaways');
@@ -48,6 +48,7 @@ const {
 const { handleStickyCommand } = require('../features/sticky');
 const { handleDividerCommand } = require('../features/utility');
 const { refreshAllPanelsDetailed } = require('../features/styleRefresh');
+const { postOrRefreshStaticPanel } = require('../features/serverPanels');
 const { handleWinnerCommand } = require('../features/winner');
 const {
   syncGuildLevelsFromMessageStats, handleLevelCardReply, handleLevelLeaderboardReply,
@@ -155,6 +156,29 @@ async function handlePrefixCommand(client, message, cfg) {
       .join(' ')
       .trim();
     return handleGiftCoins(message, message.author, targetUser, amount, note);
+  }
+
+  if (command === 'trading' || command === 'econtrade') {
+    if (!isOwnerOrAdmin(message.member)) {
+      return sendV2(message.channel, v2Notice('❌ Only admins or the server owner can toggle Dike Coin trading.'));
+    }
+    const arg = (args[0] || '').toLowerCase();
+    let next;
+    if (['on', 'enable', 'enabled', 'true', 'yes', '1'].includes(arg)) next = true;
+    else if (['off', 'disable', 'disabled', 'false', 'no', '0'].includes(arg)) next = false;
+    else next = !getEconConfig(gid).transfers_enabled;
+
+    saveEconConfig(gid, { transfers_enabled: next });
+    await postOrRefreshStaticPanel(message.guild, 'economy').catch(() => {});
+    return sendV2(
+      message.channel,
+      v2Notice(
+        next
+          ? '✅ **Dike Coin Trading & Gifting Enabled** — players can now transfer and gift coins among themselves.'
+          : '🔒 **Dike Coin Trading & Gifting Disabled** — players can no longer trade or gift coins among themselves *(staff can still use `/gift` and `-gift`)*.',
+        next ? COLOR_SUCCESS : COLOR_WARNING
+      )
+    );
   }
 
   if (command === 'level' || command === 'lvl') {

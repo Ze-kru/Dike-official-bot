@@ -246,7 +246,7 @@ function parseOwOHuntMessage(rawContent) {
   for (let i = 1; i < lines.length; i++) {
     // OwO prefixes Line 2 & Line 3 with invisible blank emojis (`<:blank:...>`), spaces, and `**|**` or `|`
     const cleanLine = lines[i]
-      .replace(/^(?:<a?:[^>]+:[^>]+>|[*_~\s\u200B-\u200F\uFEFF])*\|+\*{0,2}\s*/i, '')
+      .replace(/^(?:<a?:[^>]+:[^>]+>|[*_~\s\u200B-\u200F\u2060\uFEFF\u2800\u3164])*\|+\*{0,2}\s*/i, '')
       .replace(/^\*{0,2}\|+\*{0,2}\s*/, '')
       .trim();
     if (!cleanLine) continue;
@@ -1210,6 +1210,9 @@ async function handleOwOHuntCustomMessage(client, message) {
 
   const parsed = parseOwOHuntMessage(full.content);
   if (!parsed) return false;
+  if (parsed.hasGems && !parsed.animals) {
+    console.warn('[OwoCustom] Gem hunt parsed without animals. Raw:', JSON.stringify(full.content));
+  }
 
   const req = matchPendingReq(pendingOwnerHunts, HUNT_TRIGGER_TTL_MS, full, parsed.owoName);
   if (!req || req.consumed) return false;
@@ -1349,8 +1352,12 @@ async function handleOwOBattleCustomMessage(client, message, isUpdate = false) {
       resolvedCfg = { ...oCfg, [byOutcomeKey]: syncedSpec };
     }
 
-    if (parseBattleTeamField(resolvedFields.team2_value).some(p => !p.emoji)) {
-      console.warn('[OwoCustom] Enemy pet parsed without emoji. Raw team2_value:', JSON.stringify(parsed.team2_value));
+    if (parseBattleTeamField(resolvedFields.team1_value).some(p => !p.emoji)
+        || parseBattleTeamField(resolvedFields.team2_value).some(p => !p.emoji)) {
+      console.warn('[OwoCustom] Battle pet parsed without emoji.', {
+        team1: parsed.team1_value,
+        team2: parsed.team2_value,
+      });
     }
 
     const payload = buildBattleSendPayload(full.guild, actor.ownerUser, actor.ownerMember, full.channel, { ...parsed, ...resolvedFields }, resolvedCfg);

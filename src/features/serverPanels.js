@@ -1057,7 +1057,9 @@ function buildEconomyPanelComponents(guild, cfg = null) {
     const convertSection =
       `**wallet & conversion**\n` +
       `· **1** ${bill} dike coin = **5,000** ${cw} cowoncy *(100 = 500,000)*\n` +
-      `· \`/wallet\` to convert at **100+**  ·  \`/give\` quiet transfer  ·  \`/gift\` present  ·  \`/mail\` claims`;
+      (econCfg.transfers_enabled
+        ? `· \`/wallet\` to convert at **100+**  ·  \`/give\` quiet transfer  ·  \`/gift\` present  ·  \`/mail\` claims`
+        : `· \`/wallet\` to convert at **100+**  ·  \`/mail\` claims  ·  *player trading/gifting paused (staff gifts only)*`);
 
     return v2Panel({
       title: `${bill}   **dike coin economy**`,
@@ -1103,7 +1105,9 @@ function buildEconomyPanelComponents(guild, cfg = null) {
     `### ${cw}   ·   ***Wallet, Conversion & Mail***\n\n` +
     `• **1** ${bill} Dike Coin = **5,000** ${cw} OwO Cowoncy *(100 = 500,000)*.\n` +
     `• Open **` + '`/wallet`' + `** to check your balance and convert at **100+** coins.\n` +
-    `• Send quiet transfers with **` + '`/give`' + `**, wrap a present with **` + '`/gift`' + `** (**\`-gift\`**), and claim mails in ${mail} **` + '`-mail`' + `** (**\`/mail\`**).\n\n` +
+    (econCfg.transfers_enabled
+      ? `• Send quiet transfers with **` + '`/give`' + `**, wrap a present with **` + '`/gift`' + `** (**\`-gift\`**), and claim mails in ${mail} **` + '`-mail`' + `** (**\`/mail\`**).\n\n`
+      : `• Claim Coin Mails in ${mail} **` + '`-mail`' + `** (**\`/mail\`**) · *Player trading/gifting is currently disabled (staff gifts only).*\n\n`) +
     `${loopDivider(cfg)}`;
 
   return v2Panel({
